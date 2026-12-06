@@ -4,6 +4,7 @@ pub mod roadmaps;
 pub mod sessions;
 pub mod settings;
 pub mod timer;
+pub mod today;
 pub mod topics;
 
 use serde::Serialize;
@@ -83,5 +84,9 @@ pub fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> 
         timer::timer_add_time,
         timer::timer_set_mode,
         timer::timer_configure_session,
+        today::get_today_overview,
+        today::create_one_off_task,
+        today::toggle_one_off_task,
+        today::toggle_schedule_completion,
     ]
 }

@@ -1,34 +1,37 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
+import { CommandPalette } from "./components/CommandPalette";
+import { ScreenPlaceholder } from "./components/ScreenPlaceholder";
+import { Sidebar } from "./components/Sidebar";
+import { TodayScreen } from "./screens/TodayScreen";
 import type {
+  AppScreen,
   CommandError,
+  NextUpTopicItem,
   OverallStats,
+  QuoteOutput,
   RoadmapSummary,
-  SessionRecord,
   SettingsRecord,
   TimerActionResult,
   TimerMode,
   TimerSyncPayload,
+  TodayOverview,
 } from "./types";
 
-const MODE_OPTIONS: { id: TimerMode; label: string }[] = [
-  { id: "focus", label: "Focus" },
-  { id: "pomodoro", label: "Pomodoro" },
-  { id: "continuous", label: "Continuous" },
-];
-
-function formatDuration(minutes: number): string {
-  const hrs = Math.floor(minutes / 60);
-  const mins = minutes % 60;
-  return hrs === 0 ? `${mins}m` : `${hrs}h ${mins}m`;
+interface ToastItem {
+  id: number;
+  message: string;
+  undo?: () => void | Promise<void>;
 }
 
-function formatClock(totalSeconds: number): string {
-  const clamped = Math.max(0, Math.floor(totalSeconds));
-  const mins = Math.floor(clamped / 60);
-  const secs = clamped % 60;
-  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-}
+const SCREEN_TITLES: Record<AppScreen, string> = {
+  today: "Today",
+  roadmaps: "Roadmaps",
+  timetable: "Timetable",
+  analytics: "Analytics",
+  logs: "Logs",
+  settings: "Settings",
+};
 
 function computeDisplaySeconds(
   payload: TimerSyncPayload,
@@ -53,35 +56,55 @@ function formatError(err: unknown): string {
 }
 
 export function App() {
+  const [screen, setScreen] = useState<AppScreen>("today");
+  const [selectedRoadmapId, setSelectedRoadmapId] = useState<string | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+
   const [settings, setSettings] = useState<SettingsRecord | null>(null);
   const [stats, setStats] = useState<OverallStats | null>(null);
+  const [overview, setOverview] = useState<TodayOverview | null>(null);
+  const [quote, setQuote] = useState<QuoteOutput | null>(null);
   const [roadmaps, setRoadmaps] = useState<RoadmapSummary[]>([]);
-  const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [timer, setTimer] = useState<TimerSyncPayload | null>(null);
-  const [titleDraft, setTitleDraft] = useState("Personal study session");
-  const [statusMessage, setStatusMessage] = useState<string>("");
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [nowPerfMs, setNowPerfMs] = useState<number>(() => performance.now());
 
   const anchorRef = useRef<{ payload: TimerSyncPayload; receivedAtPerfMs: number } | null>(null);
+  const toastSeqRef = useRef(0);
+
+  const pushToast = useCallback((message: string, undo?: () => void | Promise<void>) => {
+    const id = ++toastSeqRef.current;
+    setToasts((prev) => [...prev.slice(-2), { id, message, undo }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 5000);
+  }, []);
 
   const syncTimerState = useCallback((next: TimerSyncPayload) => {
     anchorRef.current = { payload: next, receivedAtPerfMs: performance.now() };
     setNowPerfMs(performance.now());
     setTimer(next);
-    setTitleDraft(next.title);
   }, []);
 
-  const refreshStatsAndSessions = useCallback(async () => {
-    const [nextStats, nextSessions, nextRoadmaps] = await Promise.all([
+  const refreshData = useCallback(async () => {
+    const [nextSettings, nextStats, nextOverview, nextRoadmaps, nextQuote] = await Promise.all([
+      api.getSettings(),
       api.getStats(),
-      api.listSessions(12),
+      api.getTodayOverview(),
       api.listRoadmaps(),
+      api.getQuote(),
     ]);
+    setSettings(nextSettings);
     setStats(nextStats);
-    setSessions(nextSessions);
+    setOverview(nextOverview);
     setRoadmaps(nextRoadmaps);
+    setQuote(nextQuote);
   }, []);
+
+  useEffect(() => {
+    document.title = `${SCREEN_TITLES[screen]} | StudyNexus`;
+  }, [screen]);
 
   useEffect(() => {
     let mounted = true;
@@ -90,30 +113,17 @@ export function App() {
 
     async function bootstrap() {
       try {
-        const [s, st, rms, sess, t] = await Promise.all([
-          api.getSettings(),
-          api.getStats(),
-          api.listRoadmaps(),
-          api.listSessions(12),
-          api.timerGetState(),
-        ]);
+        const [, t] = await Promise.all([refreshData(), api.timerGetState()]);
         if (!mounted) return;
-        setSettings(s);
-        setStats(st);
-        setRoadmaps(rms);
-        setSessions(sess);
         syncTimerState(t);
-        if (t.recovered) {
-          setStatusMessage("Recovered an interrupted timer session from disk.");
-        }
 
         unlistenState = await api.onTimerState((payload) => {
           if (mounted) syncTimerState(payload);
         });
         unlistenLogged = await api.onSessionLogged((logged) => {
           if (!mounted) return;
-          setStatusMessage(`Logged session: ${logged.durationMinutes}m (${logged.title}).`);
-          void refreshStatsAndSessions();
+          pushToast(`Logged ${logged.durationMinutes}m — ${logged.title}`);
+          void refreshData();
         });
       } catch (err) {
         if (mounted) setErrorBanner(formatError(err));
@@ -126,7 +136,19 @@ export function App() {
       unlistenState?.();
       unlistenLogged?.();
     };
-  }, [refreshStatsAndSessions, syncTimerState]);
+  }, [pushToast, refreshData, syncTimerState]);
+
+  // Bind Ctrl+K / Cmd+K globally for Command Palette.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   // Compute MM:SS locally on a 250 ms cadence while running (zero IPC per tick).
   useEffect(() => {
@@ -142,17 +164,13 @@ export function App() {
       setErrorBanner(null);
       syncTimerState(res.timer);
       if (res.loggedSession) {
-        setStatusMessage(
-          `Logged session: ${res.loggedSession.durationMinutes}m (${res.loggedSession.title}).`,
-        );
-        await refreshStatsAndSessions();
+        pushToast(`Logged ${res.loggedSession.durationMinutes}m — ${res.loggedSession.title}`);
+        await refreshData();
       } else if (res.discardedShortSecs !== null) {
-        setStatusMessage(
-          `Discarded ${res.discardedShortSecs}s session (minimum 60s required to log).`,
-        );
+        pushToast(`Discarded ${res.discardedShortSecs}s session (< 60s)`);
       }
     },
-    [refreshStatsAndSessions, syncTimerState],
+    [pushToast, refreshData, syncTimerState],
   );
 
   const runTimerCommand = useCallback(
@@ -167,331 +185,284 @@ export function App() {
     [applyActionResult],
   );
 
-  const handleTitleBlur = useCallback(() => {
-    if (!timer || titleDraft.trim() === timer.title) return;
-    void runTimerCommand(() => api.timerConfigureSession({ title: titleDraft }));
-  }, [runTimerCommand, timer, titleDraft]);
-
-  const handleRoadmapChange = useCallback(
-    (roadmapId: string) => {
-      const nextId = roadmapId || null;
-      const chosen = roadmaps.find((r) => r.id === nextId);
-      const nextTitle = chosen ? `${chosen.name} study` : "Personal study session";
-      void runTimerCommand(() =>
-        api.timerConfigureSession({
-          roadmapId: nextId,
-          topicId: null,
-          title: nextTitle,
-        }),
-      );
+  const handleFocusTopic = useCallback(
+    async (topic: NextUpTopicItem) => {
+      try {
+        setErrorBanner(null);
+        await api.timerConfigureSession({
+          roadmapId: topic.roadmapId,
+          topicId: topic.topicId,
+          title: topic.title,
+        });
+        if (!timer?.isRunning) {
+          const started = await api.timerStart();
+          await applyActionResult(started);
+        } else {
+          syncTimerState(await api.timerGetState());
+        }
+        setScreen("today");
+        pushToast(`Focusing on ${topic.roadmapName} · ${topic.title}`);
+      } catch (err) {
+        setErrorBanner(formatError(err));
+      }
     },
-    [roadmaps, runTimerCommand],
+    [applyActionResult, pushToast, syncTimerState, timer?.isRunning],
   );
 
-  const handleCreateSampleRoadmap = useCallback(async () => {
-    try {
-      setErrorBanner(null);
-      await api.createQuickRoadmap("Systems Foundations", "#3D6FB3");
-      await refreshStatsAndSessions();
-      setStatusMessage("Created roadmap: Systems Foundations.");
-    } catch (err) {
-      setErrorBanner(formatError(err));
-    }
-  }, [refreshStatsAndSessions]);
+  const handleToggleTopic = useCallback(
+    async (topicId: string, done: boolean, label: string) => {
+      try {
+        await api.toggleTopic(topicId, done);
+        await refreshData();
+        if (done) {
+          pushToast(`Completed "${label}"`, async () => {
+            await api.toggleTopic(topicId, false);
+            await refreshData();
+          });
+        }
+      } catch (err) {
+        setErrorBanner(formatError(err));
+      }
+    },
+    [pushToast, refreshData],
+  );
 
-  const roadmapById = useMemo(
-    () => new Map(roadmaps.map((r) => [r.id, r])),
+  const handleToggleOneOff = useCallback(
+    async (taskId: string, done: boolean, label: string) => {
+      try {
+        await api.toggleOneOffTask(taskId, done);
+        await refreshData();
+        if (done) {
+          pushToast(`Completed "${label}"`, async () => {
+            await api.toggleOneOffTask(taskId, false);
+            await refreshData();
+          });
+        }
+      } catch (err) {
+        setErrorBanner(formatError(err));
+      }
+    },
+    [pushToast, refreshData],
+  );
+
+  const handleToggleSchedule = useCallback(
+    async (scheduleId: string, date: string, done: boolean, label: string) => {
+      try {
+        await api.toggleScheduleCompletion(scheduleId, date, done);
+        await refreshData();
+        if (done) {
+          pushToast(`Completed "${label}"`, async () => {
+            await api.toggleScheduleCompletion(scheduleId, date, false);
+            await refreshData();
+          });
+        }
+      } catch (err) {
+        setErrorBanner(formatError(err));
+      }
+    },
+    [pushToast, refreshData],
+  );
+
+  const handleCreateOneOff = useCallback(
+    async (title: string) => {
+      try {
+        await api.createOneOffTask(title);
+        await refreshData();
+        pushToast(`Added "${title}"`);
+      } catch (err) {
+        setErrorBanner(formatError(err));
+      }
+    },
+    [pushToast, refreshData],
+  );
+
+  const handleCreateFirstRoadmap = useCallback(
+    async (input: { name: string; color: string; targetDays: number; topicsText: string }) => {
+      try {
+        const topics = input.topicsText
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean)
+          .map((title) => ({ title }));
+
+        await api.createRoadmap({
+          name: input.name,
+          color: input.color,
+          targetDays: input.targetDays,
+          isPinned: true,
+          milestones:
+            topics.length > 0
+              ? [{ title: "Milestone 1", topics }]
+              : [{ title: "Getting Started", topics: [{ title: "First topic" }] }],
+        });
+        await refreshData();
+        pushToast(`Created roadmap "${input.name}"`);
+      } catch (err) {
+        setErrorBanner(formatError(err));
+      }
+    },
+    [pushToast, refreshData],
+  );
+
+  const pinnedRoadmaps = useMemo(
+    () => roadmaps.filter((r) => r.isPinned && !r.archivedAt),
     [roadmaps],
   );
 
   const displaySecs = useMemo(() => {
-    if (!timer || !anchorRef.current) return 25 * 60;
+    if (!timer || !anchorRef.current) return (settings?.focusDurationMins ?? 25) * 60;
     return computeDisplaySeconds(
       anchorRef.current.payload,
       anchorRef.current.receivedAtPerfMs,
       nowPerfMs,
     );
-  }, [timer, nowPerfMs]);
-
-  const incrementMins = settings?.timerIncrementMins ?? 10;
-  const phaseLabel = !timer
-    ? "Loading"
-    : timer.recovered
-      ? "Recovered (paused)"
-      : timer.phase === "idle"
-        ? "Ready"
-        : timer.isRunning
-          ? timer.phase === "break"
-            ? "Break running"
-            : "Focusing"
-          : `${timer.phase === "break" ? "Break" : "Focus"} paused`;
+  }, [timer, nowPerfMs, settings?.focusDurationMins]);
 
   return (
-    <div className="sn-shell">
-      <header className="sn-header">
-        <div className="flex items-baseline gap-4">
-          <span className="wordmark text-2xl tracking-tight">StudyNexus</span>
-          <span className="text-xs uppercase tracking-widest text-[var(--muted)]">
-            Vertical Slice
-          </span>
-        </div>
-        <div className="flex flex-wrap items-center gap-6 tabular text-sm">
-          <span>
-            Streak:{" "}
-            <strong>{stats ? `${stats.displayStreak}d` : "—"}</strong>
-          </span>
-          <span>
-            Total:{" "}
-            <strong>{stats ? formatDuration(stats.totalMinutes) : "—"}</strong>
-          </span>
-          <span>
-            Today:{" "}
-            <strong>
-              {stats ? `${stats.todayMinutes}m / ${stats.dailyGoalMinutes}m` : "—"}
-            </strong>
-          </span>
-          <span>
-            Freezes:{" "}
-            <strong>{stats ? stats.freezesRemainingInMonth : "—"}</strong>
-          </span>
-        </div>
-      </header>
+    <div className="sn-app-shell">
+      <Sidebar
+        activeScreen={screen}
+        onSelectScreen={(next) => {
+          if (next === "roadmaps") setSelectedRoadmapId(null);
+          setScreen(next);
+        }}
+        onOpenCommandPalette={() => setPaletteOpen(true)}
+        pinnedRoadmaps={pinnedRoadmaps}
+        dashboardMetric={settings?.dashboardMetric ?? "topics"}
+        displayStreak={stats?.displayStreak ?? 0}
+        onOpenRoadmap={(id) => {
+          setSelectedRoadmapId(id);
+          setScreen("roadmaps");
+        }}
+      />
 
       <main className="sn-main">
-        <div aria-live="polite" className="visually-hidden">
-          {statusMessage}
-        </div>
-
-        <section aria-labelledby="today-heading">
-          <div className="flex flex-wrap items-baseline justify-between gap-4">
-            <h1 id="today-heading" className="page-greeting text-3xl">
-              Today
-            </h1>
-            <p className="text-xs text-[var(--muted)]">
-              Timezone: {settings?.timezone ?? "UTC"}
-            </p>
-          </div>
-        </section>
-
         {errorBanner && (
-          <div role="alert" className="sn-banner-error">
+          <div role="alert" className="sn-banner-error mb-6">
             <strong>Error:</strong> {errorBanner}
           </div>
         )}
 
-        {timer?.recovered && (
-          <div role="status" className="sn-banner-warning flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <strong>Session recovered from checkpoint:</strong>{" "}
-              <span className="tabular">{formatClock(displaySecs)}</span>{" "}
-              ({timer.mode} / {timer.phase}). Resume or Stop &amp; Log.
-            </div>
-            <button
-              type="button"
-              className="sn-btn sn-btn-danger"
-              onClick={() => void runTimerCommand(api.timerReset)}
-            >
-              Discard recovered
-            </button>
-          </div>
+        {screen === "today" && (
+          <TodayScreen
+            settings={settings}
+            stats={stats}
+            overview={overview}
+            quote={quote}
+            roadmaps={roadmaps}
+            timer={timer}
+            displaySecs={displaySecs}
+            onSetMode={(mode: TimerMode) =>
+              void runTimerCommand(() => api.timerSetMode(mode))
+            }
+            onStartTimer={() => void runTimerCommand(api.timerStart)}
+            onPauseTimer={() => void runTimerCommand(api.timerPause)}
+            onStopTimer={() => void runTimerCommand(api.timerStop)}
+            onResetTimer={() => void runTimerCommand(api.timerReset)}
+            onAddTime={(mins) => void runTimerCommand(() => api.timerAddTime(mins))}
+            onConfigureSession={(inp) =>
+              void runTimerCommand(() => api.timerConfigureSession(inp))
+            }
+            onFocusTopic={(topic) => void handleFocusTopic(topic)}
+            onToggleTopic={(id, done, label) => void handleToggleTopic(id, done, label)}
+            onToggleOneOff={(id, done, label) => void handleToggleOneOff(id, done, label)}
+            onToggleSchedule={(id, date, done, label) =>
+              void handleToggleSchedule(id, date, done, label)
+            }
+            onCreateOneOff={handleCreateOneOff}
+            onCreateFirstRoadmap={handleCreateFirstRoadmap}
+          />
         )}
 
-        <section className="sn-section" aria-labelledby="timer-heading">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--border)] pb-4">
-            <div>
-              <h2 id="timer-heading" className="text-xs font-semibold uppercase tracking-widest text-[var(--muted)]">
-                Focus Timer
-              </h2>
-              <p className="mt-1 text-sm font-medium">{phaseLabel}</p>
-            </div>
+        {screen === "roadmaps" && (
+          <ScreenPlaceholder
+            title="Roadmaps"
+            subtitle="Milestones, topics, scratchpad, resource vault, archiving, and markdown import will be built here next."
+            stepHint="Step 4b"
+            selectedRoadmapId={selectedRoadmapId}
+            onBackToToday={() => setScreen("today")}
+          />
+        )}
 
-            <div role="tablist" aria-label="Timer mode" className="flex flex-wrap gap-2">
-              {MODE_OPTIONS.map((opt) => {
-                const selected = timer?.mode === opt.id;
-                const locked = Boolean(timer && timer.phase !== "idle");
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={selected}
-                    disabled={locked && !selected}
-                    className="sn-tab"
-                    onClick={() => void runTimerCommand(() => api.timerSetMode(opt.id))}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+        {screen === "timetable" && (
+          <ScreenPlaceholder
+            title="Timetable"
+            subtitle="Weekly class/study schedules, one-off tasks, and .ics calendar expansion will be built here."
+            stepHint="Step 4c"
+            onBackToToday={() => setScreen("today")}
+          />
+        )}
 
-          <div className="mt-6 flex flex-wrap items-center justify-between gap-6">
-            <div>
-              <div
-                className="sn-timer-readout tabular"
-                data-running={timer?.isRunning ? "true" : "false"}
-              >
-                {formatClock(displaySecs)}
-              </div>
-              <p className="mt-2 text-xs text-[var(--muted)] tabular">
-                Interruptions: {timer?.interruptions ?? 0}
-                {timer && timer.sessionFocusMs > 0
-                  ? ` · Accumulated focus: ${Math.floor(timer.sessionFocusMs / 60000)}m`
-                  : ""}
-              </p>
-            </div>
+        {screen === "analytics" && (
+          <ScreenPlaceholder
+            title="Analytics"
+            subtitle="Study heatmap, per-roadmap time breakdown, and goal progress will be built here."
+            stepHint="Step 4d"
+            onBackToToday={() => setScreen("today")}
+          />
+        )}
 
-            <div className="flex flex-wrap items-center gap-3">
-              {timer?.isRunning ? (
-                <button
-                  type="button"
-                  className="sn-btn sn-btn-primary"
-                  onClick={() => void runTimerCommand(api.timerPause)}
-                >
-                  Pause
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="sn-btn sn-btn-primary"
-                  onClick={() => void runTimerCommand(api.timerStart)}
-                >
-                  {timer?.phase === "idle" ? "Start" : "Resume"}
-                </button>
-              )}
+        {screen === "logs" && (
+          <ScreenPlaceholder
+            title="Logs"
+            subtitle="Filterable session history and deletion will be built here."
+            stepHint="Step 4e"
+            onBackToToday={() => setScreen("today")}
+          />
+        )}
 
-              <button
-                type="button"
-                className="sn-btn"
-                disabled={!timer || timer.phase === "idle"}
-                onClick={() => void runTimerCommand(api.timerStop)}
-              >
-                Stop &amp; Log
-              </button>
-
-              {timer?.mode !== "continuous" && (
-                <button
-                  type="button"
-                  className="sn-btn"
-                  disabled={!timer}
-                  onClick={() => void runTimerCommand(() => api.timerAddTime(incrementMins))}
-                >
-                  +{incrementMins}m
-                </button>
-              )}
-
-              <button
-                type="button"
-                className="sn-btn"
-                disabled={!timer || timer.phase === "idle"}
-                onClick={() => void runTimerCommand(api.timerReset)}
-              >
-                Reset
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-6 grid grid-cols-1 gap-4 border-t border-[var(--border)] pt-5 md:grid-cols-2">
-            <div>
-              <label htmlFor="session-title" className="mb-1.5 block text-xs font-medium text-[var(--muted)]">
-                Session title
-              </label>
-              <input
-                id="session-title"
-                type="text"
-                className="sn-input"
-                value={titleDraft}
-                onChange={(e) => setTitleDraft(e.target.value)}
-                onBlur={handleTitleBlur}
-              />
-            </div>
-
-            <div>
-              <div className="mb-1.5 flex min-h-[44px] items-center justify-between gap-2">
-                <label htmlFor="session-roadmap" className="text-xs font-medium text-[var(--muted)]">
-                  Linked roadmap (optional)
-                </label>
-                {roadmaps.length === 0 && (
-                  <button
-                    type="button"
-                    className="inline-flex min-h-[44px] items-center px-2 text-xs underline text-[var(--ink)]"
-                    onClick={() => void handleCreateSampleRoadmap()}
-                  >
-                    Create sample roadmap
-                  </button>
-                )}
-              </div>
-              <select
-                id="session-roadmap"
-                className="sn-input"
-                value={timer?.roadmapId ?? ""}
-                onChange={(e) => handleRoadmapChange(e.target.value)}
-              >
-                <option value="">Personal study session</option>
-                {roadmaps.map((rm) => (
-                  <option key={rm.id} value={rm.id}>
-                    {rm.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {statusMessage && (
-            <p className="mt-4 text-xs text-[var(--muted)]">{statusMessage}</p>
-          )}
-        </section>
-
-        <section className="sn-section" aria-labelledby="recent-sessions-heading">
-          <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
-            <h2 id="recent-sessions-heading" className="text-xs font-semibold uppercase tracking-widest text-[var(--muted)]">
-              Recent Logged Sessions
-            </h2>
-            <span className="text-xs text-[var(--muted)] tabular">
-              {sessions.length} shown
-            </span>
-          </div>
-
-          {sessions.length === 0 ? (
-            <p className="pt-4 text-sm text-[var(--muted)]">
-              No sessions logged yet. Run the timer for at least 60 seconds and click Stop &amp; Log.
-            </p>
-          ) : (
-            <ul className="divide-y divide-[var(--border)]">
-              {sessions.map((s) => {
-                const rm = s.roadmapId ? roadmapById.get(s.roadmapId) : undefined;
-                return (
-                  <li
-                    key={s.id}
-                    className="flex flex-wrap items-center justify-between gap-4 py-3 text-sm"
-                  >
-                    <div className="flex items-center gap-3">
-                      <span
-                        className="sn-swatch-dot"
-                        style={{
-                          backgroundColor: rm ? rm.color : "var(--border-strong)",
-                        }}
-                        aria-hidden="true"
-                      />
-                      <div>
-                        <span className="font-medium">{s.title}</span>
-                        <span className="ml-2 text-xs text-[var(--muted)]">
-                          {rm ? rm.name : "General"} · {s.mode}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="tabular text-xs text-[var(--muted)]">
-                      <strong className="text-[var(--ink)]">{s.durationMinutes}m</strong> ·{" "}
-                      {s.localDate}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
+        {screen === "settings" && (
+          <ScreenPlaceholder
+            title="Settings"
+            subtitle="Profile, timezone, daily/yearly goals, timer preferences, and quote configuration will be built here."
+            stepHint="Step 4e"
+            onBackToToday={() => setScreen("today")}
+          />
+        )}
       </main>
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onSelectScreen={(next) => {
+          if (next === "roadmaps") setSelectedRoadmapId(null);
+          setScreen(next);
+        }}
+        onOpenRoadmap={(id) => {
+          setSelectedRoadmapId(id);
+          setScreen("roadmaps");
+        }}
+        roadmaps={roadmaps}
+        availableTopics={overview?.availableTopics ?? []}
+        timer={timer}
+        onStartOrPauseTimer={() =>
+          void runTimerCommand(timer?.isRunning ? api.timerPause : api.timerStart)
+        }
+        onStopTimer={() => void runTimerCommand(api.timerStop)}
+        onFocusTopic={(topic) => void handleFocusTopic(topic)}
+        onAddQuickTask={handleCreateOneOff}
+      />
+
+      <div className="sn-toast-host" aria-live="polite">
+        {toasts.map((t) => (
+          <div key={t.id} className="sn-toast">
+            <span>{t.message}</span>
+            {t.undo && (
+              <button
+                type="button"
+                className="sn-btn-quiet"
+                onClick={() => {
+                  const fn = t.undo;
+                  setToasts((prev) => prev.filter((x) => x.id !== t.id));
+                  if (fn) void fn();
+                }}
+              >
+                Undo
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

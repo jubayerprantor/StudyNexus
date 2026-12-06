@@ -43,7 +43,7 @@ fn tauri_commands_end_to_end_ipc_harness() {
     // 1. Settings commands
     let settings_val = invoke_ipc(&webview, "get_settings", json!({})).unwrap();
     let settings: SettingsRecord = serde_json::from_value(settings_val).unwrap();
-    assert_eq!(settings.timezone, "UTC");
+    assert!(studynexus_core::streak::parse_timezone(&settings.timezone).is_ok());
 
     let updated_val = invoke_ipc(
         &webview,
@@ -166,4 +166,16 @@ fn tauri_commands_end_to_end_ipc_harness() {
     )
     .unwrap_err();
     assert_eq!(bad_color_err["code"], "validation");
+
+    let created_task = invoke_ipc(
+        &webview,
+        "create_one_off_task",
+        json!({ "input": { "title": "IPC Task" } }),
+    )
+    .unwrap();
+    assert_eq!(created_task["title"], "IPC Task");
+
+    let overview = invoke_ipc(&webview, "get_today_overview", json!({})).unwrap();
+    assert_eq!(overview["weekDays"].as_array().unwrap().len(), 7);
+    assert_eq!(overview["nextUp"].as_array().unwrap().len(), 2);
 }

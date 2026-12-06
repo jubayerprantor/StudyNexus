@@ -9,6 +9,7 @@ pub mod roadmap_repo;
 pub mod session_repo;
 pub mod settings_repo;
 pub mod timer_repo;
+pub mod today_repo;
 pub mod topic_repo;
 
 use std::fs;
@@ -277,14 +278,23 @@ fn configure_connection(conn: &Connection, enable_wal: bool) -> Result<(), DbErr
     Ok(())
 }
 
+fn detect_default_timezone() -> String {
+    iana_time_zone::get_timezone()
+        .ok()
+        .and_then(|tz| parse_timezone(&tz).ok())
+        .map(|tz| tz.name().to_string())
+        .unwrap_or_else(|| "UTC".to_string())
+}
+
 fn ensure_default_settings(conn: &Connection) -> Result<(), DbError> {
     let exists: i64 = conn.query_row("SELECT COUNT(*) FROM settings", [], |row| row.get(0))?;
     if exists == 0 {
         let id = new_id();
         let now = now_utc_rfc3339();
+        let timezone = detect_default_timezone();
         conn.execute(
-            "INSERT INTO settings (id, created_at, updated_at) VALUES (?1, ?2, ?3)",
-            params![id, now, now],
+            "INSERT INTO settings (id, timezone, created_at, updated_at) VALUES (?1, ?2, ?3, ?4)",
+            params![id, timezone, now, now],
         )?;
     }
     Ok(())

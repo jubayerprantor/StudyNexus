@@ -1,17 +1,19 @@
 use chrono::{DateTime, Utc};
 use serde_json::json;
 use studynexus_desktop_lib::db::models::{
-    AddResourceInput, CreateMilestoneInput, CreateRoadmapInput, CreateSubjectInput,
-    CreateTopicInput, LogSessionInput, RoadmapListFilter, SessionFilter, UpdateRoadmapInput,
-    UpdateSettingsInput,
+    AddResourceInput, CreateMilestoneInput, CreateOneOffTaskInput, CreateRoadmapInput,
+    CreateSubjectInput, CreateTopicInput, LogSessionInput, NextUpEntry, RoadmapListFilter,
+    SessionFilter, UpdateRoadmapInput, UpdateSettingsInput,
 };
-use studynexus_desktop_lib::db::{roadmap_repo, session_repo, settings_repo, topic_repo, Database, DbError};
+use studynexus_desktop_lib::db::{
+    roadmap_repo, session_repo, settings_repo, today_repo, topic_repo, Database, DbError,
+};
 
 #[test]
 fn settings_update_and_quote_resolution() {
     let db = Database::open_in_memory().unwrap();
     let initial = settings_repo::get_settings(db.conn()).unwrap();
-    assert_eq!(initial.timezone, "UTC");
+    assert!(studynexus_core::streak::parse_timezone(&initial.timezone).is_ok());
     assert!(initial.show_quote);
 
     let patch: UpdateSettingsInput = serde_json::from_value(json!({
@@ -402,4 +404,110 @@ fn session_logging_consumes_freezes_and_deletion_refunds_orphaned_freeze() {
     let expired =
         session_repo::get_stats(db.conn(), "2026-01-08T18:00:00Z".parse().unwrap()).unwrap();
     assert_eq!(expired.display_streak, 0);
+}
+
+#[test]
+fn today_overview_computes_timezone_week_strip_and_merged_next_up() {
+    let mut db = Database::open_in_memory().unwrap();
+    settings_repo::update_settings(
+        db.conn(),
+        UpdateSettingsInput {
+            timezone: Some("America/Chicago".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    // 2026-12-06T03:00:00Z is Saturday 2026-12-05 21:00 CST in America/Chicago.
+    let now: DateTime<Utc> = "2026-12-06T03:00:00Z".parse().unwrap();
+
+    let rm = roadmap_repo::create_roadmap(
+        db.conn_mut(),
+        CreateRoadmapInput {
+            subject_id: None,
+            name: "Systems".into(),
+            description: None,
+            color: Some("#3D6FB3".into()),
+            icon: None,
+            status: None,
+            target_days: None,
+            default_timer_style: None,
+            scratchpad: None,
+            is_pinned: true,
+            milestones: vec![CreateMilestoneInput {
+                day_number: Some(1),
+                title: "Processes".into(),
+                objective: None,
+                duration_days: None,
+                topics: vec![
+                    CreateTopicInput { title: "Fork and exec".into(), done: false },
+                    CreateTopicInput { title: "Signals".into(), done: false },
+                ],
+            }],
+            markdown: None,
+        },
+    )
+    .unwrap();
+
+    session_repo::log_session(
+        db.conn_mut(),
+        LogSessionInput {
+            roadmap_id: Some(rm.roadmap.id.clone()),
+            subject_id: None,
+            topic_id: None,
+            title: "Saturday review".into(),
+            mode: Some("focus".into()),
+            duration_minutes: 45,
+            interruptions: 0,
+            notes: None,
+            occurred_at: Some(now),
+        },
+    )
+    .unwrap();
+
+    // Seed a Saturday (day_of_week = 6) recurring schedule and a one-off task.
+    db.conn()
+        .execute(
+            "INSERT INTO schedule (id, roadmap_id, title, kind, day_of_week, date, start_time, end_time, color, created_at, updated_at)
+             VALUES ('sched-sat', ?1, 'OS Lab', 'study', 6, NULL, '14:00', '15:30', NULL, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+            [&rm.roadmap.id],
+        )
+        .unwrap();
+
+    let task = today_repo::create_one_off_task(
+        db.conn(),
+        CreateOneOffTaskInput {
+            title: "Read paper".into(),
+            time: Some("18:00".into()),
+            date: None,
+        },
+        now,
+    )
+    .unwrap();
+    assert_eq!(task.date, "2026-12-05");
+
+    let overview = today_repo::get_today_overview(db.conn(), now).unwrap();
+    assert!(!overview.is_empty);
+    assert_eq!(overview.today_date, "2026-12-05");
+    assert_eq!(overview.greeting_period, "evening");
+    assert_eq!(overview.week_days.len(), 7);
+    assert_eq!(overview.week_days[0].weekday_label, "Sun");
+    assert_eq!(overview.week_days[6].weekday_label, "Sat");
+    assert!(overview.week_days[6].is_today);
+    assert_eq!(overview.week_days[6].total_minutes, 45);
+    assert_eq!(overview.week_total_minutes, 45);
+
+    assert_eq!(overview.next_up.len(), 3);
+    assert!(matches!(&overview.next_up[0], NextUpEntry::Schedule(s) if s.title == "OS Lab" && !s.done));
+    assert!(matches!(&overview.next_up[1], NextUpEntry::OneOff(o) if o.title == "Read paper" && !o.done));
+    assert!(matches!(&overview.next_up[2], NextUpEntry::Topic(t) if t.title == "Fork and exec"));
+
+    // Toggle both one-off task and schedule completion.
+    let done_task = today_repo::toggle_one_off_task(db.conn(), &task.id, true).unwrap();
+    assert!(done_task.done);
+    assert!(today_repo::toggle_schedule_completion(db.conn(), "sched-sat", "2026-12-05", true).unwrap());
+
+    let after = today_repo::get_today_overview(db.conn(), now).unwrap();
+    assert!(matches!(&after.next_up[0], NextUpEntry::Schedule(s) if s.done));
+    assert!(matches!(&after.next_up[1], NextUpEntry::OneOff(o) if o.done));
 }

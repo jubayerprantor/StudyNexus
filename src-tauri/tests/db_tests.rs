@@ -56,7 +56,7 @@ fn in_memory_database_initializes_schema_and_default_settings() {
         ]
     );
 
-    assert_eq!(db.configured_timezone().unwrap(), chrono_tz::UTC);
+    assert!(db.configured_timezone().is_ok());
 }
 
 #[test]

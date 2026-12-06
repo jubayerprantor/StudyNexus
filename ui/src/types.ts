@@ -1,5 +1,23 @@
 export type TimerMode = "focus" | "pomodoro" | "continuous";
 export type TimerPhase = "idle" | "focus" | "break";
+export type AppScreen =
+  | "today"
+  | "roadmaps"
+  | "timetable"
+  | "analytics"
+  | "logs"
+  | "settings";
+
+export const CURATED_SWATCHES = [
+  { name: "Cobalt", hex: "#3D6FB3" },
+  { name: "Teal", hex: "#2E8B84" },
+  { name: "Violet", hex: "#7A5BB0" },
+  { name: "Terracotta", hex: "#B8613B" },
+  { name: "Moss", hex: "#4A7C59" },
+  { name: "Berry", hex: "#A85475" },
+  { name: "Ochre", hex: "#8C6D2E" },
+  { name: "Slate", hex: "#526A82" },
+] as const;
 
 export interface TimerSyncPayload {
   mode: TimerMode;
@@ -62,6 +80,12 @@ export interface SettingsRecord {
   yearlyGoalHours: number;
 }
 
+export interface QuoteOutput {
+  text: string;
+  author: string;
+  isCustom: boolean;
+}
+
 export interface OverallStats {
   totalMinutes: number;
   todayMinutes: number;
@@ -93,6 +117,82 @@ export interface RoadmapSummary {
   totalTopics: number;
   completedTopics: number;
   totalMinutes: number;
+}
+
+export interface WeekSegment {
+  roadmapId: string | null;
+  roadmapName: string;
+  color: string | null;
+  minutes: number;
+}
+
+export interface WeekDaySummary {
+  date: string;
+  weekdayLabel: string;
+  isToday: boolean;
+  totalMinutes: number;
+  segments: WeekSegment[];
+}
+
+export interface NextUpScheduleItem {
+  itemType: "schedule";
+  id: string;
+  title: string;
+  kind: string;
+  startTime: string;
+  endTime: string;
+  roadmapId: string | null;
+  roadmapName: string | null;
+  color: string | null;
+  done: boolean;
+}
+
+export interface NextUpOneOffItem {
+  itemType: "oneOff";
+  id: string;
+  title: string;
+  date: string;
+  time: string | null;
+  done: boolean;
+}
+
+export interface NextUpTopicItem {
+  itemType?: "topic";
+  topicId: string;
+  milestoneId: string;
+  milestoneTitle: string;
+  roadmapId: string;
+  roadmapName: string;
+  color: string;
+  title: string;
+  done: boolean;
+}
+
+export type NextUpEntry =
+  | NextUpScheduleItem
+  | NextUpOneOffItem
+  | (NextUpTopicItem & { itemType: "topic" });
+
+export interface TodayOverview {
+  todayDate: string;
+  dateLabel: string;
+  greetingPeriod: "morning" | "afternoon" | "evening";
+  isEmpty: boolean;
+  weekDays: WeekDaySummary[];
+  weekTotalMinutes: number;
+  dailyGoalMinutes: number;
+  nextUp: NextUpEntry[];
+  availableTopics: NextUpTopicItem[];
+}
+
+export interface ToggleTopicResult {
+  topic: {
+    id: string;
+    milestoneId: string;
+    title: string;
+    done: boolean;
+  };
+  milestoneStatus: string;
 }
 
 export interface CommandError {

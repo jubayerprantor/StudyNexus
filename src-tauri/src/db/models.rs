@@ -362,3 +362,93 @@ pub struct TimerCheckpointRecord {
     pub created_at: String,
     pub updated_at: String,
 }
+
+// ---------------------------------------------------------------------------
+// Today Overview & Quick Tasks
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeekSegment {
+    pub roadmap_id: Option<String>,
+    pub roadmap_name: String,
+    pub color: Option<String>,
+    pub minutes: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeekDaySummary {
+    pub date: String,
+    pub weekday_label: String,
+    pub is_today: bool,
+    pub total_minutes: i64,
+    pub segments: Vec<WeekSegment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NextUpScheduleItem {
+    pub id: String,
+    pub title: String,
+    pub kind: String,
+    pub start_time: String,
+    pub end_time: String,
+    pub roadmap_id: Option<String>,
+    pub roadmap_name: Option<String>,
+    pub color: Option<String>,
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NextUpOneOffItem {
+    pub id: String,
+    pub title: String,
+    pub date: String,
+    pub time: Option<String>,
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NextUpTopicItem {
+    pub topic_id: String,
+    pub milestone_id: String,
+    pub milestone_title: String,
+    pub roadmap_id: String,
+    pub roadmap_name: String,
+    pub color: String,
+    pub title: String,
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "itemType", rename_all = "camelCase")]
+pub enum NextUpEntry {
+    Schedule(NextUpScheduleItem),
+    OneOff(NextUpOneOffItem),
+    Topic(NextUpTopicItem),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TodayOverview {
+    pub today_date: String,
+    pub date_label: String,
+    pub greeting_period: String,
+    pub is_empty: bool,
+    pub week_days: Vec<WeekDaySummary>,
+    pub week_total_minutes: i64,
+    pub daily_goal_minutes: i64,
+    pub next_up: Vec<NextUpEntry>,
+    pub available_topics: Vec<NextUpTopicItem>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateOneOffTaskInput {
+    pub title: String,
+    pub time: Option<String>,
+    pub date: Option<String>,
+}

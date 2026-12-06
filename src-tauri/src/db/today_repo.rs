@@ -1,0 +1,329 @@
+//! Repository for the Today overview: timezone week strip, merged Next Up, and tasks.
+
+use std::collections::{BTreeMap, HashSet};
+
+use chrono::{DateTime, Datelike, Duration, Timelike, Utc};
+use rusqlite::{params, Connection, OptionalExtension};
+use studynexus_core::streak::parse_timezone;
+
+use super::models::{
+    CreateOneOffTaskInput, NextUpEntry, NextUpOneOffItem, NextUpScheduleItem, NextUpTopicItem,
+    TodayOverview, WeekDaySummary, WeekSegment,
+};
+use super::settings_repo::get_settings;
+use super::{new_id, now_utc_rfc3339, DbError};
+
+const WEEKDAY_LABELS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/// Builds the complete Today overview anchored in `settings.timezone` at `now_utc`.
+pub fn get_today_overview(
+    conn: &Connection,
+    now_utc: DateTime<Utc>,
+) -> Result<TodayOverview, DbError> {
+    let settings = get_settings(conn)?;
+    let tz = parse_timezone(&settings.timezone)?;
+    let local_now = now_utc.with_timezone(&tz);
+    let today = local_now.date_naive();
+    let today_str = today.format("%Y-%m-%d").to_string();
+    let date_label = local_now.format("%A, %b %-d").to_string();
+    let greeting_period = match local_now.hour() {
+        5..=11 => "morning",
+        12..=17 => "afternoon",
+        _ => "evening",
+    }
+    .to_string();
+
+    let days_from_sun = i64::from(today.weekday().num_days_from_sunday());
+    let week_start = today - Duration::days(days_from_sun);
+    let week_end = week_start + Duration::days(6);
+    let week_start_str = week_start.format("%Y-%m-%d").to_string();
+    let week_end_str = week_end.format("%Y-%m-%d").to_string();
+
+    // Aggregate session minutes per day and roadmap for the current Sun–Sat week.
+    let mut week_stmt = conn.prepare(
+        "SELECT s.local_date, s.roadmap_id, r.name, r.color, SUM(s.duration_minutes)
+         FROM session s
+         LEFT JOIN roadmap r ON r.id = s.roadmap_id
+         WHERE s.local_date >= ?1 AND s.local_date <= ?2
+         GROUP BY s.local_date, s.roadmap_id, r.name, r.color
+         ORDER BY s.local_date ASC, r.name ASC",
+    )?;
+    let week_rows = week_stmt
+        .query_map(params![week_start_str, week_end_str], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, i64>(4)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut segments_by_date: BTreeMap<String, Vec<WeekSegment>> = BTreeMap::new();
+    for (date, roadmap_id, roadmap_name, color, minutes) in week_rows {
+        segments_by_date.entry(date).or_default().push(WeekSegment {
+            roadmap_id,
+            roadmap_name: roadmap_name.unwrap_or_else(|| "Personal".to_string()),
+            color,
+            minutes,
+        });
+    }
+
+    let mut week_days = Vec::with_capacity(7);
+    let mut week_total_minutes = 0_i64;
+    for offset in 0..7_i64 {
+        let day = week_start + Duration::days(offset);
+        let date_str = day.format("%Y-%m-%d").to_string();
+        let segments = segments_by_date.remove(&date_str).unwrap_or_default();
+        let total_minutes: i64 = segments.iter().map(|s| s.minutes).sum();
+        week_total_minutes += total_minutes;
+
+        week_days.push(WeekDaySummary {
+            date: date_str,
+            weekday_label: WEEKDAY_LABELS[offset as usize].to_string(),
+            is_today: day == today,
+            total_minutes,
+            segments,
+        });
+    }
+
+    // Today's schedule items + completions.
+    let today_dow = i64::from(today.weekday().num_days_from_sunday());
+    let mut sched_stmt = conn.prepare(
+        "SELECT sc.id, sc.title, sc.kind, sc.start_time, sc.end_time,
+                sc.roadmap_id, r.name, COALESCE(sc.color, r.color),
+                CASE WHEN comp.id IS NOT NULL THEN 1 ELSE 0 END
+         FROM schedule sc
+         LEFT JOIN roadmap r ON r.id = sc.roadmap_id
+         LEFT JOIN schedule_completion comp
+                ON comp.schedule_id = sc.id AND comp.date = ?1
+         WHERE sc.date = ?1 OR (sc.date IS NULL AND sc.day_of_week = ?2)
+         ORDER BY sc.start_time ASC, sc.created_at ASC",
+    )?;
+    let schedules = sched_stmt
+        .query_map(params![today_str, today_dow], |row| {
+            Ok(NextUpScheduleItem {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                kind: row.get(2)?,
+                start_time: row.get(3)?,
+                end_time: row.get(4)?,
+                roadmap_id: row.get(5)?,
+                roadmap_name: row.get(6)?,
+                color: row.get(7)?,
+                done: row.get::<_, i64>(8)? != 0,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    // Today's one-off tasks.
+    let mut one_off_stmt = conn.prepare(
+        "SELECT id, title, date, time, completed_at
+         FROM one_off_task
+         WHERE date = ?1
+         ORDER BY CASE WHEN time IS NULL THEN 1 ELSE 0 END, time ASC, created_at ASC",
+    )?;
+    let one_offs = one_off_stmt
+        .query_map(params![today_str], |row| {
+            let completed_at: Option<String> = row.get(4)?;
+            Ok(NextUpOneOffItem {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                date: row.get(2)?,
+                time: row.get(3)?,
+                done: completed_at.is_some(),
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    // Next unchecked topic per active non-archived roadmap.
+    let mut topic_stmt = conn.prepare(
+        "SELECT t.id, m.id, m.title, r.id, r.name, r.color, t.title
+         FROM topic t
+         JOIN milestone m ON m.id = t.milestone_id
+         JOIN roadmap r ON r.id = m.roadmap_id
+         WHERE r.archived_at IS NULL
+           AND r.status IN ('active', 'planned', 'paused')
+           AND t.done = 0
+         ORDER BY r.is_pinned DESC, r.updated_at DESC, r.id ASC,
+                  m.day_number ASC, t.position ASC, t.created_at ASC",
+    )?;
+    let all_unchecked = topic_stmt
+        .query_map([], |row| {
+            Ok(NextUpTopicItem {
+                topic_id: row.get(0)?,
+                milestone_id: row.get(1)?,
+                milestone_title: row.get(2)?,
+                roadmap_id: row.get(3)?,
+                roadmap_name: row.get(4)?,
+                color: row.get(5)?,
+                title: row.get(6)?,
+                done: false,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut seen_roadmaps: HashSet<String> = HashSet::new();
+    let mut available_topics = Vec::new();
+    for item in all_unchecked {
+        if seen_roadmaps.insert(item.roadmap_id.clone()) {
+            available_topics.push(item);
+        }
+    }
+
+    let mut next_up: Vec<NextUpEntry> = Vec::new();
+    for s in schedules {
+        next_up.push(NextUpEntry::Schedule(s));
+    }
+    for o in one_offs {
+        next_up.push(NextUpEntry::OneOff(o));
+    }
+    for t in &available_topics {
+        next_up.push(NextUpEntry::Topic(t.clone()));
+    }
+
+    let active_roadmap_count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM roadmap WHERE archived_at IS NULL",
+        [],
+        |r| r.get(0),
+    )?;
+    let total_session_count: i64 =
+        conn.query_row("SELECT COUNT(*) FROM session", [], |r| r.get(0))?;
+    let is_empty = active_roadmap_count == 0 && total_session_count == 0 && next_up.is_empty();
+
+    Ok(TodayOverview {
+        today_date: today_str,
+        date_label,
+        greeting_period,
+        is_empty,
+        week_days,
+        week_total_minutes,
+        daily_goal_minutes: settings.daily_goal_minutes,
+        next_up,
+        available_topics,
+    })
+}
+
+/// Creates a one-off task for `input.date` (defaulting to today in `settings.timezone`).
+pub fn create_one_off_task(
+    conn: &Connection,
+    input: CreateOneOffTaskInput,
+    now_utc: DateTime<Utc>,
+) -> Result<NextUpOneOffItem, DbError> {
+    let title = input.title.trim();
+    if title.is_empty() {
+        return Err(DbError::Validation("task title cannot be empty".into()));
+    }
+
+    let date = match input.date {
+        Some(d) => d,
+        None => {
+            let settings = get_settings(conn)?;
+            let tz = parse_timezone(&settings.timezone)?;
+            now_utc.with_timezone(&tz).date_naive().format("%Y-%m-%d").to_string()
+        }
+    };
+    let time = input.time.and_then(|t| {
+        let trimmed = t.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    });
+
+    let id = new_id();
+    let now = now_utc_rfc3339();
+    conn.execute(
+        "INSERT INTO one_off_task (id, title, date, time, completed_at, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?5)",
+        params![id, title, date, time, now],
+    )?;
+
+    Ok(NextUpOneOffItem {
+        id,
+        title: title.to_string(),
+        date,
+        time,
+        done: false,
+    })
+}
+
+/// Toggles completion status on a one-off task.
+pub fn toggle_one_off_task(
+    conn: &Connection,
+    task_id: &str,
+    done: bool,
+) -> Result<NextUpOneOffItem, DbError> {
+    let now = now_utc_rfc3339();
+    let completed_at = if done { Some(now.clone()) } else { None };
+    let changed = conn.execute(
+        "UPDATE one_off_task SET completed_at = ?2, updated_at = ?3 WHERE id = ?1",
+        params![task_id, completed_at, now],
+    )?;
+    if changed == 0 {
+        return Err(DbError::NotFound(format!("one_off_task '{task_id}'")));
+    }
+
+    conn.query_row(
+        "SELECT id, title, date, time, completed_at FROM one_off_task WHERE id = ?1",
+        params![task_id],
+        |row| {
+            let completed: Option<String> = row.get(4)?;
+            Ok(NextUpOneOffItem {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                date: row.get(2)?,
+                time: row.get(3)?,
+                done: completed.is_some(),
+            })
+        },
+    )
+    .map_err(DbError::Sqlite)
+}
+
+/// Deletes a one-off task.
+pub fn delete_one_off_task(conn: &Connection, task_id: &str) -> Result<(), DbError> {
+    let deleted = conn.execute("DELETE FROM one_off_task WHERE id = ?1", params![task_id])?;
+    if deleted == 0 {
+        return Err(DbError::NotFound(format!("one_off_task '{task_id}'")));
+    }
+    Ok(())
+}
+
+/// Marks or unmarks a schedule occurrence on `date` (`YYYY-MM-DD`) as completed.
+pub fn toggle_schedule_completion(
+    conn: &Connection,
+    schedule_id: &str,
+    date: &str,
+    done: bool,
+) -> Result<bool, DbError> {
+    let exists: Option<String> = conn
+        .query_row(
+            "SELECT id FROM schedule WHERE id = ?1",
+            params![schedule_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if exists.is_none() {
+        return Err(DbError::NotFound(format!("schedule '{schedule_id}'")));
+    }
+
+    if done {
+        let now = now_utc_rfc3339();
+        conn.execute(
+            "INSERT INTO schedule_completion (id, schedule_id, date, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?4)
+             ON CONFLICT(schedule_id, date) DO UPDATE SET updated_at = excluded.updated_at",
+            params![new_id(), schedule_id, date, now],
+        )?;
+    } else {
+        conn.execute(
+            "DELETE FROM schedule_completion WHERE schedule_id = ?1 AND date = ?2",
+            params![schedule_id, date],
+        )?;
+    }
+
+    Ok(done)
+}
