@@ -315,6 +315,73 @@ export function App() {
     );
   }, [timer, nowPerfMs, settings?.focusDurationMins]);
 
+  const isFloatWindow =
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("window") === "float";
+
+  if (isFloatWindow) {
+    const mins = Math.floor(Math.max(0, displaySecs) / 60);
+    const secs = Math.max(0, displaySecs) % 60;
+    const clockStr = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+    const phaseLabel = !timer
+      ? "Loading"
+      : timer.phase === "idle"
+        ? "Ready"
+        : timer.isRunning
+          ? timer.phase === "break"
+            ? "Break"
+            : "Focusing"
+          : "Paused";
+
+    return (
+      <main className="min-h-screen bg-[var(--bg)] text-[var(--ink)] p-3 flex flex-col justify-between gap-2">
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-[0.6875rem] uppercase tracking-[0.08em] text-[var(--muted)]">
+            {phaseLabel}
+          </span>
+          <span className="text-[0.75rem] font-medium truncate">
+            {timer?.title || "Personal study"}
+          </span>
+        </div>
+
+        <div
+          className="text-[2.25rem] font-medium tabular-nums leading-none"
+          style={{ color: timer?.isRunning ? "var(--running)" : "var(--ink)" }}
+        >
+          {clockStr}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            className={`sn-btn flex-1 ${timer?.isRunning ? "sn-btn-running" : "sn-btn-primary"}`}
+            onClick={() =>
+              void runTimerCommand(timer?.isRunning ? api.timerPause : api.timerStart)
+            }
+          >
+            {timer?.isRunning ? "Pause" : timer?.phase === "idle" ? "Start" : "Resume"}
+          </button>
+          {timer && timer.phase !== "idle" && (
+            <button
+              type="button"
+              className="sn-btn"
+              onClick={() => void runTimerCommand(api.timerStop)}
+            >
+              Stop
+            </button>
+          )}
+          <button
+            type="button"
+            className="sn-btn"
+            onClick={() => void api.focusMainWindow()}
+          >
+            Main
+          </button>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <div className="sn-app-shell">
       <Sidebar
@@ -357,6 +424,9 @@ export function App() {
             onStopTimer={() => void runTimerCommand(api.timerStop)}
             onResetTimer={() => void runTimerCommand(api.timerReset)}
             onAddTime={(mins) => void runTimerCommand(() => api.timerAddTime(mins))}
+            onOpenFloat={() =>
+              void api.openFloatWindow().catch((err) => setErrorBanner(formatError(err)))
+            }
             onConfigureSession={(inp) =>
               void runTimerCommand(() => api.timerConfigureSession(inp))
             }

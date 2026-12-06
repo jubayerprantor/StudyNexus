@@ -53,6 +53,7 @@ interface TodayScreenProps {
   onStopTimer: () => void;
   onResetTimer: () => void;
   onAddTime: (minutes: number) => void;
+  onOpenFloat: () => void;
   onConfigureSession: (input: {
     title?: string;
     roadmapId?: string | null;
@@ -84,6 +85,7 @@ export function TodayScreen({
   onStopTimer,
   onResetTimer,
   onAddTime,
+  onOpenFloat,
   onConfigureSession,
   onFocusTopic,
   onToggleTopic,
@@ -497,6 +499,10 @@ export function TodayScreen({
                 Reset
               </button>
             )}
+
+            <button type="button" className="sn-btn" onClick={onOpenFloat}>
+              Float window
+            </button>
           </div>
 
           {timer && (timer.interruptions > 0 || timer.sessionFocusMs > 0) && (

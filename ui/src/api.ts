@@ -206,6 +206,9 @@ export const api = {
     roadmapId?: string | null;
     topicId?: string | null;
   }) => invoke<TimerActionResult>("timer_configure_session", { input }),
+  openFloatWindow: () => invoke<void>("open_float_window"),
+  closeFloatWindow: () => invoke<void>("close_float_window"),
+  focusMainWindow: () => invoke<void>("focus_main_window"),
 
   onTimerState: (cb: (payload: TimerSyncPayload) => void): Promise<UnlistenFn> =>
     listen<TimerSyncPayload>("timer:state", (e) => cb(e.payload)),

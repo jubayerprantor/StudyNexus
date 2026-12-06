@@ -1,9 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default desktop capabilities for StudyNexus main window",
-  "windows": ["main"],
+  "description": "Default desktop capabilities for StudyNexus main and float windows",
+  "windows": ["main", "float"],
   "permissions": [
-    "core:default"
+    "core:default",
+    "notification:default"
   ]
 }

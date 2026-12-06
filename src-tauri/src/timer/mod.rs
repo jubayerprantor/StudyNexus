@@ -221,11 +221,46 @@ impl TimerService {
 
         if let Some(ref session) = logged {
             let _ = app.emit("timer:session-logged", session);
+            crate::desktop::send_native_notification(
+                app,
+                "Session logged",
+                &format!("{} ({} min)", session.title, session.duration_minutes),
+            );
+        }
+        for ev in &events {
+            if let TimerEvent::PhaseChanged { from, to, .. } = ev {
+                match (from, to) {
+                    (TimerPhase::Focus, TimerPhase::Break) => {
+                        crate::desktop::send_native_notification(
+                            app,
+                            "Focus complete",
+                            "Time for a break.",
+                        );
+                    }
+                    (TimerPhase::Break, TimerPhase::Focus) => {
+                        crate::desktop::send_native_notification(
+                            app,
+                            "Break complete",
+                            "Ready for the next focus block.",
+                        );
+                    }
+                    _ => {}
+                }
+            }
         }
         if should_emit {
             let _ = app.emit("timer:state", &payload);
+            crate::desktop::update_tray_tooltip(app, &payload);
         }
         Ok(())
+    }
+
+    /// Returns true while a timer session is active (running or paused).
+    pub fn is_active(&self) -> bool {
+        self.inner
+            .lock()
+            .map(|rt| rt.state.phase != TimerPhase::Idle)
+            .unwrap_or(false)
     }
 
     /// Returns the live timer state evaluated at `now_ms`.

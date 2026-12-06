@@ -13,6 +13,7 @@ fn emit_timer_events<R: Runtime>(app: &AppHandle<R>, result: &TimerActionResult)
         let _ = app.emit("timer:session-logged", session);
     }
     let _ = app.emit("timer:state", &result.timer);
+    crate::desktop::update_tray_tooltip(app, &result.timer);
 }
 
 #[tauri::command]
@@ -99,4 +100,24 @@ pub fn timer_configure_session<R: Runtime>(
     let res = state.timer.configure_session(&db, input)?;
     emit_timer_events(&app, &res);
     Ok(res)
+}
+
+#[tauri::command]
+pub fn open_float_window<R: Runtime>(app: AppHandle<R>) -> Result<(), CommandError> {
+    crate::desktop::open_float_window(&app).map_err(|e| CommandError {
+        code: "internal",
+        message: e.to_string(),
+    })
+}
+
+#[tauri::command]
+pub fn close_float_window<R: Runtime>(app: AppHandle<R>) -> Result<(), CommandError> {
+    crate::desktop::close_float_window(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn focus_main_window<R: Runtime>(app: AppHandle<R>) -> Result<(), CommandError> {
+    crate::desktop::show_main_window(&app);
+    Ok(())
 }
