@@ -1,1 +1,22 @@
+# Legacy Next.js repo (READ-ONLY reference, never commit)
 legacy/
+
+# Rust / Cargo
+/target/
+**/*.rs.bk
+
+# Frontend (added in Step 4)
+ui/node_modules/
+ui/dist/
+
+# Local SQLite databases & backups
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.log

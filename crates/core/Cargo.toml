@@ -1,0 +1,14 @@
+[package]
+name = "studynexus-core"
+version = "0.1.0"
+edition = "2021"
+description = "Pure domain logic for StudyNexus Desktop (no Tauri or SQLite dependencies)"
+
+[dependencies]
+chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[dev-dependencies]
+serde_json = "1"

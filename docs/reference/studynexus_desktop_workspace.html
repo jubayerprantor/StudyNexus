@@ -1,0 +1,2264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StudyNexus Desktop</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    /* =========================================================================
+       1. DESIGN TOKENS (LIGHT THEME ONLY — 100% TOKEN-DRIVEN)
+       ========================================================================= */
+    :root {
+      --bg: #FAFAF8;
+      --bg-hover: #F3F2EE;
+      --bg-active: #ECEBE5;
+      --ink: #1A1A18;
+      --muted: #5F5F5A;
+      --border: #E4E3DD;
+      --border-strong: #D4D3CC;
+      --border-dashed: #C9C8C1;
+      --chk-border: #8A8983;
+
+      --running: #2563EB;
+      --amber: #9A6700;
+      --danger: #A63A3A;
+
+      /* 8 Curated Roadmap Swatches */
+      --swatch-1: #3D6FB3; /* Machine Learning */
+      --swatch-2: #2E8B84; /* Python Libraries */
+      --swatch-3: #7A5BB0; /* OOP */
+      --swatch-4: #B8613B; /* Python Basics */
+      --swatch-5: #4A7C59; /* Moss */
+      --swatch-6: #A85475; /* Berry */
+      --swatch-7: #8C6D2E; /* Ochre */
+      --swatch-8: #526A82; /* Slate */
+
+      /* Neutral Heatmap Steps */
+      --heat-0: #F2F1EC;
+      --heat-1: #D9D8D0;
+      --heat-2: #A6A59C;
+      --heat-3: #66665E;
+      --heat-4: #1A1A18;
+
+      --overlay: rgba(26, 26, 24, 0.28);
+    }
+
+    /* =========================================================================
+       2. GLOBAL RESET & STRICT FLAT / SQUARE GEOMETRY
+       ========================================================================= */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      border-radius: 0;
+      box-shadow: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100vh;
+      background-color: var(--bg);
+      color: var(--ink);
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      font-size: 14px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: 0;
+      padding: 0;
+      cursor: pointer;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    /* Typography: DM Serif Display ONLY for Wordmark & Greeting */
+    .font-serif {
+      font-family: 'DM Serif Display', Georgia, serif;
+      font-weight: 400;
+    }
+
+    .tabular {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .muted {
+      color: var(--muted);
+    }
+
+    .lbl {
+      font-size: 12px;
+      font-weight: 500;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    /* 8px x 8px Square Roadmap Dot */
+    .dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      flex: none;
+    }
+
+    /* =========================================================================
+       3. APP SHELL (208PX STICKY SIDEBAR + SINGLE PAGE SCROLL MAIN)
+       ========================================================================= */
+    .shell {
+      display: flex;
+      min-height: 100vh;
+      width: 100%;
+    }
+
+    .shell.dimmed {
+      opacity: 0.22;
+      pointer-events: none;
+    }
+
+    .sidebar {
+      width: 208px;
+      flex: none;
+      padding: 36px 28px 28px;
+      border-right: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      background-color: var(--bg);
+    }
+
+    .wordmark {
+      font-size: 20px;
+      line-height: 1.1;
+      color: var(--ink);
+    }
+
+    .search-trigger {
+      margin: 20px 0 24px;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      min-height: 44px;
+      width: 100%;
+    }
+
+    .search-trigger:hover {
+      color: var(--ink);
+      border-bottom-color: var(--ink);
+    }
+
+    .nav-link {
+      display: flex;
+      align-items: center;
+      min-height: 44px;
+      font-size: 14px;
+      color: var(--muted);
+      width: 100%;
+      text-align: left;
+    }
+
+    .nav-link:hover {
+      color: var(--ink);
+    }
+
+    .nav-link.on {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .pinned-heading {
+      margin: 28px 0 6px;
+    }
+
+    .pin-link {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 44px;
+      font-size: 14px;
+      color: var(--ink);
+      width: 100%;
+      text-align: left;
+    }
+
+    .pin-link:hover {
+      background-color: var(--bg-hover);
+    }
+
+    .pin-name {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .pin-count {
+      margin-left: auto;
+      font-size: 12px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      flex: none;
+    }
+
+    .sidebar-footer {
+      margin-top: auto;
+      padding-top: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .sidebar-footer button {
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      color: var(--muted);
+    }
+
+    .sidebar-footer button:hover,
+    .sidebar-footer button.on {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    /* Main Content Canvas */
+    .main {
+      flex: 1;
+      min-width: 0;
+      padding: 44px 56px 48px;
+    }
+
+    .screen {
+      display: none;
+    }
+
+    .screen.active {
+      display: block;
+    }
+
+    /* =========================================================================
+       4. SHARED CONTROLS (44PX TARGETS, HAIRLINES, NO RADIUS/SHADOW)
+       ========================================================================= */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      padding: 0 20px;
+      min-height: 44px;
+      border: 1px solid var(--border-strong);
+      background-color: var(--bg);
+      color: var(--ink);
+      white-space: nowrap;
+    }
+
+    .btn:hover {
+      border-color: var(--ink);
+      background-color: var(--bg-hover);
+    }
+
+    .btn-primary {
+      background-color: var(--ink);
+      color: var(--bg);
+      border-color: var(--ink);
+    }
+
+    .btn-primary:hover {
+      opacity: 0.9;
+      background-color: var(--ink);
+      color: var(--bg);
+    }
+
+    .btn-running {
+      background-color: var(--running);
+      color: var(--bg);
+      border-color: var(--running);
+    }
+
+    .btn-running:hover {
+      opacity: 0.9;
+      background-color: var(--running);
+      color: var(--bg);
+    }
+
+    .btn-danger {
+      color: var(--danger);
+      border-color: var(--border-strong);
+    }
+
+    .btn-danger:hover {
+      border-color: var(--danger);
+      background-color: var(--bg-hover);
+    }
+
+    .btn-quiet {
+      min-height: 44px;
+      padding: 0 10px;
+      font-size: 12px;
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .btn-quiet:hover {
+      color: var(--ink);
+    }
+
+    .input, .select, .textarea {
+      min-height: 44px;
+      padding: 0 12px;
+      border: 1px solid var(--border-strong);
+      background-color: var(--bg);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 14px;
+      width: 100%;
+    }
+
+    .textarea {
+      padding: 12px;
+      min-height: 150px;
+      resize: vertical;
+      line-height: 1.6;
+    }
+
+    button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+      outline: 2px solid var(--ink);
+      outline-offset: -2px;
+    }
+
+    /* Accessible Square Checkbox */
+    .chk-btn {
+      width: 44px;
+      height: 44px;
+      margin: -14px -14px -14px -14px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: none;
+    }
+
+    .chk-box {
+      width: 16px;
+      height: 16px;
+      border: 1.5px solid var(--chk-border);
+      display: grid;
+      place-content: center;
+      background-color: var(--bg);
+    }
+
+    .chk-btn[aria-pressed="true"] .chk-box {
+      background-color: var(--ink);
+      border-color: var(--ink);
+    }
+
+    .chk-btn[aria-pressed="true"] .chk-box::after {
+      content: "";
+      width: 8px;
+      height: 4px;
+      border-left: 1.5px solid var(--bg);
+      border-bottom: 1.5px solid var(--bg);
+      transform: rotate(-45deg) translate(1px, -1px);
+    }
+
+    /* =========================================================================
+       5. TODAY SCREEN (EXACT 'TODAY, MERGED' ARTBOARD PROPORTIONS)
+       ========================================================================= */
+    .today-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 40px;
+    }
+
+    .today-greeting {
+      margin: 0;
+      font-size: 34px;
+      line-height: 1.15;
+    }
+
+    .page-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      padding-bottom: 20px;
+      margin-bottom: 28px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .page-title {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .today-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.3fr) minmax(280px, 1fr);
+      gap: 64px;
+      align-items: start;
+    }
+
+    .mode-bar {
+      display: flex;
+      gap: 22px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .mode-btn {
+      font-size: 13px;
+      color: var(--muted);
+      padding: 12px 0;
+      min-height: 44px;
+      border-bottom: 1.5px solid transparent;
+      margin-bottom: -1px;
+    }
+
+    .mode-btn:hover {
+      color: var(--ink);
+    }
+
+    .mode-btn.on {
+      color: var(--ink);
+      font-weight: 600;
+      border-bottom-color: var(--ink);
+    }
+
+    .linked-topic-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 20px;
+      min-height: 44px;
+      font-size: 14px;
+      color: var(--ink);
+    }
+
+    .linked-topic-btn:hover {
+      text-decoration: underline;
+    }
+
+    .timer-digits {
+      font-size: 112px;
+      font-weight: 500;
+      letter-spacing: -0.04em;
+      line-height: 1;
+      margin: 12px 0 28px;
+      color: var(--ink);
+    }
+
+    .timer-digits.running {
+      color: var(--running);
+    }
+
+    .timer-actions {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    /* THIS WEEK Stacked Bar Strip */
+    .week-block {
+      margin-top: 56px;
+    }
+
+    .week-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 16px;
+    }
+
+    .week-bars {
+      position: relative;
+      height: 96px;
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      align-items: end;
+      border-bottom: 1px solid var(--ink);
+    }
+
+    .week-goal-line {
+      position: absolute;
+      left: 0;
+      right: 0;
+      border-top: 1px dashed var(--border-dashed);
+      pointer-events: none;
+    }
+
+    .week-col {
+      display: flex;
+      flex-direction: column-reverse;
+      align-items: center;
+      justify-content: flex-start;
+      height: 100%;
+    }
+
+    .week-seg {
+      display: block;
+      width: 10px;
+    }
+
+    .week-days {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 8px;
+    }
+
+    .week-days .today-day {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .week-caption {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 10px;
+    }
+
+    /* NEXT UP Column */
+    .rw {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 13px 0;
+      border-top: 1px solid var(--border);
+      font-size: 14px;
+      min-height: 56px;
+    }
+
+    .rw-time {
+      width: 44px;
+      flex: none;
+      color: var(--muted);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .rw-body {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .rw-done {
+      text-decoration: line-through;
+      color: var(--muted);
+    }
+
+    .rw-sub {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 3px;
+    }
+
+    .focus-go {
+      margin-left: auto;
+      font-size: 12px;
+      color: var(--muted);
+      padding: 8px 0 8px 12px;
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .focus-go:hover {
+      color: var(--ink);
+      text-decoration: underline;
+    }
+
+    .add-task-trigger {
+      width: 100%;
+      text-align: left;
+      color: var(--muted);
+      border-top: 1px solid var(--border);
+      min-height: 48px;
+      display: flex;
+      align-items: center;
+      font-size: 14px;
+    }
+
+    .add-task-trigger:hover {
+      color: var(--ink);
+    }
+
+    /* =========================================================================
+       6. SECONDARY SCREENS (ROADMAPS, TIMETABLE, ANALYTICS, LOGS, SETTINGS)
+       ========================================================================= */
+    .swatch-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .swatch-btn {
+      min-height: 44px;
+      padding: 0 12px;
+      border: 1px solid var(--border);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+    }
+
+    .swatch-btn.selected {
+      border-color: var(--ink);
+      background-color: var(--bg-active);
+      font-weight: 500;
+    }
+
+    .tt-grid {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      border-top: 1px solid var(--border);
+      border-left: 1px solid var(--border);
+    }
+
+    .tt-col {
+      border-right: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      padding: 12px;
+      min-height: 210px;
+    }
+
+    .tt-head {
+      display: flex;
+      justify-content: space-between;
+      padding-bottom: 8px;
+      margin-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .tt-entry {
+      padding: 8px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+    }
+
+    .tt-entry:last-child {
+      border-bottom: 0;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 28px;
+    }
+
+    .kpi-cell {
+      padding: 18px 16px;
+      border-right: 1px solid var(--border);
+    }
+
+    .kpi-cell:last-child {
+      border-right: 0;
+    }
+
+    .kpi-num {
+      font-size: 28px;
+      font-weight: 500;
+      margin-top: 6px;
+    }
+
+    .heatmap-wrap {
+      padding: 20px 0 28px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .heatmap-grid {
+      display: grid;
+      grid-auto-flow: column;
+      grid-template-rows: repeat(7, 13px);
+      gap: 3px;
+      margin-top: 14px;
+      padding: 12px;
+      border: 1px solid var(--border);
+      width: fit-content;
+      max-width: 100%;
+    }
+
+    .heat-cell {
+      width: 13px;
+      height: 13px;
+    }
+
+    .data-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    .data-table th, .data-table td {
+      text-align: left;
+      padding: 12px 10px;
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+    }
+
+    .data-table th {
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .behind-pace {
+      color: var(--amber);
+      font-weight: 500;
+    }
+
+    .settings-row {
+      display: grid;
+      grid-template-columns: 220px 1fr;
+      gap: 24px;
+      align-items: center;
+      padding: 14px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .empty-block {
+      padding: 40px 0;
+      border-bottom: 1px solid var(--border);
+      max-width: 520px;
+    }
+
+    .empty-block h2 {
+      margin: 0 0 8px;
+      font-size: 18px;
+      font-weight: 500;
+    }
+
+    .empty-block p {
+      margin: 0 0 20px;
+      color: var(--muted);
+    }
+
+    /* =========================================================================
+       7. FLOAT WINDOW, COMMAND PALETTE & TOAST
+       ========================================================================= */
+    .float-bar {
+      display: none;
+      position: fixed;
+      right: 24px;
+      bottom: 24px;
+      z-index: 60;
+      background-color: var(--bg);
+      border: 1px solid var(--ink);
+      padding: 16px 20px;
+      width: 340px;
+    }
+
+    .float-bar.open {
+      display: block;
+    }
+
+    .cmd-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 70;
+      background-color: var(--overlay);
+      align-items: flex-start;
+      justify-content: center;
+      padding-top: 12vh;
+    }
+
+    .cmd-backdrop.open {
+      display: flex;
+    }
+
+    .cmd-modal {
+      width: 100%;
+      max-width: 520px;
+      background-color: var(--bg);
+      border: 1px solid var(--ink);
+    }
+
+    .cmd-input {
+      width: 100%;
+      min-height: 52px;
+      padding: 0 16px;
+      border: 0;
+      border-bottom: 1px solid var(--border);
+      background-color: var(--bg);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 14px;
+    }
+
+    .cmd-input:focus {
+      outline: none;
+    }
+
+    .cmd-item {
+      width: 100%;
+      min-height: 44px;
+      padding: 0 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+      text-align: left;
+    }
+
+    .cmd-item:last-child {
+      border-bottom: 0;
+    }
+
+    .cmd-item.selected, .cmd-item:hover {
+      background-color: var(--bg-active);
+    }
+
+    .toast-host {
+      position: fixed;
+      right: 24px;
+      bottom: 24px;
+      z-index: 50;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      align-items: flex-end;
+    }
+
+    .toast {
+      background-color: var(--ink);
+      color: var(--bg);
+      padding: 0 16px;
+      min-height: 44px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      font-size: 13px;
+    }
+
+    .toast button {
+      color: var(--bg);
+      text-decoration: underline;
+      font-weight: 600;
+      min-height: 44px;
+    }
+
+    @media (max-width: 980px) {
+      .main { padding: 28px 28px 40px; }
+      .today-grid { grid-template-columns: 1fr; gap: 40px; }
+      .tt-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .settings-row { grid-template-columns: 1fr; gap: 6px; }
+    }
+  </style>
+</head>
+<body>
+
+  <div id="shell" class="shell">
+    <!-- =======================================================================
+         LEFT SIDEBAR (208PX, TEXT-ONLY NAV, PINNED ROADMAPS, FOOTER)
+         ======================================================================= -->
+    <nav class="sidebar" aria-label="Primary">
+      <div class="wordmark font-serif">Study Nexus</div>
+
+      <button type="button" id="btn-search-cmd" class="search-trigger">
+        <span>Search</span>
+        <span class="tabular">Ctrl K</span>
+      </button>
+
+      <div id="nav-links">
+        <button type="button" class="nav-link on" data-screen="today">Today</button>
+        <button type="button" class="nav-link" data-screen="roadmaps">Roadmaps</button>
+        <button type="button" class="nav-link" data-screen="timetable">Timetable</button>
+        <button type="button" class="nav-link" data-screen="analytics">Analytics</button>
+        <button type="button" class="nav-link" data-screen="logs">Logs</button>
+      </div>
+
+      <div class="lbl pinned-heading">Pinned</div>
+      <div id="sidebar-pinned"></div>
+
+      <div class="sidebar-footer">
+        <button type="button" id="btn-nav-settings" data-screen="settings">Settings</button>
+        <span id="sidebar-streak" class="tabular">12 day streak</span>
+      </div>
+    </nav>
+
+    <!-- =======================================================================
+         MAIN CONTENT AREA
+         ======================================================================= -->
+    <main class="main">
+
+      <!-- SCREEN 1: TODAY -->
+      <section id="screen-today" class="screen active" aria-label="Today">
+        <header class="today-header">
+          <h1 id="today-greeting" class="today-greeting font-serif">Good afternoon, <em>Jubayer.</em></h1>
+          <span class="lbl">Saturday, Dec 5</span>
+        </header>
+
+        <div id="today-empty" class="empty-block" style="display: none;">
+          <h2>Ready for your first study session.</h2>
+          <p>Start a personal timer below, or create a roadmap to track milestones, topics, and weekly progress.</p>
+          <button type="button" class="btn btn-primary" id="btn-empty-create-rm">Create first roadmap</button>
+        </div>
+
+        <div class="today-grid">
+          <!-- LEFT COLUMN: TIMER + THIS WEEK -->
+          <div style="min-width: 0;">
+            <div class="mode-bar" role="tablist" aria-label="Timer mode">
+              <button type="button" role="tab" class="mode-btn on" data-mode="focus">Focus</button>
+              <button type="button" role="tab" class="mode-btn" data-mode="pomodoro">Pomodoro</button>
+              <button type="button" role="tab" class="mode-btn" data-mode="continuous">Continuous</button>
+            </div>
+
+            <button type="button" id="btn-linked-topic" class="linked-topic-btn" title="Click to unlink or cycle topic"></button>
+
+            <div id="timer-digits" class="timer-digits tabular">25:00</div>
+
+            <div class="timer-actions">
+              <button type="button" id="btn-timer-start" class="btn btn-primary">Start session</button>
+              <button type="button" id="btn-timer-stop" class="btn" style="display: none;">Stop &amp; Log</button>
+              <button type="button" id="btn-timer-plus" class="btn tabular">+10 min</button>
+              <button type="button" id="btn-timer-float" class="btn" style="margin-left: auto;">Float window</button>
+            </div>
+
+            <div id="week-block" class="week-block">
+              <div class="week-top">
+                <span class="lbl">This week</span>
+                <span id="week-total-text" class="tabular muted" style="font-size: 13px;">6.5 of 14 hrs</span>
+              </div>
+              <div id="week-bars" class="week-bars"></div>
+              <div class="week-days">
+                <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span class="today-day">Sat</span>
+              </div>
+              <div id="week-caption" class="week-caption">Dashed line is your daily goal, 2 hrs.</div>
+            </div>
+          </div>
+
+          <!-- RIGHT COLUMN: NEXT UP -->
+          <section id="nextup-col" style="min-width: 0;" aria-label="Next up">
+            <div class="lbl" style="margin-bottom: 12px;">Next up</div>
+            <div id="nextup-rows"></div>
+
+            <button type="button" id="btn-add-task-toggle" class="add-task-trigger">+ Add a task</button>
+            <form id="form-inline-task" style="display: none; padding-top: 12px; border-top: 1px solid var(--border);">
+              <label for="inline-task-input" class="lbl" style="display: block; margin-bottom: 6px;">New one-off task</label>
+              <div style="display: flex; gap: 8px;">
+                <input id="inline-task-input" type="text" class="input" placeholder="e.g., Review lecture slides" required />
+                <button type="submit" class="btn btn-primary">Add</button>
+              </div>
+            </form>
+          </section>
+        </div>
+      </section>
+
+      <!-- SCREEN 2: ROADMAPS -->
+      <section id="screen-roadmaps" class="screen" aria-label="Roadmaps">
+        <div id="rm-list-view">
+          <header class="page-header">
+            <h1 class="page-title">Roadmaps</h1>
+            <button type="button" id="btn-new-rm-toggle" class="btn btn-primary">+ New roadmap</button>
+          </header>
+
+          <div class="mode-bar" style="margin-bottom: 20px;">
+            <button type="button" class="mode-btn on" data-rm-tab="active">Active</button>
+            <button type="button" class="mode-btn" data-rm-tab="archived">Archived</button>
+          </div>
+
+          <form id="form-new-rm" style="display: none; padding-bottom: 24px; margin-bottom: 20px; border-bottom: 1px solid var(--border);">
+            <div style="display: grid; grid-template-columns: 1fr 140px; gap: 12px; margin-bottom: 14px;">
+              <div>
+                <label for="new-rm-name" class="lbl" style="display: block; margin-bottom: 6px;">Roadmap name</label>
+                <input id="new-rm-name" type="text" class="input" placeholder="e.g., Rust Systems" required />
+              </div>
+              <div>
+                <label for="new-rm-days" class="lbl" style="display: block; margin-bottom: 6px;">Target days</label>
+                <input id="new-rm-days" type="number" min="7" max="365" value="45" class="input tabular" />
+              </div>
+            </div>
+            <div style="margin-bottom: 14px;">
+              <div class="lbl" style="margin-bottom: 8px;">Color swatch</div>
+              <div id="new-rm-swatches" class="swatch-row"></div>
+            </div>
+            <div style="display: flex; gap: 8px;">
+              <button type="submit" class="btn btn-primary">Create roadmap</button>
+              <button type="button" id="btn-new-rm-cancel" class="btn">Cancel</button>
+            </div>
+          </form>
+
+          <div id="rm-list-body"></div>
+        </div>
+
+        <!-- ROADMAP DETAIL WORKSPACE -->
+        <div id="rm-detail-view" style="display: none;">
+          <button type="button" id="btn-rm-back" class="btn-quiet" style="padding-left: 0; margin-bottom: 12px;">← All roadmaps</button>
+          <header class="page-header">
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <span id="rm-detail-dot" class="dot"></span>
+              <h1 id="rm-detail-title" class="page-title"></h1>
+              <span id="rm-detail-count" class="tabular muted" style="font-size: 13px; margin-left: 6px;"></span>
+            </div>
+            <div style="display: flex; gap: 8px;" id="rm-detail-actions"></div>
+          </header>
+
+          <div id="rm-delete-warning" style="display: none; padding: 14px 16px; border: 1px solid var(--danger); margin-bottom: 24px;">
+            <div style="color: var(--danger); font-size: 13px; margin-bottom: 12px;">
+              Deleting permanently removes this roadmap, its milestones, and its topics. All-time topic and milestone counts will drop, while logged sessions remain intact.
+            </div>
+            <div style="display: flex; gap: 8px;">
+              <button type="button" id="btn-rm-confirm-delete" class="btn btn-danger">Confirm permanent delete</button>
+              <button type="button" id="btn-rm-cancel-delete" class="btn">Cancel</button>
+            </div>
+          </div>
+
+          <div style="padding-bottom: 24px; border-bottom: 1px solid var(--border); margin-bottom: 24px;">
+            <div class="lbl" style="margin-bottom: 10px;">Roadmap color</div>
+            <div id="rm-detail-swatches" class="swatch-row"></div>
+          </div>
+
+          <div style="padding-bottom: 24px; border-bottom: 1px solid var(--border); margin-bottom: 24px;">
+            <div class="lbl" style="margin-bottom: 12px;">Milestones &amp; Topics</div>
+            <div id="rm-detail-milestones"></div>
+          </div>
+
+          <div style="padding-bottom: 24px; border-bottom: 1px solid var(--border); margin-bottom: 24px;">
+            <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+              <label for="rm-detail-scratchpad" class="lbl">Scratchpad</label>
+              <span id="rm-scratchpad-state" class="muted" style="font-size: 12px;">Saved</span>
+            </div>
+            <textarea id="rm-detail-scratchpad" class="textarea"></textarea>
+          </div>
+
+          <div>
+            <div class="lbl" style="margin-bottom: 10px;">Resources</div>
+            <div id="rm-detail-resources"></div>
+            <form id="form-rm-resource" style="display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap;">
+              <div style="flex: 1; min-width: 180px;">
+                <label for="rm-res-title" style="position: absolute; width: 1px; height: 1px; overflow: hidden;">Resource title</label>
+                <input id="rm-res-title" type="text" class="input" placeholder="Resource title" required />
+              </div>
+              <div style="flex: 1; min-width: 200px;">
+                <label for="rm-res-url" style="position: absolute; width: 1px; height: 1px; overflow: hidden;">Resource URL</label>
+                <input id="rm-res-url" type="url" class="input" placeholder="https://..." required />
+              </div>
+              <button type="submit" class="btn">+ Add link</button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCREEN 3: TIMETABLE -->
+      <section id="screen-timetable" class="screen" aria-label="Timetable">
+        <header class="page-header">
+          <h1 class="page-title">Timetable</h1>
+          <span class="lbl">Today first · Sat – Fri</span>
+        </header>
+
+        <div id="tt-body"></div>
+
+        <form id="form-add-routine" style="display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; padding: 24px 0; border-bottom: 1px solid var(--border);">
+          <div style="width: 110px;">
+            <label for="tt-kind" class="lbl" style="display: block; margin-bottom: 6px;">Kind</label>
+            <select id="tt-kind" class="select">
+              <option value="Study">Study</option>
+              <option value="Class">Class</option>
+              <option value="Task">Task</option>
+              <option value="Event">Event</option>
+            </select>
+          </div>
+          <div style="width: 110px;">
+            <label for="tt-day" class="lbl" style="display: block; margin-bottom: 6px;">Day</label>
+            <select id="tt-day" class="select">
+              <option value="Sat">Sat (Today)</option>
+              <option value="Sun">Sun</option>
+              <option value="Mon">Mon</option>
+              <option value="Tue">Tue</option>
+              <option value="Wed">Wed</option>
+              <option value="Thu">Thu</option>
+              <option value="Fri">Fri</option>
+            </select>
+          </div>
+          <div style="width: 100px;">
+            <label for="tt-start" class="lbl" style="display: block; margin-bottom: 6px;">Start</label>
+            <input id="tt-start" type="text" class="input tabular" value="19:00" required />
+          </div>
+          <div style="width: 100px;">
+            <label for="tt-end" class="lbl" style="display: block; margin-bottom: 6px;">End</label>
+            <input id="tt-end" type="text" class="input tabular" value="20:00" required />
+          </div>
+          <div style="flex: 1; min-width: 180px;">
+            <label for="tt-title" class="lbl" style="display: block; margin-bottom: 6px;">Title</label>
+            <input id="tt-title" type="text" class="input" placeholder="Class, study block, or event" required />
+          </div>
+          <button type="submit" class="btn btn-primary">Add routine</button>
+        </form>
+
+        <div style="padding-top: 24px;">
+          <div class="lbl" style="margin-bottom: 10px;">Calendar sources (.ics)</div>
+          <div id="tt-ics-list"></div>
+        </div>
+      </section>
+
+      <!-- SCREEN 4: ANALYTICS -->
+      <section id="screen-analytics" class="screen" aria-label="Analytics">
+        <header class="page-header">
+          <h1 class="page-title">Analytics</h1>
+          <span class="lbl">Derived from local sessions</span>
+        </header>
+        <div id="analytics-body"></div>
+      </section>
+
+      <!-- SCREEN 5: LOGS -->
+      <section id="screen-logs" class="screen" aria-label="Logs">
+        <header class="page-header">
+          <h1 class="page-title">Logs</h1>
+          <span id="logs-total-label" class="lbl tabular"></span>
+        </header>
+        <div id="logs-body"></div>
+      </section>
+
+      <!-- SCREEN 6: SETTINGS -->
+      <section id="screen-settings" class="screen" aria-label="Settings">
+        <header class="page-header">
+          <h1 class="page-title">Settings</h1>
+          <span class="lbl">Local SQLite · Offline-first</span>
+        </header>
+
+        <form id="form-settings">
+          <div class="settings-row">
+            <label for="set-name" style="font-weight: 500;">Display name</label>
+            <input id="set-name" type="text" class="input" style="max-width: 300px;" />
+          </div>
+          <div class="settings-row">
+            <label for="set-tz" style="font-weight: 500;">Timezone</label>
+            <select id="set-tz" class="select" style="max-width: 300px;">
+              <option value="America/Chicago">America/Chicago</option>
+              <option value="America/New_York">America/New_York</option>
+              <option value="Asia/Dhaka">Asia/Dhaka</option>
+              <option value="Europe/London">Europe/London</option>
+              <option value="UTC">UTC</option>
+            </select>
+          </div>
+          <div class="settings-row">
+            <label for="set-fmt" style="font-weight: 500;">Time format</label>
+            <select id="set-fmt" class="select" style="max-width: 180px;">
+              <option value="12h">12-hour</option>
+              <option value="24h">24-hour</option>
+            </select>
+          </div>
+          <div class="settings-row">
+            <label for="set-style" style="font-weight: 500;">Default timer style</label>
+            <select id="set-style" class="select" style="max-width: 200px;">
+              <option value="focus">Focus</option>
+              <option value="pomodoro">Pomodoro</option>
+              <option value="continuous">Continuous</option>
+            </select>
+          </div>
+          <div class="settings-row">
+            <label for="set-daily" style="font-weight: 500;">Daily goal (hours)</label>
+            <input id="set-daily" type="number" step="0.5" min="0.5" max="12" class="input tabular" style="max-width: 140px;" />
+          </div>
+          <div class="settings-row">
+            <label for="set-yearly" style="font-weight: 500;">Yearly goal (hours)</label>
+            <input id="set-yearly" type="number" min="10" max="5000" class="input tabular" style="max-width: 140px;" />
+          </div>
+          <div style="padding: 20px 0; border-bottom: 1px solid var(--border);">
+            <button type="submit" class="btn btn-primary">Save preferences</button>
+          </div>
+        </form>
+
+        <div class="settings-row">
+          <div>
+            <div style="font-weight: 500;">Preview empty states</div>
+            <div class="muted" style="font-size: 12px;">Inspect the brand-new user view across all screens.</div>
+          </div>
+          <div>
+            <button type="button" id="btn-toggle-empty" class="btn">Enable empty preview</button>
+          </div>
+        </div>
+
+        <div style="padding-top: 24px;">
+          <div class="lbl" style="margin-bottom: 10px;">Local Backup &amp; Import</div>
+          <p class="muted" style="margin: 0 0 16px; max-width: 520px;">
+            StudyNexus stores everything in a local SQLite database with automatic pre-migration backups.
+          </p>
+          <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+            <button type="button" id="btn-backup-export" class="btn">Export local backup (.json)</button>
+            <label class="btn" for="input-import-v3">Import v3.0 JSON</label>
+            <input id="input-import-v3" type="file" accept=".json" style="display: none;" />
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- FLOAT WINDOW -->
+  <div id="float-bar" class="float-bar" role="dialog" aria-label="Floating timer">
+    <div id="float-topic" style="display: flex; align-items: center; gap: 8px; font-size: 13px; padding-bottom: 10px; border-bottom: 1px solid var(--border);"></div>
+    <div id="float-digits" class="tabular" style="font-size: 44px; font-weight: 500; letter-spacing: -0.03em; margin: 12px 0 16px; line-height: 1;">25:00</div>
+    <div style="display: flex; gap: 8px;">
+      <button type="button" id="btn-float-toggle" class="btn btn-primary" style="flex: 1;">Start</button>
+      <button type="button" id="btn-float-stop" class="btn">Stop</button>
+      <button type="button" id="btn-float-expand" class="btn">Expand</button>
+    </div>
+  </div>
+
+  <!-- COMMAND PALETTE -->
+  <div id="cmd-backdrop" class="cmd-backdrop" role="dialog" aria-modal="true" aria-label="Command palette">
+    <div class="cmd-modal">
+      <label for="cmd-input" style="position: absolute; width: 1px; height: 1px; overflow: hidden;">Command input</label>
+      <input id="cmd-input" type="text" class="cmd-input" placeholder="Jump to screen or roadmap, 'add <task>', 'focus 25m', or 'float'..." autocomplete="off" />
+      <div id="cmd-list"></div>
+    </div>
+  </div>
+
+  <!-- TOAST HOST -->
+  <div id="toast-host" class="toast-host" aria-live="polite"></div>
+
+  <script>
+    const SWATCHES = [
+      { name: 'Cobalt', cssVar: 'var(--swatch-1)' },
+      { name: 'Teal', cssVar: 'var(--swatch-2)' },
+      { name: 'Violet', cssVar: 'var(--swatch-3)' },
+      { name: 'Terracotta', cssVar: 'var(--swatch-4)' },
+      { name: 'Moss', cssVar: 'var(--swatch-5)' },
+      { name: 'Berry', cssVar: 'var(--swatch-6)' },
+      { name: 'Ochre', cssVar: 'var(--swatch-7)' },
+      { name: 'Slate', cssVar: 'var(--swatch-8)' }
+    ];
+
+    // Helper to generate realistic topic lists matching artboard counts (0/27, 1/14, 0/16, 3/20)
+    function makeTopics(prefix, firstTitle, total, doneCount) {
+      const list = [{ id: `${prefix}-0`, title: firstTitle, done: false }];
+      for (let i = 1; i < total; i++) {
+        list.push({
+          id: `${prefix}-${i}`,
+          title: `Topic ${i + 1}`,
+          done: i <= doneCount
+        });
+      }
+      return list;
+    }
+
+    const state = {
+      screen: 'today',
+      rmTab: 'active',
+      openRmId: null,
+      emptyMode: false,
+      floatOpen: false,
+      newRmSwatch: 'var(--swatch-5)',
+      cmdIndex: 0,
+
+      settings: {
+        name: 'Jubayer',
+        timezone: 'America/Chicago',
+        timeFormat: '12h',
+        defaultTimerStyle: 'focus',
+        dailyGoalHours: 2,
+        yearlyGoalHours: 500
+      },
+
+      timer: {
+        mode: 'focus',
+        secondsLeft: 25 * 60,
+        elapsed: 0,
+        running: false,
+        intervalId: null,
+        roadmapId: 'rm-ml',
+        topicId: 'ml-0',
+        topicTitle: 'Variables'
+      },
+
+      roadmaps: [
+        {
+          id: 'rm-ml',
+          name: 'Machine Learning',
+          swatch: 'var(--swatch-1)',
+          pinned: true,
+          archivedAt: null,
+          pace: 'Ahead',
+          scratchpad: 'Gradient descent minimizes loss by stepping opposite the gradient.',
+          milestones: [{ id: 'm-ml-1', title: 'Module 1 · Foundations', topics: makeTopics('ml', 'Variables', 27, 0) }],
+          resources: [{ id: 'r-1', title: 'CS229 Lecture Notes', url: 'https://cs229.stanford.edu' }]
+        },
+        {
+          id: 'rm-py',
+          name: 'Python Libraries',
+          swatch: 'var(--swatch-2)',
+          pinned: true,
+          archivedAt: null,
+          pace: 'On track',
+          scratchpad: 'Use seaborn heatmaps to inspect feature correlations.',
+          milestones: [{ id: 'm-py-1', title: 'Module 1 · Visualization', topics: makeTopics('py', 'Heatmaps', 14, 1) }],
+          resources: [{ id: 'r-2', title: 'Seaborn Gallery', url: 'https://seaborn.pydata.org' }]
+        },
+        {
+          id: 'rm-oop',
+          name: 'Object Oriented Programming',
+          shortName: 'OOP',
+          swatch: 'var(--swatch-3)',
+          pinned: true,
+          archivedAt: null,
+          pace: 'Behind pace',
+          scratchpad: 'Prefer composition over deep inheritance.',
+          milestones: [{ id: 'm-oop-1', title: 'Module 1 · Classes', topics: makeTopics('oop', 'Default Constructors', 16, 0) }],
+          resources: []
+        },
+        {
+          id: 'rm-pb',
+          name: 'Python Basics',
+          swatch: 'var(--swatch-4)',
+          pinned: true,
+          archivedAt: null,
+          pace: 'On track',
+          scratchpad: 'Generators yield values lazily without loading full lists into memory.',
+          milestones: [{ id: 'm-pb-1', title: 'Module 1 · Core Syntax', topics: makeTopics('pb', 'Control Flow', 20, 3) }],
+          resources: []
+        },
+        {
+          id: 'rm-sql',
+          name: 'SQL Fundamentals',
+          swatch: 'var(--swatch-5)',
+          pinned: false,
+          archivedAt: '2026-11-18',
+          pace: 'On track',
+          scratchpad: 'Completed joins, CTEs, and window functions.',
+          milestones: [{ id: 'm-sql-1', title: 'Module 1 · Queries', topics: [{ id: 'sql-1', title: 'Joins', done: true }, { id: 'sql-2', title: 'Window Functions', done: true }] }],
+          resources: []
+        }
+      ],
+
+      schedules: [
+        { id: 's-1', kind: 'Study', day: 'Sat', start: '06:00', end: '19:30', sub: 'Session until 07:30 PM', title: 'Python Problem Solve', isTask: false, done: false },
+        { id: 's-2', kind: 'Task', day: 'Sat', start: '06:15', end: '07:15', sub: '06:15 to 07:15 AM', title: 'Gym (Abs)', isTask: true, done: false },
+        { id: 's-3', kind: 'Class', day: 'Mon', start: '09:00', end: '10:30', title: 'Linear Algebra', isTask: false, done: false },
+        { id: 's-4', kind: 'Study', day: 'Wed', start: '18:00', end: '19:30', title: 'Seaborn Lab', isTask: false, done: false },
+        { id: 's-5', kind: 'Event', day: 'Fri', start: '16:00', end: '17:00', title: 'CS Study Group (.ics)', isTask: false, done: false }
+      ],
+
+      oneOffTasks: [],
+
+      icsSources: [
+        { id: 'ics-1', name: 'University Fall Calendar', url: 'https://calendar.edu/fall-2026.ics', status: 'Cached locally' }
+      ],
+
+      // Sessions sum to 390 mins = 6.5 hrs this week (matching artboard '6.5 of 14 hrs')
+      sessions: [
+        { id: 'ses-1', date: 'Sat, Dec 5 · 1:30 PM', day: 'Sat', roadmapId: 'rm-ml', title: 'Variables prep', duration: 30 },
+        { id: 'ses-2', date: 'Fri, Dec 4 · 5:00 PM', day: 'Fri', roadmapId: 'rm-pb', title: 'List slicing', duration: 30 },
+        { id: 'ses-3', date: 'Thu, Dec 3 · 6:00 PM', day: 'Thu', roadmapId: 'rm-py', title: 'DataFrame indexing', duration: 60 },
+        { id: 'ses-4', date: 'Wed, Dec 2 · 7:00 PM', day: 'Wed', roadmapId: 'rm-ml', title: 'Vector notation', duration: 60 },
+        { id: 'ses-5', date: 'Wed, Dec 2 · 4:30 PM', day: 'Wed', roadmapId: 'rm-oop', title: 'Class diagrams', duration: 30 },
+        { id: 'ses-6', date: 'Tue, Dec 1 · 8:00 PM', day: 'Tue', roadmapId: 'rm-pb', title: 'Dictionaries', duration: 30 },
+        { id: 'ses-7', date: 'Mon, Nov 30 · 6:00 PM', day: 'Mon', roadmapId: 'rm-py', title: 'Pandas Series', duration: 60 },
+        { id: 'ses-8', date: 'Mon, Nov 30 · 3:00 PM', day: 'Mon', roadmapId: 'rm-ml', title: 'Linear algebra review', duration: 30 },
+        { id: 'ses-9', date: 'Sun, Nov 29 · 11:00 AM', day: 'Sun', roadmapId: 'rm-ml', title: 'Environment setup', duration: 60 }
+      ]
+    };
+
+    // -------------------------------------------------------------------------
+    // HELPERS & DERIVED STATS
+    // -------------------------------------------------------------------------
+    const getRm = (id) => state.roadmaps.find(r => r.id === id) || null;
+
+    function rmProgress(rm) {
+      const all = rm.milestones.flatMap(m => m.topics);
+      return { done: all.filter(t => t.done).length, total: all.length };
+    }
+
+    function derivedStats() {
+      if (state.emptyMode) return { totalHours: 0, streak: 0, freezes: 3, consistency: 0, topicsDone: 0 };
+      const mins = state.sessions.reduce((sum, s) => sum + s.duration, 0);
+      const topicsDone = state.roadmaps.reduce((acc, rm) => acc + rmProgress(rm).done, 0);
+      return {
+        totalHours: +(mins / 60).toFixed(1),
+        streak: state.sessions.length ? 12 : 0,
+        freezes: 3,
+        consistency: state.sessions.length ? 86 : 0,
+        topicsDone
+      };
+    }
+
+    function fmtTime(sec) {
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    function toast(msg, undoFn = null) {
+      const host = document.getElementById('toast-host');
+      const el = document.createElement('div');
+      el.className = 'toast';
+      el.innerHTML = `<span>${msg}</span>`;
+      if (undoFn) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = 'Undo';
+        b.onclick = () => { undoFn(); el.remove(); };
+        el.appendChild(b);
+      }
+      host.appendChild(el);
+      setTimeout(() => { if (el.parentNode) el.remove(); }, 5000);
+    }
+
+    // -------------------------------------------------------------------------
+    // RENDER: SIDEBAR
+    // -------------------------------------------------------------------------
+    function renderSidebar() {
+      document.querySelectorAll('#nav-links .nav-link').forEach(btn => {
+        btn.classList.toggle('on', btn.dataset.screen === state.screen);
+      });
+      document.getElementById('btn-nav-settings').classList.toggle('on', state.screen === 'settings');
+
+      const pinnedEl = document.getElementById('sidebar-pinned');
+      const pinned = state.emptyMode ? [] : state.roadmaps.filter(r => !r.archivedAt && r.pinned);
+      if (pinned.length === 0) {
+        pinnedEl.innerHTML = `<div class="muted" style="font-size: 13px; padding: 8px 0;">None yet</div>`;
+      } else {
+        pinnedEl.innerHTML = pinned.map(rm => {
+          const { done, total } = rmProgress(rm);
+          return `
+            <button type="button" class="pin-link" data-pin-rm="${rm.id}">
+              <span class="dot" style="background-color: ${rm.swatch};"></span>
+              <span class="pin-name">${rm.shortName || rm.name}</span>
+              <span class="pin-count">${done}/${total}</span>
+            </button>
+          `;
+        }).join('');
+        pinnedEl.querySelectorAll('[data-pin-rm]').forEach(b => {
+          b.onclick = () => { state.openRmId = b.dataset.pinRm; switchScreen('roadmaps'); };
+        });
+      }
+
+      const stats = derivedStats();
+      document.getElementById('sidebar-streak').textContent = `${stats.streak} day streak`;
+    }
+
+    // -------------------------------------------------------------------------
+    // RENDER: TODAY
+    // -------------------------------------------------------------------------
+    function renderTimer() {
+      const digits = document.getElementById('timer-digits');
+      const floatDigits = document.getElementById('float-digits');
+      const str = state.timer.mode === 'continuous' ? fmtTime(state.timer.elapsed) : fmtTime(state.timer.secondsLeft);
+
+      digits.textContent = str;
+      digits.classList.toggle('running', state.timer.running);
+      floatDigits.textContent = str;
+      floatDigits.style.color = state.timer.running ? 'var(--running)' : 'var(--ink)';
+
+      const rm = getRm(state.timer.roadmapId);
+      const topicHtml = (rm && state.timer.topicTitle && !state.emptyMode)
+        ? `<span class="dot" style="background-color: ${rm.swatch};"></span><span>${rm.name}</span><span class="muted">· ${state.timer.topicTitle}</span>`
+        : `<span class="muted">Personal study (click to link a topic)</span>`;
+      document.getElementById('btn-linked-topic').innerHTML = topicHtml;
+      document.getElementById('float-topic').innerHTML = topicHtml;
+
+      const startBtn = document.getElementById('btn-timer-start');
+      const stopBtn = document.getElementById('btn-timer-stop');
+      const floatBtn = document.getElementById('btn-float-toggle');
+
+      startBtn.textContent = state.timer.running ? 'Pause' : (state.timer.elapsed > 0 ? 'Resume' : 'Start session');
+      startBtn.className = state.timer.running ? 'btn btn-running' : 'btn btn-primary';
+      floatBtn.textContent = state.timer.running ? 'Pause' : (state.timer.elapsed > 0 ? 'Resume' : 'Start');
+      floatBtn.className = state.timer.running ? 'btn btn-running' : 'btn btn-primary';
+      stopBtn.style.display = (state.timer.running || state.timer.elapsed > 0) ? 'inline-flex' : 'none';
+    }
+
+    function renderWeek() {
+      const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      const dailyGoal = state.settings.dailyGoalHours;
+      const weeklyGoal = dailyGoal * 7;
+      const sessions = state.emptyMode ? [] : state.sessions;
+      const totalHrs = sessions.reduce((a, s) => a + s.duration / 60, 0);
+
+      document.getElementById('week-total-text').textContent = `${totalHrs.toFixed(1)} of ${weeklyGoal} hrs`;
+      document.getElementById('week-caption').textContent = `Dashed line is your daily goal, ${dailyGoal} hrs.`;
+
+      // Scale: 2.4 hrs = 96px (so 2.0 hrs goal line sits at 80px)
+      const maxHrs = dailyGoal * 1.2;
+      const goalBottom = Math.round((dailyGoal / maxHrs) * 96);
+
+      const barsEl = document.getElementById('week-bars');
+      let html = `<div class="week-goal-line" style="bottom: ${goalBottom}px;"></div>`;
+
+      days.forEach(d => {
+        const daySes = sessions.filter(s => s.day === d);
+        const byRm = {};
+        daySes.forEach(s => {
+          const k = s.roadmapId || 'personal';
+          byRm[k] = (byRm[k] || 0) + s.duration / 60;
+        });
+        const segs = Object.entries(byRm).map(([rmId, hrs]) => {
+          const rm = getRm(rmId);
+          const color = rm ? rm.swatch : 'var(--border-strong)';
+          const h = Math.max(4, Math.round((hrs / maxHrs) * 96));
+          return `<i class="week-seg" style="height: ${h}px; background-color: ${color};" title="${rm ? rm.name : 'Personal'}: ${hrs.toFixed(1)}h"></i>`;
+        }).join('');
+        html += `<div class="week-col">${segs}</div>`;
+      });
+      barsEl.innerHTML = html;
+    }
+
+    function renderNextUp() {
+      const rowsEl = document.getElementById('nextup-rows');
+      const items = [];
+
+      // Today's schedules
+      state.schedules.filter(s => s.day === 'Sat').forEach(s => items.push({ kind: 'sched', data: s }));
+      // One-off tasks
+      state.oneOffTasks.forEach(t => items.push({ kind: 'oneoff', data: t }));
+      // Next unchecked topic per first 3 active roadmaps (matching artboard)
+      state.roadmaps.filter(r => !r.archivedAt).slice(0, 3).forEach(rm => {
+        const t = rm.milestones.flatMap(m => m.topics).find(x => !x.done);
+        if (t) items.push({ kind: 'topic', rm, topic: t });
+      });
+
+      rowsEl.innerHTML = items.map(item => {
+        if (item.kind === 'sched' && !item.data.isTask) {
+          const s = item.data;
+          return `
+            <div class="rw">
+              <span class="rw-time">${s.start}</span>
+              <span class="rw-body">
+                <span>${s.title}</span>
+                <span class="rw-sub">${s.sub || `${s.start} to ${s.end}`}</span>
+              </span>
+            </div>
+          `;
+        }
+        if (item.kind === 'sched' || item.kind === 'oneoff') {
+          const d = item.data;
+          return `
+            <div class="rw">
+              <button type="button" class="chk-btn" aria-label="Mark ${d.title} done" aria-pressed="${d.done}" data-chk-kind="${item.kind}" data-chk-id="${d.id}">
+                <span class="chk-box"></span>
+              </button>
+              <span class="rw-body">
+                <span class="${d.done ? 'rw-done' : ''}">${d.title}</span>
+                <span class="rw-sub">${d.sub || 'One-off task'}</span>
+              </span>
+            </div>
+          `;
+        }
+        const { rm, topic } = item;
+        return `
+          <div class="rw">
+            <button type="button" class="chk-btn" aria-label="Mark ${topic.title} done" aria-pressed="${topic.done}" data-chk-kind="topic" data-chk-rm="${rm.id}" data-chk-id="${topic.id}">
+              <span class="chk-box"></span>
+            </button>
+            <span class="rw-body">
+              <span>${topic.title}</span>
+              <span class="rw-sub"><span class="dot" style="background-color: ${rm.swatch};"></span><span>${rm.name}</span></span>
+            </span>
+            <button type="button" class="focus-go" data-focus-rm="${rm.id}" data-focus-topic="${topic.id}">Focus</button>
+          </div>
+        `;
+      }).join('');
+
+      rowsEl.querySelectorAll('.chk-btn').forEach(btn => {
+        btn.onclick = () => {
+          const k = btn.dataset.chkKind;
+          const id = btn.dataset.chkId;
+          if (k === 'sched') {
+            const s = state.schedules.find(x => x.id === id);
+            s.done = !s.done;
+            if (s.done) toast(`Completed "${s.title}"`, () => { s.done = false; renderAll(); });
+          } else if (k === 'oneoff') {
+            const t = state.oneOffTasks.find(x => x.id === id);
+            t.done = !t.done;
+            if (t.done) toast(`Completed "${t.title}"`, () => { t.done = false; renderAll(); });
+          } else if (k === 'topic') {
+            const rm = getRm(btn.dataset.chkRm);
+            const t = rm.milestones.flatMap(m => m.topics).find(x => x.id === id);
+            t.done = !t.done;
+            if (t.done) toast(`Completed "${t.title}"`, () => { t.done = false; renderAll(); });
+          }
+          renderAll();
+        };
+      });
+
+      rowsEl.querySelectorAll('[data-focus-topic]').forEach(btn => {
+        btn.onclick = () => {
+          const rm = getRm(btn.dataset.focusRm);
+          const t = rm.milestones.flatMap(m => m.topics).find(x => x.id === btn.dataset.focusTopic);
+          state.timer.roadmapId = rm.id;
+          state.timer.topicId = t.id;
+          state.timer.topicTitle = t.title;
+          if (!state.timer.running) toggleTimer();
+          else renderTimer();
+          toast(`Focusing on ${rm.name} · ${t.title}`);
+        };
+      });
+    }
+
+    function renderToday() {
+      document.getElementById('today-greeting').innerHTML = `Good afternoon, <em>${state.settings.name}.</em>`;
+      document.getElementById('today-empty').style.display = state.emptyMode ? 'block' : 'none';
+      document.getElementById('week-block').style.display = state.emptyMode ? 'none' : 'block';
+      document.getElementById('nextup-col').style.display = state.emptyMode ? 'none' : 'block';
+      renderTimer();
+      if (!state.emptyMode) {
+        renderWeek();
+        renderNextUp();
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // RENDER: ROADMAPS
+    // -------------------------------------------------------------------------
+    function renderRoadmaps() {
+      const listView = document.getElementById('rm-list-view');
+      const detailView = document.getElementById('rm-detail-view');
+
+      if (state.openRmId && !state.emptyMode) {
+        listView.style.display = 'none';
+        detailView.style.display = 'block';
+        renderRoadmapDetail();
+        return;
+      }
+
+      listView.style.display = 'block';
+      detailView.style.display = 'none';
+
+      document.querySelectorAll('[data-rm-tab]').forEach(b => {
+        b.classList.toggle('on', b.dataset.rmTab === state.rmTab);
+      });
+
+      const body = document.getElementById('rm-list-body');
+      if (state.emptyMode) {
+        body.innerHTML = `<div class="empty-block"><h2>No roadmaps yet.</h2><p>Create your first roadmap to organize milestones, topics, scratchpad notes, and resources.</p></div>`;
+        return;
+      }
+
+      const list = state.roadmaps.filter(r => state.rmTab === 'archived' ? !!r.archivedAt : !r.archivedAt);
+      if (!list.length) {
+        body.innerHTML = `<div class="empty-block"><h2>No ${state.rmTab} roadmaps.</h2><p>${state.rmTab === 'archived' ? 'Archived roadmaps preserve their completed topics and milestones in all-time stats.' : 'Create a roadmap to get started.'}</p></div>`;
+        return;
+      }
+
+      body.innerHTML = list.map(rm => {
+        const { done, total } = rmProgress(rm);
+        return `
+          <div class="rw">
+            <span class="dot" style="background-color: ${rm.swatch};"></span>
+            <span class="rw-body">
+              <span style="font-weight: 500;">${rm.name}</span>
+              <span class="rw-sub tabular">${done}/${total} topics</span>
+            </span>
+            <button type="button" class="btn" data-open-rm="${rm.id}">Open</button>
+          </div>
+        `;
+      }).join('');
+
+      body.querySelectorAll('[data-open-rm]').forEach(b => {
+        b.onclick = () => { state.openRmId = b.dataset.openRm; renderRoadmaps(); };
+      });
+    }
+
+    function renderRoadmapDetail() {
+      const rm = getRm(state.openRmId);
+      if (!rm) { state.openRmId = null; renderRoadmaps(); return; }
+
+      const { done, total } = rmProgress(rm);
+      document.getElementById('rm-detail-dot').style.backgroundColor = rm.swatch;
+      document.getElementById('rm-detail-title').textContent = rm.name;
+      document.getElementById('rm-detail-count').textContent = `${done}/${total} topics`;
+      document.getElementById('rm-delete-warning').style.display = 'none';
+
+      const actionsEl = document.getElementById('rm-detail-actions');
+      actionsEl.innerHTML = !rm.archivedAt
+        ? `<button type="button" class="btn" id="btn-rm-archive">Archive</button><button type="button" class="btn btn-danger" id="btn-rm-delete-init">Delete permanently</button>`
+        : `<button type="button" class="btn btn-primary" id="btn-rm-restore">Restore</button><button type="button" class="btn btn-danger" id="btn-rm-delete-init">Delete permanently</button>`;
+
+      if (document.getElementById('btn-rm-archive')) {
+        document.getElementById('btn-rm-archive').onclick = () => {
+          rm.archivedAt = '2026-12-05';
+          state.openRmId = null;
+          toast(`Archived "${rm.name}"`);
+          renderAll();
+        };
+      }
+      if (document.getElementById('btn-rm-restore')) {
+        document.getElementById('btn-rm-restore').onclick = () => {
+          rm.archivedAt = null;
+          toast(`Restored "${rm.name}"`);
+          renderAll();
+        };
+      }
+      document.getElementById('btn-rm-delete-init').onclick = () => {
+        document.getElementById('rm-delete-warning').style.display = 'block';
+      };
+
+      // Swatch selector
+      const swEl = document.getElementById('rm-detail-swatches');
+      swEl.innerHTML = SWATCHES.map(s => `
+        <button type="button" class="swatch-btn ${rm.swatch === s.cssVar ? 'selected' : ''}" data-pick-swatch="${s.cssVar}">
+          <span class="dot" style="background-color: ${s.cssVar};"></span>
+          <span>${s.name}</span>
+        </button>
+      `).join('');
+      swEl.querySelectorAll('[data-pick-swatch]').forEach(b => {
+        b.onclick = () => { rm.swatch = b.dataset.pickSwatch; renderAll(); };
+      });
+
+      // Milestones & topics (show first 6 topics cleanly for prototype readability)
+      const msEl = document.getElementById('rm-detail-milestones');
+      msEl.innerHTML = rm.milestones.map(m => `
+        <div style="margin-bottom: 20px;">
+          <div style="font-weight: 600; margin-bottom: 8px;">${m.title}</div>
+          ${m.topics.slice(0, 6).map(t => `
+            <div class="rw">
+              <button type="button" class="chk-btn" aria-label="Mark ${t.title} done" aria-pressed="${t.done}" data-dt-topic="${t.id}">
+                <span class="chk-box"></span>
+              </button>
+              <span class="rw-body ${t.done ? 'rw-done' : ''}">${t.title}</span>
+              ${!t.done ? `<button type="button" class="focus-go" data-dt-focus="${t.id}">Focus</button>` : ''}
+            </div>
+          `).join('')}
+        </div>
+      `).join('');
+
+      msEl.querySelectorAll('[data-dt-topic]').forEach(b => {
+        b.onclick = () => {
+          const t = rm.milestones.flatMap(m => m.topics).find(x => x.id === b.dataset.dtTopic);
+          t.done = !t.done;
+          renderAll();
+        };
+      });
+      msEl.querySelectorAll('[data-dt-focus]').forEach(b => {
+        b.onclick = () => {
+          const t = rm.milestones.flatMap(m => m.topics).find(x => x.id === b.dataset.dtFocus);
+          state.timer.roadmapId = rm.id;
+          state.timer.topicId = t.id;
+          state.timer.topicTitle = t.title;
+          switchScreen('today');
+          if (!state.timer.running) toggleTimer();
+        };
+      });
+
+      document.getElementById('rm-detail-scratchpad').value = rm.scratchpad;
+
+      const resEl = document.getElementById('rm-detail-resources');
+      resEl.innerHTML = rm.resources.length === 0
+        ? `<div class="muted" style="padding: 8px 0;">No resources added yet.</div>`
+        : rm.resources.map(r => `
+            <div class="rw">
+              <a href="${r.url}" target="_blank" rel="noopener noreferrer" style="text-decoration: underline; min-height: 44px; display: inline-flex; align-items: center;">${r.title}</a>
+              <button type="button" class="btn btn-danger" style="margin-left: auto;" data-rm-res="${r.id}">Remove</button>
+            </div>
+          `).join('');
+      resEl.querySelectorAll('[data-rm-res]').forEach(b => {
+        b.onclick = () => { rm.resources = rm.resources.filter(x => x.id !== b.dataset.rmRes); renderRoadmapDetail(); };
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // RENDER: TIMETABLE, ANALYTICS, LOGS, SETTINGS
+    // -------------------------------------------------------------------------
+    function renderTimetable() {
+      const body = document.getElementById('tt-body');
+      const icsEl = document.getElementById('tt-ics-list');
+      if (state.emptyMode) {
+        body.innerHTML = `<div class="empty-block"><h2>No routines scheduled.</h2><p>Add recurring classes, study blocks, tasks, or one-time events below.</p></div>`;
+        icsEl.innerHTML = `<div class="muted">No .ics sources configured.</div>`;
+        return;
+      }
+      const days = ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+      body.innerHTML = `
+        <div class="tt-grid">
+          ${days.map(d => {
+            const list = state.schedules.filter(s => s.day === d);
+            return `
+              <div class="tt-col">
+                <div class="tt-head"><span>${d}</span>${d === 'Sat' ? '<span class="muted">Today</span>' : ''}</div>
+                ${list.length ? list.map(s => `
+                  <div class="tt-entry">
+                    <div class="tabular muted">${s.start} – ${s.end} · ${s.kind}</div>
+                    <div style="font-weight: 500; margin-top: 2px;">${s.title}</div>
+                  </div>
+                `).join('') : '<div class="muted" style="font-size: 12px;">Open</div>'}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+      icsEl.innerHTML = state.icsSources.map(src => `
+        <div class="rw">
+          <div class="rw-body">
+            <div style="font-weight: 500;">${src.name}</div>
+            <div class="rw-sub">${src.url}</div>
+          </div>
+          <span class="muted" style="font-size: 12px;">${src.status}</span>
+        </div>
+      `).join('');
+    }
+
+    function renderAnalytics() {
+      const body = document.getElementById('analytics-body');
+      if (state.emptyMode) {
+        body.innerHTML = `<div class="empty-block"><h2>No study history yet.</h2><p>Complete your first focus session to see derived hours, streak, consistency, and roadmap pace.</p></div>`;
+        return;
+      }
+      const stats = derivedStats();
+      const activeRms = state.roadmaps.filter(r => !r.archivedAt);
+      let cells = '';
+      for (let i = 0; i < 84; i++) {
+        const lvl = (i * 3 + 1) % 5;
+        cells += `<div class="heat-cell" style="background-color: var(--heat-${lvl});" title="${lvl * 25} min"></div>`;
+      }
+
+      body.innerHTML = `
+        <div class="kpi-grid">
+          <div class="kpi-cell"><div class="lbl">Total hours</div><div class="kpi-num tabular">${stats.totalHours}h</div></div>
+          <div class="kpi-cell"><div class="lbl">Streak</div><div class="kpi-num tabular">${stats.streak}d</div></div>
+          <div class="kpi-cell"><div class="lbl">Freezes</div><div class="kpi-num tabular">${stats.freezes}</div></div>
+          <div class="kpi-cell"><div class="lbl">Consistency</div><div class="kpi-num tabular">${stats.consistency}%</div></div>
+        </div>
+        <div class="heatmap-wrap">
+          <div class="lbl">Activity heatmap (12 weeks)</div>
+          <div class="heatmap-grid">${cells}</div>
+        </div>
+        <div style="padding-top: 24px;">
+          <div class="lbl" style="margin-bottom: 12px;">Roadmap pace</div>
+          <table class="data-table">
+            <thead><tr><th>Roadmap</th><th>Hours</th><th>Progress</th><th>Pace</th></tr></thead>
+            <tbody>
+              ${activeRms.map(rm => {
+                const mins = state.sessions.filter(s => s.roadmapId === rm.id).reduce((a, b) => a + b.duration, 0);
+                const { done, total } = rmProgress(rm);
+                return `
+                  <tr>
+                    <td style="display: flex; align-items: center; gap: 8px; font-weight: 500;">
+                      <span class="dot" style="background-color: ${rm.swatch};"></span><span>${rm.name}</span>
+                    </td>
+                    <td class="tabular">${(mins / 60).toFixed(1)}h</td>
+                    <td class="tabular">${done}/${total}</td>
+                    <td class="${rm.pace === 'Behind pace' ? 'behind-pace' : ''}">${rm.pace}</td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    function renderLogs() {
+      const body = document.getElementById('logs-body');
+      const list = state.emptyMode ? [] : state.sessions;
+      const totalHrs = (list.reduce((a, b) => a + b.duration, 0) / 60).toFixed(1);
+      document.getElementById('logs-total-label').textContent = `${list.length} sessions · ${totalHrs} hrs`;
+
+      if (!list.length) {
+        body.innerHTML = `<div class="empty-block"><h2>No sessions logged.</h2><p>Completed focus sessions (60 seconds or longer) will appear here.</p></div>`;
+        return;
+      }
+
+      body.innerHTML = `
+        <table class="data-table">
+          <thead><tr><th>Date</th><th>Roadmap</th><th>Session</th><th>Duration</th><th></th></tr></thead>
+          <tbody>
+            ${list.map(s => {
+              const rm = getRm(s.roadmapId);
+              return `
+                <tr>
+                  <td class="tabular muted">${s.date}</td>
+                  <td>${rm ? `<span style="display: inline-flex; align-items: center; gap: 8px;"><span class="dot" style="background-color: ${rm.swatch};"></span><span>${rm.name}</span></span>` : '<span class="muted">Personal study</span>'}</td>
+                  <td>${s.title}</td>
+                  <td class="tabular">${s.duration} min</td>
+                  <td style="text-align: right;"><button type="button" class="btn btn-danger" data-del-ses="${s.id}">Delete</button></td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      `;
+
+      body.querySelectorAll('[data-del-ses]').forEach(b => {
+        b.onclick = () => {
+          state.sessions = state.sessions.filter(x => x.id !== b.dataset.delSes);
+          toast('Session deleted. Derived hours updated.');
+          renderAll();
+        };
+      });
+    }
+
+    function renderSettings() {
+      document.getElementById('set-name').value = state.settings.name;
+      document.getElementById('set-tz').value = state.settings.timezone;
+      document.getElementById('set-fmt').value = state.settings.timeFormat;
+      document.getElementById('set-style').value = state.settings.defaultTimerStyle;
+      document.getElementById('set-daily').value = state.settings.dailyGoalHours;
+      document.getElementById('set-yearly').value = state.settings.yearlyGoalHours;
+      document.getElementById('btn-toggle-empty').textContent = state.emptyMode ? 'Disable empty preview' : 'Enable empty preview';
+    }
+
+    // -------------------------------------------------------------------------
+    // TIMER & FLOAT ACTIONS
+    // -------------------------------------------------------------------------
+    function toggleTimer() {
+      if (state.timer.running) {
+        clearInterval(state.timer.intervalId);
+        state.timer.running = false;
+      } else {
+        state.timer.running = true;
+        state.timer.intervalId = setInterval(() => {
+          state.timer.elapsed++;
+          if (state.timer.mode !== 'continuous') {
+            if (state.timer.secondsLeft > 0) state.timer.secondsLeft--;
+            else { stopAndLog(); return; }
+          }
+          renderTimer();
+        }, 1000);
+      }
+      renderTimer();
+    }
+
+    function stopAndLog() {
+      if (state.timer.running) {
+        clearInterval(state.timer.intervalId);
+        state.timer.running = false;
+      }
+      const mins = Math.max(1, Math.round(state.timer.elapsed / 60));
+      if (state.timer.elapsed < 60) {
+        toast('Session under 60s discarded.');
+      } else {
+        state.sessions.unshift({
+          id: 'ses-' + Date.now(),
+          date: 'Sat, Dec 5 · Just now',
+          day: 'Sat',
+          roadmapId: state.timer.roadmapId,
+          title: state.timer.topicTitle || 'Personal study',
+          duration: mins
+        });
+        toast(`Logged ${mins} min.`);
+      }
+      state.timer.elapsed = 0;
+      state.timer.secondsLeft = state.timer.mode === 'continuous' ? 0 : 25 * 60;
+      if (state.floatOpen) setFloat(false);
+      renderAll();
+    }
+
+    function setFloat(open) {
+      state.floatOpen = open;
+      document.getElementById('shell').classList.toggle('dimmed', open);
+      document.getElementById('float-bar').classList.toggle('open', open);
+      renderTimer();
+    }
+
+    // -------------------------------------------------------------------------
+    // COMMAND PALETTE (Ctrl+K / Cmd+K)
+    // -------------------------------------------------------------------------
+    function getCommands(raw) {
+      const q = raw.trim();
+      const l = q.toLowerCase();
+      const list = [];
+
+      if (l.startsWith('add ') && q.length > 4) {
+        const title = q.slice(4).trim();
+        list.push({ label: `Add task "${title}"`, hint: 'Today', run: () => {
+          state.oneOffTasks.push({ id: 'o-' + Date.now(), title, done: false });
+          switchScreen('today');
+          toast(`Added "${title}"`);
+        }});
+      }
+      const focusMatch = l.match(/^focus\s+(\d+)m$/);
+      if (focusMatch) {
+        const mins = Number(focusMatch[1]);
+        list.push({ label: `Start ${mins}m Focus session`, hint: 'Timer', run: () => {
+          if (state.timer.running) toggleTimer();
+          state.timer.mode = 'focus';
+          state.timer.secondsLeft = mins * 60;
+          state.timer.elapsed = 0;
+          switchScreen('today');
+          toggleTimer();
+        }});
+      }
+
+      const base = [
+        { label: 'Go to Today', hint: 'Screen', run: () => switchScreen('today') },
+        { label: 'Go to Roadmaps', hint: 'Screen', run: () => { state.openRmId = null; switchScreen('roadmaps'); } },
+        { label: 'Go to Timetable', hint: 'Screen', run: () => switchScreen('timetable') },
+        { label: 'Go to Analytics', hint: 'Screen', run: () => switchScreen('analytics') },
+        { label: 'Go to Logs', hint: 'Screen', run: () => switchScreen('logs') },
+        { label: 'Go to Settings', hint: 'Screen', run: () => switchScreen('settings') },
+        { label: 'Toggle Float window', hint: 'float', run: () => setFloat(!state.floatOpen) }
+      ];
+      state.roadmaps.filter(r => !r.archivedAt).forEach(rm => {
+        base.push({ label: `Open ${rm.name}`, hint: 'Roadmap', run: () => { state.openRmId = rm.id; switchScreen('roadmaps'); } });
+      });
+
+      base.forEach(c => {
+        if (!l || c.label.toLowerCase().includes(l) || c.hint.toLowerCase().includes(l)) list.push(c);
+      });
+      return list;
+    }
+
+    function openCmd() {
+      document.getElementById('cmd-backdrop').classList.add('open');
+      const input = document.getElementById('cmd-input');
+      input.value = '';
+      state.cmdIndex = 0;
+      renderCmd();
+      input.focus();
+    }
+
+    function closeCmd() {
+      document.getElementById('cmd-backdrop').classList.remove('open');
+    }
+
+    function renderCmd() {
+      const cmds = getCommands(document.getElementById('cmd-input').value);
+      if (state.cmdIndex >= cmds.length) state.cmdIndex = 0;
+      const listEl = document.getElementById('cmd-list');
+      listEl.innerHTML = cmds.length === 0
+        ? `<div class="muted" style="padding: 14px 16px;">No matching commands.</div>`
+        : cmds.map((c, i) => `
+            <button type="button" class="cmd-item ${i === state.cmdIndex ? 'selected' : ''}" data-cmd-i="${i}">
+              <span>${c.label}</span><span class="muted">${c.hint}</span>
+            </button>
+          `).join('');
+      listEl.querySelectorAll('[data-cmd-i]').forEach(b => {
+        b.onclick = () => { cmds[Number(b.dataset.cmdI)].run(); closeCmd(); };
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // NAVIGATION & EVENT BINDINGS
+    // -------------------------------------------------------------------------
+    function switchScreen(name) {
+      state.screen = name;
+      document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+      document.getElementById(`screen-${name}`).classList.add('active');
+      renderAll();
+    }
+
+    function renderAll() {
+      renderSidebar();
+      if (state.screen === 'today') renderToday();
+      if (state.screen === 'roadmaps') renderRoadmaps();
+      if (state.screen === 'timetable') renderTimetable();
+      if (state.screen === 'analytics') renderAnalytics();
+      if (state.screen === 'logs') renderLogs();
+      if (state.screen === 'settings') renderSettings();
+    }
+
+    document.querySelectorAll('#nav-links .nav-link, #btn-nav-settings').forEach(b => {
+      b.onclick = () => {
+        if (b.dataset.screen === 'roadmaps') state.openRmId = null;
+        switchScreen(b.dataset.screen);
+      };
+    });
+
+    document.querySelectorAll('#screen-today .mode-btn').forEach(b => {
+      b.onclick = () => {
+        if (state.timer.running) toggleTimer();
+        state.timer.mode = b.dataset.mode;
+        state.timer.elapsed = 0;
+        state.timer.secondsLeft = state.timer.mode === 'continuous' ? 0 : 25 * 60;
+        document.querySelectorAll('#screen-today .mode-btn').forEach(x => x.classList.toggle('on', x === b));
+        renderTimer();
+      };
+    });
+
+    document.getElementById('btn-linked-topic').onclick = () => {
+      if (state.timer.roadmapId) {
+        state.timer.roadmapId = null;
+        state.timer.topicId = null;
+        state.timer.topicTitle = null;
+      } else {
+        const rm = state.roadmaps.find(r => !r.archivedAt);
+        const t = rm ? rm.milestones.flatMap(m => m.topics).find(x => !x.done) : null;
+        if (rm && t) { state.timer.roadmapId = rm.id; state.timer.topicId = t.id; state.timer.topicTitle = t.title; }
+      }
+      renderTimer();
+    };
+
+    document.getElementById('btn-timer-start').onclick = toggleTimer;
+    document.getElementById('btn-timer-stop').onclick = stopAndLog;
+    document.getElementById('btn-timer-plus').onclick = () => {
+      if (state.timer.mode !== 'continuous') { state.timer.secondsLeft += 10 * 60; renderTimer(); }
+    };
+    document.getElementById('btn-timer-float').onclick = () => setFloat(true);
+    document.getElementById('btn-float-toggle').onclick = toggleTimer;
+    document.getElementById('btn-float-stop').onclick = stopAndLog;
+    document.getElementById('btn-float-expand').onclick = () => setFloat(false);
+
+    document.getElementById('btn-add-task-toggle').onclick = () => {
+      const f = document.getElementById('form-inline-task');
+      f.style.display = f.style.display === 'none' ? 'block' : 'none';
+      if (f.style.display === 'block') document.getElementById('inline-task-input').focus();
+    };
+    document.getElementById('form-inline-task').onsubmit = (e) => {
+      e.preventDefault();
+      const inp = document.getElementById('inline-task-input');
+      const title = inp.value.trim();
+      if (!title) return;
+      state.oneOffTasks.push({ id: 'o-' + Date.now(), title, done: false });
+      inp.value = '';
+      e.target.style.display = 'none';
+      renderNextUp();
+      toast(`Added "${title}"`);
+    };
+
+    // Roadmaps bindings
+    document.querySelectorAll('[data-rm-tab]').forEach(b => {
+      b.onclick = () => { state.rmTab = b.dataset.rmTab; renderRoadmaps(); };
+    });
+    document.getElementById('btn-new-rm-toggle').onclick = () => {
+      const f = document.getElementById('form-new-rm');
+      f.style.display = f.style.display === 'none' ? 'block' : 'none';
+    };
+    document.getElementById('btn-new-rm-cancel').onclick = () => { document.getElementById('form-new-rm').style.display = 'none'; };
+    document.getElementById('btn-empty-create-rm').onclick = () => {
+      state.emptyMode = false;
+      switchScreen('roadmaps');
+      document.getElementById('form-new-rm').style.display = 'block';
+    };
+
+    // Render new roadmap swatch picker
+    function renderNewRmSwatches() {
+      const el = document.getElementById('new-rm-swatches');
+      el.innerHTML = SWATCHES.map(s => `
+        <button type="button" class="swatch-btn ${state.newRmSwatch === s.cssVar ? 'selected' : ''}" data-new-sw="${s.cssVar}">
+          <span class="dot" style="background-color: ${s.cssVar};"></span><span>${s.name}</span>
+        </button>
+      `).join('');
+      el.querySelectorAll('[data-new-sw]').forEach(b => {
+        b.onclick = () => { state.newRmSwatch = b.dataset.newSw; renderNewRmSwatches(); };
+      });
+    }
+    renderNewRmSwatches();
+
+    document.getElementById('form-new-rm').onsubmit = (e) => {
+      e.preventDefault();
+      const name = document.getElementById('new-rm-name').value.trim();
+      if (!name) return;
+      state.roadmaps.push({
+        id: 'rm-' + Date.now(),
+        name,
+        swatch: state.newRmSwatch,
+        pinned: true,
+        archivedAt: null,
+        pace: 'On track',
+        scratchpad: '',
+        milestones: [{ id: 'm-' + Date.now(), title: 'Module 1 · Getting Started', topics: [{ id: 't-' + Date.now(), title: 'First topic', done: false }] }],
+        resources: []
+      });
+      e.target.reset();
+      e.target.style.display = 'none';
+      toast(`Created "${name}"`);
+      renderAll();
+    };
+
+    document.getElementById('btn-rm-back').onclick = () => { state.openRmId = null; renderRoadmaps(); };
+    document.getElementById('btn-rm-cancel-delete').onclick = () => { document.getElementById('rm-delete-warning').style.display = 'none'; };
+    document.getElementById('btn-rm-confirm-delete').onclick = () => {
+      const id = state.openRmId;
+      state.sessions.forEach(s => { if (s.roadmapId === id) s.roadmapId = null; });
+      state.roadmaps = state.roadmaps.filter(r => r.id !== id);
+      state.openRmId = null;
+      toast('Roadmap deleted permanently. Logged sessions preserved.');
+      renderAll();
+    };
+
+    let padTimeout = null;
+    document.getElementById('rm-detail-scratchpad').addEventListener('input', (e) => {
+      const rm = getRm(state.openRmId);
+      if (!rm) return;
+      rm.scratchpad = e.target.value;
+      const st = document.getElementById('rm-scratchpad-state');
+      st.textContent = 'Saving...';
+      clearTimeout(padTimeout);
+      padTimeout = setTimeout(() => { st.textContent = 'Saved'; }, 300);
+    });
+
+    document.getElementById('form-rm-resource').onsubmit = (e) => {
+      e.preventDefault();
+      const rm = getRm(state.openRmId);
+      rm.resources.push({ id: 'r-' + Date.now(), title: document.getElementById('rm-res-title').value.trim(), url: document.getElementById('rm-res-url').value.trim() });
+      e.target.reset();
+      renderRoadmapDetail();
+    };
+
+    document.getElementById('form-add-routine').onsubmit = (e) => {
+      e.preventDefault();
+      state.schedules.push({
+        id: 's-' + Date.now(),
+        kind: document.getElementById('tt-kind').value,
+        day: document.getElementById('tt-day').value,
+        start: document.getElementById('tt-start').value.trim(),
+        end: document.getElementById('tt-end').value.trim(),
+        title: document.getElementById('tt-title').value.trim(),
+        isTask: document.getElementById('tt-kind').value === 'Task',
+        done: false
+      });
+      document.getElementById('tt-title').value = '';
+      renderAll();
+      toast('Routine added to timetable.');
+    };
+
+    document.getElementById('form-settings').onsubmit = (e) => {
+      e.preventDefault();
+      state.settings.name = document.getElementById('set-name').value.trim() || 'Jubayer';
+      state.settings.timezone = document.getElementById('set-tz').value;
+      state.settings.timeFormat = document.getElementById('set-fmt').value;
+      state.settings.defaultTimerStyle = document.getElementById('set-style').value;
+      state.settings.dailyGoalHours = Number(document.getElementById('set-daily').value) || 2;
+      state.settings.yearlyGoalHours = Number(document.getElementById('set-yearly').value) || 500;
+      toast('Preferences saved.');
+      renderAll();
+    };
+    document.getElementById('btn-toggle-empty').onclick = () => { state.emptyMode = !state.emptyMode; renderAll(); };
+    document.getElementById('btn-backup-export').onclick = () => toast('Exported local SQLite JSON backup.');
+    document.getElementById('input-import-v3').onchange = (e) => { if (e.target.files.length) toast(`Imported "${e.target.files[0].name}"`); };
+
+    // Command palette bindings
+    document.getElementById('btn-search-cmd').onclick = openCmd;
+    document.getElementById('cmd-backdrop').onclick = (e) => { if (e.target.id === 'cmd-backdrop') closeCmd(); };
+    document.getElementById('cmd-input').addEventListener('input', () => { state.cmdIndex = 0; renderCmd(); });
+    document.getElementById('cmd-input').addEventListener('keydown', (e) => {
+      const cmds = getCommands(e.target.value);
+      if (e.key === 'ArrowDown') { e.preventDefault(); state.cmdIndex = (state.cmdIndex + 1) % Math.max(1, cmds.length); renderCmd(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); state.cmdIndex = (state.cmdIndex - 1 + cmds.length) % Math.max(1, cmds.length); renderCmd(); }
+      else if (e.key === 'Enter' && cmds[state.cmdIndex]) { e.preventDefault(); cmds[state.cmdIndex].run(); closeCmd(); }
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        document.getElementById('cmd-backdrop').classList.contains('open') ? closeCmd() : openCmd();
+      } else if (e.key === 'Escape') {
+        closeCmd();
+      }
+    });
+
+    renderAll();
+  </script>
+</body>
+</html>

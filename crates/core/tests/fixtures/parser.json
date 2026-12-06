@@ -1,0 +1,129 @@
+{
+  "source": "legacy/src/lib/parser.ts",
+  "validCases": [
+    {
+      "name": "checkbox_topics_and_duration",
+      "markdown": "\n| Day | Milestone | Objective | Topics | Duration |\n| --- | --------- | --------- | ------ | -------- |\n| 1 | Ownership Basics | Understand moves and borrows | [x] Stack vs Heap\\n[ ] Move semantics\\n[x] Borrowing rules | 5 |\n| 2 | Lifetimes | Annotate references | [ ] Function lifetimes\\n[ ] Struct lifetimes | 3 |\n",
+      "expected": {
+        "roadmap": [
+          {
+            "dayNumber": 1,
+            "title": "Ownership Basics",
+            "objective": "Understand moves and borrows",
+            "topics": [
+              "[x] Stack vs Heap",
+              "[ ] Move semantics",
+              "[x] Borrowing rules"
+            ],
+            "durationDays": 5
+          },
+          {
+            "dayNumber": 2,
+            "title": "Lifetimes",
+            "objective": "Annotate references",
+            "topics": [
+              "[ ] Function lifetimes",
+              "[ ] Struct lifetimes"
+            ],
+            "durationDays": 3
+          }
+        ]
+      }
+    },
+    {
+      "name": "comma_bullet_semicolon_numbered_topics_and_html",
+      "markdown": "\n| Milestone | Title | Description | Tasks | Allocated Days |\n| :--- | :--- | :--- | :--- | :--- |\n| 1 | <b>HTML &amp; Parsing</b> | <em>Learn core rules</em> | Variables, Control Flow; • Pattern Matching\\n1. Enums 2. Traits | 10 |\n| Day 2 | Missing Duration & Short Tokens | Check defaults | a, ab, abc, def | |\n",
+      "expected": {
+        "roadmap": [
+          {
+            "dayNumber": 1,
+            "title": "HTML &amp; Parsing",
+            "objective": "Learn core rules",
+            "topics": [
+              "Variables",
+              "Control Flow",
+              "Pattern Matching",
+              "Enums",
+              "Traits"
+            ],
+            "durationDays": 10
+          },
+          {
+            "dayNumber": 2,
+            "title": "Missing Duration & Short Tokens",
+            "objective": "Check defaults",
+            "topics": [
+              "abc",
+              "def"
+            ],
+            "durationDays": 7
+          }
+        ]
+      }
+    },
+    {
+      "name": "default_duration_7_when_column_absent",
+      "markdown": "\n| Day | Title | Objective | Topics |\n| --- | ----- | --------- | ------ |\n| 1 | Graphs | BFS and DFS | Adjacency lists, BFS queue, DFS recursion |\n| non-numeric | Dynamic Programming | Memoization | 1. Top-down 2. Bottom-up |\n",
+      "expected": {
+        "roadmap": [
+          {
+            "dayNumber": 1,
+            "title": "Graphs",
+            "objective": "BFS and DFS",
+            "topics": [
+              "Adjacency lists",
+              "BFS queue",
+              "DFS recursion"
+            ],
+            "durationDays": 7
+          },
+          {
+            "dayNumber": 2,
+            "title": "Dynamic Programming",
+            "objective": "Memoization",
+            "topics": [
+              "Top-down",
+              "Bottom-up"
+            ],
+            "durationDays": 7
+          }
+        ]
+      }
+    },
+    {
+      "name": "preamble_text_before_and_after_table",
+      "markdown": "\nHere is your study roadmap:\n\n| Day | Milestone | Objective | Topics | Duration |\n| --- | --------- | --------- | ------ | -------- |\n| 3 | Concurrency | Safe threads | [ ] Send and Sync [ ] Channels | 4 |\n\nGood luck!\n",
+      "expected": {
+        "roadmap": [
+          {
+            "dayNumber": 3,
+            "title": "Concurrency",
+            "objective": "Safe threads",
+            "topics": [
+              "[ ] Send and Sync",
+              "[ ] Channels"
+            ],
+            "durationDays": 4
+          }
+        ]
+      }
+    }
+  ],
+  "errorCases": [
+    {
+      "name": "empty_input",
+      "markdown": "",
+      "expectedError": "Could not find a valid Markdown table header."
+    },
+    {
+      "name": "no_pipe_table",
+      "markdown": "Day 1: Intro\nMilestone: Basics",
+      "expectedError": "Could not find a valid Markdown table header."
+    },
+    {
+      "name": "missing_day_or_milestone_header",
+      "markdown": "| Week | Topic | Notes |\n| --- | --- | --- |\n| 1 | Rust | Start |",
+      "expectedError": "Could not find a valid Markdown table header."
+    }
+  ]
+}

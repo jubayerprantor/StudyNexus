@@ -1,0 +1,53 @@
+{
+  "source": "legacy/src/lib/quotes.ts",
+  "quotes": [
+    {
+      "q": "Discipline is the bridge between goals and accomplishment.",
+      "a": "Jim Rohn"
+    },
+    {
+      "q": "We are what we repeatedly do. Excellence, then, is not an act, but a habit.",
+      "a": "Will Durant"
+    },
+    {
+      "q": "You do not rise to the level of your goals. You fall to the level of your systems.",
+      "a": "James Clear"
+    },
+    {
+      "q": "Amateurs sit and wait for inspiration, the rest of us just get up and go to work.",
+      "a": "Stephen King"
+    },
+    {
+      "q": "The secret of getting ahead is getting started.",
+      "a": "Mark Twain"
+    },
+    {
+      "q": "What gets measured gets managed.",
+      "a": "Peter Drucker"
+    },
+    {
+      "q": "Focus is saying no to a thousand good ideas.",
+      "a": "Steve Jobs"
+    },
+    {
+      "q": "Don't watch the clock; do what it does. Keep going.",
+      "a": "Sam Levenson"
+    },
+    {
+      "q": "The successful warrior is the average man, with laser-like focus.",
+      "a": "Bruce Lee"
+    },
+    {
+      "q": "If you spend too much time thinking about a thing, you'll never get it done.",
+      "a": "Bruce Lee"
+    },
+    {
+      "q": "Doubt kills more dreams than failure ever will.",
+      "a": "Suzy Kassem"
+    },
+    {
+      "q": "Small disciplines repeated with consistency every day lead to great achievements gained slowly over time.",
+      "a": "John C. Maxwell"
+    }
+  ]
+}

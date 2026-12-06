@@ -1,0 +1,105 @@
+{
+  "source": "legacy/src/lib/stats-engine.ts",
+  "formatCases": [
+    {
+      "minutes": 0,
+      "expected": "0m"
+    },
+    {
+      "minutes": 1,
+      "expected": "1m"
+    },
+    {
+      "minutes": 59,
+      "expected": "59m"
+    },
+    {
+      "minutes": 60,
+      "expected": "1h 0m"
+    },
+    {
+      "minutes": 61,
+      "expected": "1h 1m"
+    },
+    {
+      "minutes": 125,
+      "expected": "2h 5m"
+    },
+    {
+      "minutes": 600,
+      "expected": "10h 0m"
+    }
+  ],
+  "displayEdgeCases": [
+    {
+      "name": "null_last_entry",
+      "lastEntryAt": null,
+      "storedStreak": 5,
+      "timezone": "UTC",
+      "streakFreezes": 3,
+      "autoConsumeFreeze": true,
+      "now": "2026-05-10T12:00:00Z",
+      "expected": 0
+    },
+    {
+      "name": "same_day_zero_diff",
+      "lastEntryAt": "2026-05-10T01:00:00Z",
+      "storedStreak": 4,
+      "timezone": "UTC",
+      "streakFreezes": 0,
+      "autoConsumeFreeze": false,
+      "now": "2026-05-10T23:00:00Z",
+      "expected": 4
+    },
+    {
+      "name": "yesterday_diff_1",
+      "lastEntryAt": "2026-05-09T20:00:00Z",
+      "storedStreak": 4,
+      "timezone": "UTC",
+      "streakFreezes": 0,
+      "autoConsumeFreeze": false,
+      "now": "2026-05-10T08:00:00Z",
+      "expected": 4
+    },
+    {
+      "name": "gap_2_with_1_freeze",
+      "lastEntryAt": "2026-05-08T12:00:00Z",
+      "storedStreak": 4,
+      "timezone": "UTC",
+      "streakFreezes": 1,
+      "autoConsumeFreeze": true,
+      "now": "2026-05-10T12:00:00Z",
+      "expected": 4
+    },
+    {
+      "name": "gap_4_with_3_freezes",
+      "lastEntryAt": "2026-05-06T12:00:00Z",
+      "storedStreak": 7,
+      "timezone": "UTC",
+      "streakFreezes": 3,
+      "autoConsumeFreeze": true,
+      "now": "2026-05-10T12:00:00Z",
+      "expected": 7
+    },
+    {
+      "name": "gap_4_with_2_freezes_insufficient",
+      "lastEntryAt": "2026-05-06T12:00:00Z",
+      "storedStreak": 7,
+      "timezone": "UTC",
+      "streakFreezes": 2,
+      "autoConsumeFreeze": true,
+      "now": "2026-05-10T12:00:00Z",
+      "expected": 0
+    },
+    {
+      "name": "gap_5_always_zero",
+      "lastEntryAt": "2026-05-05T12:00:00Z",
+      "storedStreak": 7,
+      "timezone": "UTC",
+      "streakFreezes": 3,
+      "autoConsumeFreeze": true,
+      "now": "2026-05-10T12:00:00Z",
+      "expected": 0
+    }
+  ]
+}

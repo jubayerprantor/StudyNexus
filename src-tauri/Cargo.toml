@@ -1,0 +1,20 @@
+[package]
+name = "studynexus-desktop"
+version = "0.1.0"
+edition = "2021"
+description = "StudyNexus Desktop application backend"
+
+[lib]
+name = "studynexus_desktop_lib"
+path = "src/lib.rs"
+
+[dependencies]
+studynexus-core = { path = "../crates/core" }
+chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
+rusqlite = { version = "0.32", features = ["bundled"] }
+thiserror = "2"
+ulid = "1"
+
+[dev-dependencies]
+tempfile = "3"

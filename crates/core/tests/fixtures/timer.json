@@ -1,0 +1,258 @@
+{
+  "source": "legacy/src/lib/TimerContext.tsx + legacy/src/hooks/useTimerEngine.ts",
+  "durationCases": [
+    {
+      "seconds": 0,
+      "expectedMinutes": null
+    },
+    {
+      "seconds": 1,
+      "expectedMinutes": null
+    },
+    {
+      "seconds": 30,
+      "expectedMinutes": null
+    },
+    {
+      "seconds": 59,
+      "expectedMinutes": null
+    },
+    {
+      "seconds": 60,
+      "expectedMinutes": 1
+    },
+    {
+      "seconds": 61,
+      "expectedMinutes": 1
+    },
+    {
+      "seconds": 89,
+      "expectedMinutes": 1
+    },
+    {
+      "seconds": 90,
+      "expectedMinutes": 2
+    },
+    {
+      "seconds": 149,
+      "expectedMinutes": 2
+    },
+    {
+      "seconds": 150,
+      "expectedMinutes": 3
+    },
+    {
+      "seconds": 1500,
+      "expectedMinutes": 25
+    },
+    {
+      "seconds": 3600,
+      "expectedMinutes": 60
+    }
+  ],
+  "transitionCases": [
+    {
+      "name": "focus_completes_logs_and_returns_to_idle",
+      "config": {
+        "mode": "focus",
+        "focusDurationSecs": 1500,
+        "breakDurationSecs": 300,
+        "autoStartNextPomodoro": false
+      },
+      "actions": [
+        {
+          "type": "start",
+          "nowMs": 0
+        },
+        {
+          "type": "advance",
+          "nowMs": 1500000
+        }
+      ],
+      "expected": {
+        "phase": "idle",
+        "isRunning": false,
+        "loggedMinutes": 25,
+        "interruptions": 0
+      }
+    },
+    {
+      "name": "focus_stopped_under_60s_discards",
+      "config": {
+        "mode": "focus",
+        "focusDurationSecs": 1500,
+        "breakDurationSecs": 300,
+        "autoStartNextPomodoro": false
+      },
+      "actions": [
+        {
+          "type": "start",
+          "nowMs": 1000
+        },
+        {
+          "type": "advance",
+          "nowMs": 60000
+        },
+        {
+          "type": "stop",
+          "nowMs": 60000
+        }
+      ],
+      "expected": {
+        "phase": "idle",
+        "isRunning": false,
+        "loggedMinutes": null,
+        "interruptions": 0
+      }
+    },
+    {
+      "name": "focus_pause_resume_add_time_and_stop",
+      "config": {
+        "mode": "focus",
+        "focusDurationSecs": 120,
+        "breakDurationSecs": 60,
+        "autoStartNextPomodoro": false
+      },
+      "actions": [
+        {
+          "type": "start",
+          "nowMs": 0
+        },
+        {
+          "type": "advance",
+          "nowMs": 60000
+        },
+        {
+          "type": "pause",
+          "nowMs": 60000
+        },
+        {
+          "type": "add_time",
+          "mins": 5,
+          "nowMs": 70000
+        },
+        {
+          "type": "start",
+          "nowMs": 70000
+        },
+        {
+          "type": "advance",
+          "nowMs": 100000
+        },
+        {
+          "type": "stop",
+          "nowMs": 100000
+        }
+      ],
+      "expected": {
+        "phase": "idle",
+        "isRunning": false,
+        "loggedMinutes": 2,
+        "interruptions": 1
+      }
+    },
+    {
+      "name": "pomodoro_focus_to_auto_break_then_paused_focus",
+      "config": {
+        "mode": "pomodoro",
+        "focusDurationSecs": 1500,
+        "breakDurationSecs": 300,
+        "autoStartNextPomodoro": false
+      },
+      "actions": [
+        {
+          "type": "start",
+          "nowMs": 0
+        },
+        {
+          "type": "advance",
+          "nowMs": 1500000
+        }
+      ],
+      "expectedIntermediate": {
+        "phase": "break",
+        "isRunning": true,
+        "remainingSecs": 300,
+        "accumulatedFocusSecs": 1500
+      },
+      "followUpActions": [
+        {
+          "type": "advance",
+          "nowMs": 1800000
+        }
+      ],
+      "expected": {
+        "phase": "focus",
+        "isRunning": false,
+        "remainingSecs": 1500,
+        "accumulatedFocusSecs": 1500
+      }
+    },
+    {
+      "name": "pomodoro_auto_starts_next_focus_and_aggregates_sessions_excluding_break",
+      "config": {
+        "mode": "pomodoro",
+        "focusDurationSecs": 1500,
+        "breakDurationSecs": 300,
+        "autoStartNextPomodoro": true
+      },
+      "actions": [
+        {
+          "type": "start",
+          "nowMs": 0
+        },
+        {
+          "type": "advance",
+          "nowMs": 1500000
+        },
+        {
+          "type": "advance",
+          "nowMs": 1800000
+        },
+        {
+          "type": "advance",
+          "nowMs": 2100000
+        },
+        {
+          "type": "stop",
+          "nowMs": 2100000
+        }
+      ],
+      "expected": {
+        "phase": "idle",
+        "isRunning": false,
+        "loggedMinutes": 30,
+        "interruptions": 0
+      }
+    },
+    {
+      "name": "continuous_counts_up_and_logs_on_stop",
+      "config": {
+        "mode": "continuous",
+        "focusDurationSecs": 1500,
+        "breakDurationSecs": 300,
+        "autoStartNextPomodoro": false
+      },
+      "actions": [
+        {
+          "type": "start",
+          "nowMs": 0
+        },
+        {
+          "type": "advance",
+          "nowMs": 90000
+        },
+        {
+          "type": "stop",
+          "nowMs": 90000
+        }
+      ],
+      "expected": {
+        "phase": "idle",
+        "isRunning": false,
+        "loggedMinutes": 2,
+        "interruptions": 0
+      }
+    }
+  ]
+}
