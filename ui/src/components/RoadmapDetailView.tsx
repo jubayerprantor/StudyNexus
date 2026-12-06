@@ -28,6 +28,11 @@ export function RoadmapDetailView({
   const [detail, setDetail] = useState<RoadmapDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmDeleteMsId, setConfirmDeleteMsId] = useState<string | null>(null);
+  const [confirmDeleteTopicId, setConfirmDeleteTopicId] = useState<string | null>(null);
+  const [confirmDeleteResId, setConfirmDeleteResId] = useState<string | null>(null);
+  const [showHeaderActions, setShowHeaderActions] = useState(false);
+  const [expandedTopicMenuId, setExpandedTopicMenuId] = useState<string | null>(null);
 
   // Metadata edit form
   const [editingDetails, setEditingDetails] = useState(false);
@@ -192,7 +197,10 @@ export function RoadmapDetailView({
     try {
       await api.archiveRoadmap(roadmap.id);
       await onDataChanged();
-      onNotify(`Archived "${roadmap.name}"`);
+      onNotify(`Archived "${roadmap.name}"`, async () => {
+        await api.restoreRoadmap(roadmap.id);
+        await onDataChanged();
+      });
       onBack();
     } catch (err) {
       onError(formatError(err));
@@ -416,7 +424,7 @@ export function RoadmapDetailView({
               style={{ backgroundColor: roadmap.color }}
               aria-hidden="true"
             />
-            <h1 id={headingId} className="text-[1.375rem] font-semibold tracking-tight">
+            <h1 id={headingId} className="sn-page-title">
               {roadmap.name}
             </h1>
             <span className="section-lbl">{roadmap.status}</span>
@@ -446,46 +454,59 @@ export function RoadmapDetailView({
           <button
             type="button"
             className="sn-btn"
-            onClick={() => void handleExportMarkdown()}
+            aria-expanded={showHeaderActions}
+            onClick={() => setShowHeaderActions((v) => !v)}
           >
-            Export Markdown
+            {showHeaderActions ? "Less" : "More"}
           </button>
 
-          {!roadmap.archivedAt && (
-            <button
-              type="button"
-              className="sn-btn"
-              onClick={() => void handleTogglePin()}
-            >
-              {roadmap.isPinned ? "Unpin" : "Pin to sidebar"}
-            </button>
-          )}
+          {showHeaderActions && (
+            <>
+              <button
+                type="button"
+                className="sn-btn"
+                onClick={() => void handleExportMarkdown()}
+              >
+                Export Markdown
+              </button>
 
-          {!roadmap.archivedAt ? (
-            <button
-              type="button"
-              className="sn-btn"
-              onClick={() => void handleArchive()}
-            >
-              Archive
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="sn-btn sn-btn-primary"
-              onClick={() => void handleRestore()}
-            >
-              Restore
-            </button>
-          )}
+              {!roadmap.archivedAt && (
+                <button
+                  type="button"
+                  className="sn-btn"
+                  onClick={() => void handleTogglePin()}
+                >
+                  {roadmap.isPinned ? "Unpin" : "Pin to sidebar"}
+                </button>
+              )}
 
-          <button
-            type="button"
-            className="sn-btn sn-btn-danger"
-            onClick={() => setConfirmDelete((v) => !v)}
-          >
-            Delete permanently
-          </button>
+              {!roadmap.archivedAt ? (
+                <button
+                  type="button"
+                  className="sn-btn"
+                  onClick={() => void handleArchive()}
+                >
+                  Archive
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="sn-btn sn-btn-primary"
+                  onClick={() => void handleRestore()}
+                >
+                  Restore
+                </button>
+              )}
+
+              <button
+                type="button"
+                className="sn-btn sn-btn-danger"
+                onClick={() => setConfirmDelete((v) => !v)}
+              >
+                Delete permanently
+              </button>
+            </>
+          )}
         </div>
       </header>
 
@@ -602,6 +623,33 @@ export function RoadmapDetailView({
             </div>
           </div>
 
+          <div className="border-t border-[var(--border)] pt-4">
+            <fieldset className="border-0 p-0">
+              <legend className="section-lbl mb-2.5">Roadmap color</legend>
+              <div className="flex flex-wrap gap-2">
+                {CURATED_SWATCHES.map((sw) => {
+                  const selected = roadmap.color.toUpperCase() === sw.hex;
+                  return (
+                    <button
+                      key={sw.hex}
+                      type="button"
+                      className="sn-btn"
+                      aria-pressed={selected}
+                      onClick={() => void handlePickSwatch(sw.hex)}
+                    >
+                      <span
+                        className="sn-swatch-dot"
+                        style={{ backgroundColor: sw.hex }}
+                        aria-hidden="true"
+                      />
+                      <span>{sw.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+          </div>
+
           <div className="flex flex-wrap gap-2">
             <button type="submit" className="sn-btn sn-btn-primary">
               Save details
@@ -616,38 +664,6 @@ export function RoadmapDetailView({
           </div>
         </form>
       )}
-
-      {/* COLOR SWATCHES */}
-      <div className="mb-6 border-b border-[var(--border)] pb-6">
-        <fieldset className="border-0 p-0">
-          <legend className="section-lbl mb-2.5">Roadmap color</legend>
-          <div className="flex flex-wrap gap-2">
-            {CURATED_SWATCHES.map((sw) => {
-              const selected = roadmap.color.toUpperCase() === sw.hex;
-              return (
-                <button
-                  key={sw.hex}
-                  type="button"
-                  className="sn-btn"
-                  aria-pressed={selected}
-                  style={{
-                    borderColor: selected ? "var(--ink)" : "var(--border)",
-                    backgroundColor: selected ? "var(--bg-active)" : "var(--bg)",
-                  }}
-                  onClick={() => void handlePickSwatch(sw.hex)}
-                >
-                  <span
-                    className="sn-swatch-dot"
-                    style={{ backgroundColor: sw.hex }}
-                    aria-hidden="true"
-                  />
-                  <span>{sw.name}</span>
-                </button>
-              );
-            })}
-          </div>
-        </fieldset>
-      </div>
 
       {/* MILESTONES & TOPICS */}
       <div className="mb-6 border-b border-[var(--border)] pb-6">
@@ -779,13 +795,35 @@ export function RoadmapDetailView({
                       >
                         Move down
                       </button>
-                      <button
-                        type="button"
-                        className="sn-btn-quiet text-[var(--danger)]"
-                        onClick={() => void handleDeleteMilestone(ms.id, ms.title)}
-                      >
-                        Delete
-                      </button>
+                      {confirmDeleteMsId === ms.id ? (
+                        <>
+                          <button
+                            type="button"
+                            className="sn-btn-quiet text-[var(--danger)]"
+                            onClick={() => {
+                              setConfirmDeleteMsId(null);
+                              void handleDeleteMilestone(ms.id, ms.title);
+                            }}
+                          >
+                            Confirm delete
+                          </button>
+                          <button
+                            type="button"
+                            className="sn-btn-quiet"
+                            onClick={() => setConfirmDeleteMsId(null)}
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="sn-btn-quiet text-[var(--danger)]"
+                          onClick={() => setConfirmDeleteMsId(ms.id)}
+                        >
+                          Delete
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -870,36 +908,74 @@ export function RoadmapDetailView({
                             <button
                               type="button"
                               className="sn-btn-quiet"
-                              onClick={() => {
-                                setRenamingTopicId(topic.id);
-                                setRenameTopicDraft(topic.title);
-                              }}
+                              aria-expanded={expandedTopicMenuId === topic.id}
+                              onClick={() =>
+                                setExpandedTopicMenuId((prev) =>
+                                  prev === topic.id ? null : topic.id,
+                                )
+                              }
                             >
-                              Rename
+                              {expandedTopicMenuId === topic.id ? "Less" : "More"}
                             </button>
-                            <button
-                              type="button"
-                              className="sn-btn-quiet"
-                              disabled={tIdx === 0}
-                              onClick={() => void handleMoveTopic(ms.id, topicIds, tIdx, -1)}
-                            >
-                              Up
-                            </button>
-                            <button
-                              type="button"
-                              className="sn-btn-quiet"
-                              disabled={tIdx === ms.topics.length - 1}
-                              onClick={() => void handleMoveTopic(ms.id, topicIds, tIdx, 1)}
-                            >
-                              Down
-                            </button>
-                            <button
-                              type="button"
-                              className="sn-btn-quiet text-[var(--danger)]"
-                              onClick={() => void handleDeleteTopic(topic.id)}
-                            >
-                              Remove
-                            </button>
+                            {expandedTopicMenuId === topic.id && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="sn-btn-quiet"
+                                  onClick={() => {
+                                    setRenamingTopicId(topic.id);
+                                    setRenameTopicDraft(topic.title);
+                                  }}
+                                >
+                                  Rename
+                                </button>
+                                <button
+                                  type="button"
+                                  className="sn-btn-quiet"
+                                  disabled={tIdx === 0}
+                                  onClick={() => void handleMoveTopic(ms.id, topicIds, tIdx, -1)}
+                                >
+                                  Up
+                                </button>
+                                <button
+                                  type="button"
+                                  className="sn-btn-quiet"
+                                  disabled={tIdx === ms.topics.length - 1}
+                                  onClick={() => void handleMoveTopic(ms.id, topicIds, tIdx, 1)}
+                                >
+                                  Down
+                                </button>
+                                {confirmDeleteTopicId === topic.id ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="sn-btn-quiet text-[var(--danger)]"
+                                      onClick={() => {
+                                        setConfirmDeleteTopicId(null);
+                                        void handleDeleteTopic(topic.id);
+                                      }}
+                                    >
+                                      Confirm
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="sn-btn-quiet"
+                                      onClick={() => setConfirmDeleteTopicId(null)}
+                                    >
+                                      Cancel
+                                    </button>
+                                  </>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="sn-btn-quiet text-[var(--danger)]"
+                                    onClick={() => setConfirmDeleteTopicId(topic.id)}
+                                  >
+                                    Remove
+                                  </button>
+                                )}
+                              </>
+                            )}
                           </div>
                         </li>
                       ))}
@@ -995,13 +1071,35 @@ export function RoadmapDetailView({
                   </a>
                   <p className="truncate text-xs text-[var(--muted)]">{r.url}</p>
                 </div>
-                <button
-                  type="button"
-                  className="sn-btn sn-btn-danger"
-                  onClick={() => void handleDeleteResource(r.id)}
-                >
-                  Remove
-                </button>
+                {confirmDeleteResId === r.id ? (
+                  <div className="flex flex-wrap gap-2 shrink-0">
+                    <button
+                      type="button"
+                      className="sn-btn sn-btn-danger"
+                      onClick={() => {
+                        setConfirmDeleteResId(null);
+                        void handleDeleteResource(r.id);
+                      }}
+                    >
+                      Confirm remove
+                    </button>
+                    <button
+                      type="button"
+                      className="sn-btn"
+                      onClick={() => setConfirmDeleteResId(null)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="sn-btn sn-btn-danger"
+                    onClick={() => setConfirmDeleteResId(r.id)}
+                  >
+                    Remove
+                  </button>
+                )}
               </li>
             ))}
           </ul>

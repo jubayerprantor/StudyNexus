@@ -3,6 +3,7 @@ import type { AppScreen, NextUpTopicItem, RoadmapSummary, TimerSyncPayload } fro
 
 export interface PaletteAction {
   id: string;
+  group: "Quick add" | "Screens" | "Timer" | "Roadmaps" | "Topics";
   label: string;
   hint: string;
   run: () => void | Promise<void>;
@@ -99,6 +100,7 @@ export function CommandPalette({
       const taskTitle = trimmed.slice(4).trim();
       list.push({
         id: "quick-add-task",
+        group: "Quick add",
         label: `Add task "${taskTitle}"`,
         hint: "Today",
         run: () => onAddQuickTask(taskTitle),
@@ -106,14 +108,15 @@ export function CommandPalette({
     }
 
     const staticActions: PaletteAction[] = [
-      { id: "nav-today", label: "Go to Today", hint: "Screen", run: () => onSelectScreen("today") },
-      { id: "nav-roadmaps", label: "Go to Roadmaps", hint: "Screen", run: () => onSelectScreen("roadmaps") },
-      { id: "nav-timetable", label: "Go to Timetable", hint: "Screen", run: () => onSelectScreen("timetable") },
-      { id: "nav-analytics", label: "Go to Analytics", hint: "Screen", run: () => onSelectScreen("analytics") },
-      { id: "nav-logs", label: "Go to Logs", hint: "Screen", run: () => onSelectScreen("logs") },
-      { id: "nav-settings", label: "Go to Settings", hint: "Screen", run: () => onSelectScreen("settings") },
+      { id: "nav-today", group: "Screens", label: "Go to Today", hint: "Screen", run: () => onSelectScreen("today") },
+      { id: "nav-roadmaps", group: "Screens", label: "Go to Roadmaps", hint: "Screen", run: () => onSelectScreen("roadmaps") },
+      { id: "nav-timetable", group: "Screens", label: "Go to Timetable", hint: "Screen", run: () => onSelectScreen("timetable") },
+      { id: "nav-analytics", group: "Screens", label: "Go to Analytics", hint: "Screen", run: () => onSelectScreen("analytics") },
+      { id: "nav-logs", group: "Screens", label: "Go to Logs", hint: "Screen", run: () => onSelectScreen("logs") },
+      { id: "nav-settings", group: "Screens", label: "Go to Settings", hint: "Screen", run: () => onSelectScreen("settings") },
       {
         id: "timer-toggle",
+        group: "Timer",
         label: timer?.isRunning ? "Pause active timer" : "Start / Resume timer",
         hint: "Timer",
         run: onStartOrPauseTimer,
@@ -123,6 +126,7 @@ export function CommandPalette({
     if (timer && timer.phase !== "idle") {
       staticActions.push({
         id: "timer-stop",
+        group: "Timer",
         label: "Stop & Log current session",
         hint: "Timer",
         run: onStopTimer,
@@ -132,8 +136,9 @@ export function CommandPalette({
     for (const rm of roadmaps) {
       staticActions.push({
         id: `rm-${rm.id}`,
+        group: "Roadmaps",
         label: `Open ${rm.name}`,
-        hint: "Roadmap",
+        hint: rm.archivedAt ? "Roadmap (Archived)" : "Roadmap",
         run: () => onOpenRoadmap(rm.id),
       });
     }
@@ -141,6 +146,7 @@ export function CommandPalette({
     for (const topic of availableTopics) {
       staticActions.push({
         id: `focus-${topic.topicId}`,
+        group: "Topics",
         label: `Focus: ${topic.title}`,
         hint: topic.roadmapName,
         run: () => onFocusTopic(topic),
@@ -178,6 +184,12 @@ export function CommandPalette({
   };
 
   const activeIdx = selectedIndex < actions.length ? selectedIndex : 0;
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const selectedEl = listRef.current?.querySelector<HTMLElement>('[data-selected="true"]');
+    selectedEl?.scrollIntoView({ block: "nearest" });
+  }, [activeIdx, open]);
 
   return (
     <dialog
@@ -233,23 +245,37 @@ export function CommandPalette({
         />
       </div>
 
-      <div className="max-h-80 overflow-y-auto">
+      <div ref={listRef} className="max-h-80 overflow-y-auto">
         {actions.length === 0 ? (
           <p className="px-4 py-4 text-sm text-[var(--muted)]">No matching commands.</p>
         ) : (
-          actions.map((action, idx) => (
-            <button
-              key={action.id}
-              type="button"
-              className="sn-cmd-item"
-              data-selected={idx === activeIdx ? "true" : "false"}
-              onClick={() => execute(action)}
-            >
-              <span>{action.label}</span>
-              <span className="text-xs text-[var(--muted)]">{action.hint}</span>
-            </button>
-          ))
+          actions.map((action, idx) => {
+            const showGroupHeader = idx === 0 || actions[idx - 1].group !== action.group;
+            return (
+              <div key={action.id}>
+                {showGroupHeader && (
+                  <div className="border-b border-[var(--border)] bg-[var(--bg-subtle)] px-4 py-1.5 text-[0.6875rem] font-medium uppercase tracking-[0.08em] text-[var(--muted)]">
+                    {action.group}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className="sn-cmd-item"
+                  data-selected={idx === activeIdx ? "true" : "false"}
+                  onClick={() => execute(action)}
+                >
+                  <span>{action.label}</span>
+                  <span className="text-xs text-[var(--muted)]">{action.hint}</span>
+                </button>
+              </div>
+            );
+          })
         )}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--bg-subtle)] px-4 py-2 text-[0.75rem] text-[var(--muted)]">
+        <span>Type &ldquo;add &lt;task&gt;&rdquo; to create a Today task</span>
+        <span>&uarr;&darr; navigate &middot; Enter run &middot; Esc close</span>
       </div>
     </dialog>
   );

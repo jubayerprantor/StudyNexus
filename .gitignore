@@ -9,6 +9,7 @@ src-tauri/gen/schemas/
 # Frontend (added in Step 4)
 ui/node_modules/
 ui/dist/
+*.tsbuildinfo
 
 # Local SQLite databases & backups
 *.db
@@ -17,7 +18,14 @@ ui/dist/
 *.sqlite
 *.sqlite3
 
-# OS / Editor
+# Impeccable local machine state & agent config
+.impeccable/config.local.json
+.impeccable/live/
+.gemini/
+
+# Environment & OS / Editor
+.env
+.env.*
 .DS_Store
 Thumbs.db
 *.log

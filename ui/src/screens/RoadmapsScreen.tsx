@@ -164,10 +164,13 @@ export function RoadmapsScreen({
 
   return (
     <section aria-labelledby={headingId}>
-      <header className="mb-7 flex flex-wrap items-baseline justify-between gap-4 border-b border-[var(--border)] pb-5">
-        <h1 id={headingId} className="text-[1.375rem] font-semibold tracking-tight">
-          Roadmaps
-        </h1>
+      <header className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border)] pb-4">
+        <div>
+          <p className="sn-kicker">Roadmaps</p>
+          <h1 id={headingId} className="sn-page-title mt-1">
+            Learning roadmaps
+          </h1>
+        </div>
         <button
           type="button"
           className="sn-btn sn-btn-primary"
@@ -317,9 +320,26 @@ export function RoadmapsScreen({
           ) : (
             <div className="space-y-3">
               <div>
-                <label htmlFor={mdId} className="section-lbl mb-1.5 block">
-                  Markdown table
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <label htmlFor={mdId} className="section-lbl">
+                    Markdown table
+                  </label>
+                  <button
+                    type="button"
+                    className="sn-btn-quiet"
+                    onClick={() => {
+                      setMarkdown(
+                        "| Day | Milestone | Objective | Topics | Duration |\n| --- | --- | --- | --- | --- |\n| 1 | Foundations | Core syntax | [ ] Ownership, [ ] Borrowing | 5 |\n| 6 | Concurrency | Safe threads | [ ] Channels, [ ] Mutex | 7 |",
+                      );
+                      setParseError(null);
+                    }}
+                  >
+                    Insert example table
+                  </button>
+                </div>
+                <p className="mb-1.5 text-xs text-[var(--muted)]">
+                  Columns: Day | Milestone | Objective | Topics ([ ] / [x]) | Duration
+                </p>
                 <textarea
                   id={mdId}
                   className="sn-textarea"
@@ -404,18 +424,18 @@ export function RoadmapsScreen({
             </div>
           </fieldset>
 
-          <div className="flex items-center gap-2.5">
-            <input
-              id={pinId}
-              type="checkbox"
-              checked={isPinned}
-              onChange={(e) => setIsPinned(e.target.checked)}
-              className="h-4 w-4 accent-[var(--ink)]"
-            />
-            <label htmlFor={pinId} className="inline-flex min-h-[44px] cursor-pointer items-center text-sm">
-              Pin to sidebar
-            </label>
-          </div>
+          <label htmlFor={pinId} className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 text-sm">
+            <span className="sn-chk">
+              <input
+                id={pinId}
+                type="checkbox"
+                checked={isPinned}
+                onChange={(e) => setIsPinned(e.target.checked)}
+              />
+              <span className="sn-chk-box" aria-hidden="true" />
+            </span>
+            <span>Pin to sidebar</span>
+          </label>
 
           <div className="flex flex-wrap gap-2">
             <button type="submit" className="sn-btn sn-btn-primary">

@@ -13,6 +13,7 @@ import { formatError } from "../utils/format";
 
 interface SettingsScreenProps {
   settings: SettingsRecord | null;
+  onDirtyChange?: (dirty: boolean) => void;
   onSaved: () => Promise<void>;
   onNotify: (message: string) => void;
   onError: (message: string) => void;
@@ -51,6 +52,7 @@ function getAvailableTimezones(currentTz: string): string[] {
 
 export function SettingsScreen({
   settings,
+  onDirtyChange,
   onSaved,
   onNotify,
   onError,
@@ -76,29 +78,84 @@ export function SettingsScreen({
 
   const [importMode, setImportMode] = useState<"merge" | "replace">("merge");
   const [busyBackup, setBusyBackup] = useState(false);
+  const [pendingImport, setPendingImport] = useState<{
+    fileName: string;
+    rawJson: string;
+    mode: "merge" | "replace";
+  } | null>(null);
   const [lastImport, setLastImport] = useState<BackupImportSummary | null>(null);
   const backupInputRef = useRef<HTMLInputElement>(null);
 
+  function syncDraftFromSettings(src: SettingsRecord) {
+    setName(src.name ?? "");
+    setNickname(src.nickname ?? "");
+    setTimezone(src.timezone);
+    setTimeFormat(src.timeFormat);
+    setDefaultTimerStyle(src.defaultTimerStyle);
+    setFocusDurationMins(src.focusDurationMins);
+    setBreakDurationMins(src.breakDurationMins);
+    setTimerIncrementMins(src.timerIncrementMins);
+    setStrictFocus(src.strictFocus);
+    setAutoConsumeFreeze(src.autoConsumeFreeze);
+    setAutoStartPomodoro(src.autoStartPomodoro);
+    setShowQuote(src.showQuote);
+    setCustomQuoteText(src.customQuoteText ?? "");
+    setCustomQuoteAuthor(src.customQuoteAuthor ?? "");
+    setDashboardMetric(src.dashboardMetric);
+    setDailyGoalMinutes(src.dailyGoalMinutes);
+    setYearlyGoalHours(src.yearlyGoalHours);
+  }
+
   useEffect(() => {
     if (!settings) return;
-    setName(settings.name ?? "");
-    setNickname(settings.nickname ?? "");
-    setTimezone(settings.timezone);
-    setTimeFormat(settings.timeFormat);
-    setDefaultTimerStyle(settings.defaultTimerStyle);
-    setFocusDurationMins(settings.focusDurationMins);
-    setBreakDurationMins(settings.breakDurationMins);
-    setTimerIncrementMins(settings.timerIncrementMins);
-    setStrictFocus(settings.strictFocus);
-    setAutoConsumeFreeze(settings.autoConsumeFreeze);
-    setAutoStartPomodoro(settings.autoStartPomodoro);
-    setShowQuote(settings.showQuote);
-    setCustomQuoteText(settings.customQuoteText ?? "");
-    setCustomQuoteAuthor(settings.customQuoteAuthor ?? "");
-    setDashboardMetric(settings.dashboardMetric);
-    setDailyGoalMinutes(settings.dailyGoalMinutes);
-    setYearlyGoalHours(settings.yearlyGoalHours);
+    syncDraftFromSettings(settings);
   }, [settings]);
+
+  const isDirty = useMemo(() => {
+    if (!settings) return false;
+    return (
+      name !== (settings.name ?? "") ||
+      nickname !== (settings.nickname ?? "") ||
+      timezone !== settings.timezone ||
+      timeFormat !== settings.timeFormat ||
+      defaultTimerStyle !== settings.defaultTimerStyle ||
+      focusDurationMins !== settings.focusDurationMins ||
+      breakDurationMins !== settings.breakDurationMins ||
+      timerIncrementMins !== settings.timerIncrementMins ||
+      strictFocus !== settings.strictFocus ||
+      autoConsumeFreeze !== settings.autoConsumeFreeze ||
+      autoStartPomodoro !== settings.autoStartPomodoro ||
+      showQuote !== settings.showQuote ||
+      customQuoteText !== (settings.customQuoteText ?? "") ||
+      customQuoteAuthor !== (settings.customQuoteAuthor ?? "") ||
+      dashboardMetric !== settings.dashboardMetric ||
+      dailyGoalMinutes !== settings.dailyGoalMinutes ||
+      yearlyGoalHours !== settings.yearlyGoalHours
+    );
+  }, [
+    autoConsumeFreeze,
+    autoStartPomodoro,
+    breakDurationMins,
+    customQuoteAuthor,
+    customQuoteText,
+    dailyGoalMinutes,
+    dashboardMetric,
+    defaultTimerStyle,
+    focusDurationMins,
+    name,
+    nickname,
+    settings,
+    showQuote,
+    strictFocus,
+    timeFormat,
+    timerIncrementMins,
+    timezone,
+    yearlyGoalHours,
+  ]);
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
 
   const timezones = useMemo(() => getAvailableTimezones(timezone), [timezone]);
 
@@ -106,6 +163,7 @@ export function SettingsScreen({
   const nameId = useId();
   const nickId = useId();
   const tzId = useId();
+  const tzListId = useId();
   const fmtId = useId();
   const styleId = useId();
   const focusId = useId();
@@ -164,7 +222,7 @@ export function SettingsScreen({
       </header>
 
       <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-8 max-w-3xl">
-        <fieldset className="border border-[var(--border)] bg-[var(--bg)] p-5 flex flex-col gap-4">
+        <fieldset className="sn-card p-5 flex flex-col gap-4">
           <legend className="sn-section-label px-1">Profile</legend>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -197,25 +255,40 @@ export function SettingsScreen({
           </div>
         </fieldset>
 
-        <fieldset className="border border-[var(--border)] bg-[var(--bg)] p-5 flex flex-col gap-4">
+        <fieldset className="sn-card p-5 flex flex-col gap-4">
           <legend className="sn-section-label px-1">Timezone &amp; goals</legend>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor={tzId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
-                IANA Timezone
-              </label>
-              <select
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label htmlFor={tzId} className="block text-[0.75rem] text-[var(--muted)]">
+                  IANA Timezone
+                </label>
+                <button
+                  type="button"
+                  className="text-[0.75rem] text-[var(--accent)] hover:underline cursor-pointer"
+                  onClick={() => {
+                    const sysTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+                    if (sysTz) setTimezone(sysTz);
+                  }}
+                >
+                  Use system timezone
+                </button>
+              </div>
+              <input
                 id={tzId}
+                type="text"
+                list={tzListId}
+                required
                 className="sn-input"
+                placeholder="e.g. America/New_York or UTC"
                 value={timezone}
                 onChange={(e) => setTimezone(e.target.value)}
-              >
+              />
+              <datalist id={tzListId}>
                 {timezones.map((tz) => (
-                  <option key={tz} value={tz}>
-                    {tz}
-                  </option>
+                  <option key={tz} value={tz} />
                 ))}
-              </select>
+              </datalist>
             </div>
 
             <div>
@@ -283,8 +356,8 @@ export function SettingsScreen({
             </div>
           </div>
 
-          <label className="flex items-center gap-3 cursor-pointer min-h-[44px]">
-            <span className="sn-chk" style={{ minInlineSize: "auto", minBlockSize: "auto" }}>
+          <label className="flex items-center gap-2 cursor-pointer min-h-[44px]">
+            <span className="sn-chk">
               <input
                 type="checkbox"
                 checked={autoConsumeFreeze}
@@ -298,7 +371,7 @@ export function SettingsScreen({
           </label>
         </fieldset>
 
-        <fieldset className="border border-[var(--border)] bg-[var(--bg)] p-5 flex flex-col gap-4">
+        <fieldset className="sn-card p-5 flex flex-col gap-4">
           <legend className="sn-section-label px-1">Timer defaults</legend>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -367,8 +440,8 @@ export function SettingsScreen({
           </div>
 
           <div className="flex flex-col gap-1">
-            <label className="flex items-center gap-3 cursor-pointer min-h-[44px]">
-              <span className="sn-chk" style={{ minInlineSize: "auto", minBlockSize: "auto" }}>
+            <label className="flex items-center gap-2 cursor-pointer min-h-[44px]">
+              <span className="sn-chk">
                 <input
                   type="checkbox"
                   checked={autoStartPomodoro}
@@ -381,8 +454,8 @@ export function SettingsScreen({
               </span>
             </label>
 
-            <label className="flex items-center gap-3 cursor-pointer min-h-[44px]">
-              <span className="sn-chk" style={{ minInlineSize: "auto", minBlockSize: "auto" }}>
+            <label className="flex items-center gap-2 cursor-pointer min-h-[44px]">
+              <span className="sn-chk">
                 <input
                   type="checkbox"
                   checked={strictFocus}
@@ -397,11 +470,11 @@ export function SettingsScreen({
           </div>
         </fieldset>
 
-        <fieldset className="border border-[var(--border)] bg-[var(--bg)] p-5 flex flex-col gap-4">
+        <fieldset className="sn-card p-5 flex flex-col gap-4">
           <legend className="sn-section-label px-1">Daily quote</legend>
 
-          <label className="flex items-center gap-3 cursor-pointer min-h-[44px]">
-            <span className="sn-chk" style={{ minInlineSize: "auto", minBlockSize: "auto" }}>
+          <label className="flex items-center gap-2 cursor-pointer min-h-[44px]">
+            <span className="sn-chk">
               <input
                 type="checkbox"
                 checked={showQuote}
@@ -449,10 +522,25 @@ export function SettingsScreen({
           </div>
         </fieldset>
 
-        <div>
+        <div className="flex flex-wrap items-center gap-3">
           <button type="submit" className="sn-btn sn-btn-primary" disabled={saving}>
             {saving ? "Saving…" : "Save settings"}
           </button>
+          {isDirty && settings && (
+            <>
+              <button
+                type="button"
+                className="sn-btn"
+                disabled={saving}
+                onClick={() => syncDraftFromSettings(settings)}
+              >
+                Discard changes
+              </button>
+              <span className="text-[0.8125rem] text-[var(--amber)] font-medium">
+                Unsaved changes
+              </span>
+            </>
+          )}
         </div>
       </form>
 
@@ -465,7 +553,7 @@ export function SettingsScreen({
           </p>
         </div>
 
-        <div className="border border-[var(--border)] bg-[var(--bg)] p-5 flex flex-col gap-5">
+        <div className="sn-card p-5 flex flex-col gap-5">
           <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[var(--border)]">
             <div>
               <div className="text-[0.875rem] font-semibold">Export local database</div>
@@ -521,6 +609,58 @@ export function SettingsScreen({
             </div>
           </div>
 
+          {pendingImport && (
+            <div
+              className={`border ${
+                pendingImport.mode === "replace"
+                  ? "border-[var(--danger)]"
+                  : "border-[var(--border)]"
+              } bg-[var(--bg-subtle)] p-4 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-sm)]`}
+            >
+              <div className="text-[0.8125rem] min-w-0 break-words">
+                {pendingImport.mode === "replace" ? (
+                  <>
+                    <strong>Replace all local data</strong> with &ldquo;{pendingImport.fileName}&rdquo;?
+                    Existing roadmaps, sessions, and schedules will be overwritten.
+                  </>
+                ) : (
+                  <>
+                    <strong>Merge backup</strong> &ldquo;{pendingImport.fileName}&rdquo; into your
+                    existing local database?
+                  </>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-2 shrink-0">
+                <button
+                  type="button"
+                  className={
+                    pendingImport.mode === "replace"
+                      ? "sn-btn sn-btn-danger"
+                      : "sn-btn sn-btn-primary"
+                  }
+                  disabled={busyBackup}
+                  onClick={() => void executeImport(pendingImport.rawJson, pendingImport.mode)}
+                >
+                  {busyBackup
+                    ? pendingImport.mode === "replace"
+                      ? "Replacing…"
+                      : "Merging…"
+                    : pendingImport.mode === "replace"
+                      ? "Confirm replace"
+                      : "Confirm merge"}
+                </button>
+                <button
+                  type="button"
+                  className="sn-btn"
+                  disabled={busyBackup}
+                  onClick={() => setPendingImport(null)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
           {lastImport && (
             <div className="text-[0.8125rem] text-[var(--muted)] border-t border-[var(--border)] pt-3 tabular-nums">
               Imported ({lastImport.format}, {lastImport.mode}): {lastImport.roadmapsImported}{" "}
@@ -553,23 +693,40 @@ export function SettingsScreen({
     }
   }
 
-  async function handleImportBackup(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  async function executeImport(raw: string, mode: "merge" | "replace") {
     try {
       setBusyBackup(true);
-      const raw = await file.text();
-      const summary = await api.importBackupJson(raw, importMode);
+      const summary = await api.importBackupJson(raw, mode);
       setLastImport(summary);
+      setPendingImport(null);
       if (backupInputRef.current) {
         backupInputRef.current.value = "";
       }
       await onSaved();
-      onNotify(`Imported ${summary.roadmapsImported} roadmaps and ${summary.sessionsImported} sessions.`);
+      onNotify(
+        `Imported ${summary.roadmapsImported} roadmaps and ${summary.sessionsImported} sessions.`,
+      );
     } catch (err) {
       onError(formatError(err));
     } finally {
       setBusyBackup(false);
+    }
+  }
+
+  async function handleImportBackup(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 25 * 1024 * 1024) {
+      onError("Backup file exceeds 25 MB limit.");
+      if (backupInputRef.current) backupInputRef.current.value = "";
+      return;
+    }
+    try {
+      const raw = await file.text();
+      setPendingImport({ fileName: file.name, rawJson: raw, mode: importMode });
+      if (backupInputRef.current) backupInputRef.current.value = "";
+    } catch (err) {
+      onError(formatError(err));
     }
   }
 }

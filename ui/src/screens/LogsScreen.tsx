@@ -24,6 +24,8 @@ export function LogsScreen({
   const [roadmapFilter, setRoadmapFilter] = useState("");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
+  const [limit, setLimit] = useState(200);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const loadLogs = useCallback(async () => {
@@ -34,7 +36,7 @@ export function LogsScreen({
           roadmapId: roadmapFilter || null,
           fromDate: fromDate || null,
           toDate: toDate || null,
-          limit: 200,
+          limit,
         }),
         api.listRoadmaps("all"),
       ]);
@@ -45,7 +47,7 @@ export function LogsScreen({
     } finally {
       setLoading(false);
     }
-  }, [fromDate, onError, roadmapFilter, toDate]);
+  }, [fromDate, limit, onError, roadmapFilter, toDate]);
 
   useEffect(() => {
     void loadLogs();
@@ -70,6 +72,7 @@ export function LogsScreen({
     try {
       setDeletingId(session.id);
       await api.deleteSession(session.id);
+      setConfirmDeleteId(null);
       await Promise.all([loadLogs(), onDataChanged()]);
       onNotify("Session deleted. Derived hours and streak updated.");
     } catch (err) {
@@ -95,11 +98,12 @@ export function LogsScreen({
           <p className="mt-1 text-[0.8125rem] text-[var(--muted)] tabular-nums">
             {sessions.length} session{sessions.length === 1 ? "" : "s"} &middot;{" "}
             {(totalMinutes / 60).toFixed(1)}h ({formatDuration(totalMinutes)})
+            {sessions.length >= limit ? ` (showing first ${limit})` : ""}
           </p>
         </div>
       </header>
 
-      <div className="border border-[var(--border)] bg-[var(--bg)] p-4 mb-6 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+      <div className="pb-5 mb-5 border-b border-[var(--border)] grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
         <div>
           <label htmlFor={rmSelectId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
             Roadmap
@@ -178,8 +182,9 @@ export function LogsScreen({
           </p>
         </div>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="sn-data-table">
+        <div className="border-b border-[var(--border)]">
+          <div className="overflow-x-auto">
+            <table className="sn-data-table">
             <thead>
               <tr>
                 <th>Date</th>
@@ -225,20 +230,56 @@ export function LogsScreen({
                       {formatDuration(session.durationMinutes)}
                     </td>
                     <td className="text-right">
-                      <button
-                        type="button"
-                        className="sn-btn sn-btn-danger"
-                        disabled={deletingId === session.id}
-                        onClick={() => void handleDelete(session)}
-                      >
-                        {deletingId === session.id ? "Deleting…" : "Delete"}
-                      </button>
+                      {confirmDeleteId === session.id ? (
+                        <div className="inline-flex flex-wrap justify-end gap-2">
+                          <button
+                            type="button"
+                            className="sn-btn sn-btn-danger"
+                            disabled={deletingId === session.id}
+                            onClick={() => void handleDelete(session)}
+                          >
+                            {deletingId === session.id ? "Deleting…" : "Confirm"}
+                          </button>
+                          <button
+                            type="button"
+                            className="sn-btn"
+                            disabled={deletingId === session.id}
+                            onClick={() => setConfirmDeleteId(null)}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="sn-btn sn-btn-danger"
+                          disabled={deletingId === session.id}
+                          onClick={() => setConfirmDeleteId(session.id)}
+                        >
+                          Delete
+                        </button>
+                      )}
                     </td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
+          </div>
+          {sessions.length >= limit && (
+            <div className="py-3 flex items-center justify-between gap-4 border-t border-[var(--border)]">
+              <span className="text-[0.8125rem] text-[var(--muted)] tabular-nums">
+                Showing first {limit} sessions.
+              </span>
+              <button
+                type="button"
+                className="sn-btn"
+                onClick={() => setLimit((prev) => prev + 200)}
+              >
+                Load more
+              </button>
+            </div>
+          )}
         </div>
       )}
     </section>

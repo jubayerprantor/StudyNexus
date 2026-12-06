@@ -56,6 +56,42 @@ export function App() {
   const [screen, setScreen] = useState<AppScreen>("today");
   const [selectedRoadmapId, setSelectedRoadmapId] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [theme, setTheme] = useState<"light" | "dark">(() => {
+    try {
+      return localStorage.getItem("studynexus_theme") === "dark" ? "dark" : "light";
+    } catch {
+      return "light";
+    }
+  });
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("studynexus_sidebar_collapsed") === "true";
+    } catch {
+      return false;
+    }
+  });
+  const [settingsDirty, setSettingsDirty] = useState(false);
+  const [pendingNav, setPendingNav] = useState<{
+    screen: AppScreen;
+    roadmapId: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem("studynexus_theme", theme);
+    } catch {
+      // Ignore storage failures in restricted contexts.
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("studynexus_sidebar_collapsed", String(sidebarCollapsed));
+    } catch {
+      // Ignore storage failures in restricted contexts.
+    }
+  }, [sidebarCollapsed]);
 
   const [settings, setSettings] = useState<SettingsRecord | null>(null);
   const [stats, setStats] = useState<OverallStats | null>(null);
@@ -69,14 +105,41 @@ export function App() {
 
   const anchorRef = useRef<{ payload: TimerSyncPayload; receivedAtPerfMs: number } | null>(null);
   const toastSeqRef = useRef(0);
+  const toastTimersRef = useRef<Map<number, number>>(new Map());
 
-  const pushToast = useCallback((message: string, undo?: () => void | Promise<void>) => {
-    const id = ++toastSeqRef.current;
-    setToasts((prev) => [...prev.slice(-2), { id, message, undo }]);
-    window.setTimeout(() => {
+  const scheduleToastDismiss = useCallback((id: number, delayMs: number) => {
+    const existing = toastTimersRef.current.get(id);
+    if (existing !== undefined) {
+      window.clearTimeout(existing);
+    }
+    const handle = window.setTimeout(() => {
+      toastTimersRef.current.delete(id);
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 5000);
+    }, delayMs);
+    toastTimersRef.current.set(id, handle);
   }, []);
+
+  const pauseToastDismiss = useCallback((id: number) => {
+    const existing = toastTimersRef.current.get(id);
+    if (existing !== undefined) {
+      window.clearTimeout(existing);
+      toastTimersRef.current.delete(id);
+    }
+  }, []);
+
+  const dismissToast = useCallback((id: number) => {
+    pauseToastDismiss(id);
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, [pauseToastDismiss]);
+
+  const pushToast = useCallback(
+    (message: string, undo?: () => void | Promise<void>) => {
+      const id = ++toastSeqRef.current;
+      setToasts((prev) => [...prev.slice(-2), { id, message, undo }]);
+      scheduleToastDismiss(id, undo ? 8000 : 5000);
+    },
+    [scheduleToastDismiss],
+  );
 
   const syncTimerState = useCallback((next: TimerSyncPayload) => {
     anchorRef.current = { payload: next, receivedAtPerfMs: performance.now() };
@@ -135,12 +198,25 @@ export function App() {
     };
   }, [pushToast, refreshData, syncTimerState]);
 
-  // Bind Ctrl+K / Cmd+K globally for Command Palette.
+  // Bind Ctrl+K / Cmd+K for Command Palette and [ for sidebar collapse.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPaletteOpen((open) => !open);
+        return;
+      }
+      if (
+        e.key === "[" &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !(e.target instanceof HTMLInputElement) &&
+        !(e.target instanceof HTMLTextAreaElement) &&
+        !(e.target instanceof HTMLSelectElement)
+      ) {
+        e.preventDefault();
+        setSidebarCollapsed((prev) => !prev);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -315,6 +391,20 @@ export function App() {
     );
   }, [timer, nowPerfMs, settings?.focusDurationMins]);
 
+  const navigateTo = useCallback(
+    (nextScreen: AppScreen, nextRoadmapId: string | null) => {
+      setErrorBanner(null);
+      if (screen === "settings" && nextScreen !== "settings" && settingsDirty) {
+        setPendingNav({ screen: nextScreen, roadmapId: nextRoadmapId });
+        return;
+      }
+      setPendingNav(null);
+      setSelectedRoadmapId(nextRoadmapId);
+      setScreen(nextScreen);
+    },
+    [screen, settingsDirty],
+  );
+
   const isFloatWindow =
     typeof window !== "undefined" &&
     new URLSearchParams(window.location.search).get("window") === "float";
@@ -334,12 +424,13 @@ export function App() {
           : "Paused";
 
     return (
-      <main className="min-h-screen bg-[var(--bg)] text-[var(--ink)] p-3 flex flex-col justify-between gap-2">
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="text-[0.6875rem] uppercase tracking-[0.08em] text-[var(--muted)]">
+      <main className="min-h-screen bg-[var(--canvas-bg)] text-[var(--ink)] p-3.5 flex flex-col justify-between gap-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-[0.6875rem] uppercase tracking-[0.08em] text-[var(--muted)]">
+            {timer?.isRunning && <span className="sn-live-dot" aria-hidden="true" />}
             {phaseLabel}
           </span>
-          <span className="text-[0.75rem] font-medium truncate">
+          <span className="text-[0.75rem] font-medium truncate text-[var(--ink-secondary)]">
             {timer?.title || "Personal study"}
           </span>
         </div>
@@ -354,12 +445,19 @@ export function App() {
         <div className="flex items-center gap-2">
           <button
             type="button"
+            disabled={!timer}
             className={`sn-btn flex-1 ${timer?.isRunning ? "sn-btn-running" : "sn-btn-primary"}`}
             onClick={() =>
               void runTimerCommand(timer?.isRunning ? api.timerPause : api.timerStart)
             }
           >
-            {timer?.isRunning ? "Pause" : timer?.phase === "idle" ? "Start" : "Resume"}
+            {!timer
+              ? "Loading…"
+              : timer.isRunning
+                ? "Pause"
+                : timer.phase === "idle"
+                  ? "Start"
+                  : "Resume"}
           </button>
           {timer && timer.phase !== "idle" && (
             <button
@@ -383,27 +481,96 @@ export function App() {
   }
 
   return (
-    <div className="sn-app-shell">
+    <div
+      className="sn-app-shell"
+      data-sidebar-collapsed={sidebarCollapsed ? "true" : "false"}
+    >
       <Sidebar
         activeScreen={screen}
-        onSelectScreen={(next) => {
-          if (next === "roadmaps") setSelectedRoadmapId(null);
-          setScreen(next);
-        }}
+        onSelectScreen={(next) => navigateTo(next, next === "roadmaps" ? null : selectedRoadmapId)}
         onOpenCommandPalette={() => setPaletteOpen(true)}
         pinnedRoadmaps={pinnedRoadmaps}
         dashboardMetric={settings?.dashboardMetric ?? "topics"}
         displayStreak={stats?.displayStreak ?? 0}
-        onOpenRoadmap={(id) => {
-          setSelectedRoadmapId(id);
-          setScreen("roadmaps");
-        }}
+        theme={theme}
+        onToggleTheme={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
+        onCollapse={() => setSidebarCollapsed(true)}
+        onOpenRoadmap={(id) => navigateTo("roadmaps", id)}
       />
 
       <main className="sn-main">
+        {sidebarCollapsed && (
+          <button
+            type="button"
+            className="sn-sidebar-expand-btn"
+            aria-label="Expand sidebar"
+            title="Expand sidebar ([)"
+            onClick={() => setSidebarCollapsed(false)}
+          >
+            <svg
+              className="w-4 h-4 shrink-0"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <path d="M9 4v16" />
+              <path d="M13 10l2 2-2 2" />
+            </svg>
+            <span>Sidebar</span>
+          </button>
+        )}
+        {pendingNav && (
+          <div
+            role="alert"
+            className="sn-banner-warning mb-6 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div>
+              <strong>Unsaved Settings changes.</strong> Discard changes and leave this screen?
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="sn-btn sn-btn-danger"
+                onClick={() => {
+                  const target = pendingNav;
+                  setSettingsDirty(false);
+                  setPendingNav(null);
+                  setSelectedRoadmapId(target.roadmapId);
+                  setScreen(target.screen);
+                }}
+              >
+                Discard &amp; leave
+              </button>
+              <button
+                type="button"
+                className="sn-btn"
+                onClick={() => setPendingNav(null)}
+              >
+                Stay on Settings
+              </button>
+            </div>
+          </div>
+        )}
         {errorBanner && (
-          <div role="alert" className="sn-banner-error mb-6">
-            <strong>Error:</strong> {errorBanner}
+          <div
+            role="alert"
+            className="sn-banner-error mb-6 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="min-w-0 break-words">
+              <strong>Error:</strong> {errorBanner}
+            </div>
+            <button
+              type="button"
+              className="sn-btn shrink-0"
+              onClick={() => setErrorBanner(null)}
+            >
+              Dismiss
+            </button>
           </div>
         )}
 
@@ -486,7 +653,10 @@ export function App() {
         {screen === "settings" && (
           <SettingsScreen
             settings={settings}
+            onDirtyChange={setSettingsDirty}
             onSaved={async () => {
+              setSettingsDirty(false);
+              setPendingNav(null);
               await refreshData();
               syncTimerState(await api.timerGetState());
             }}
@@ -500,12 +670,10 @@ export function App() {
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
         onSelectScreen={(next) => {
-          if (next === "roadmaps") setSelectedRoadmapId(null);
-          setScreen(next);
+          navigateTo(next, next === "roadmaps" ? null : selectedRoadmapId);
         }}
         onOpenRoadmap={(id) => {
-          setSelectedRoadmapId(id);
-          setScreen("roadmaps");
+          navigateTo("roadmaps", id);
         }}
         roadmaps={roadmaps}
         availableTopics={overview?.availableTopics ?? []}
@@ -520,21 +688,38 @@ export function App() {
 
       <div className="sn-toast-host" aria-live="polite">
         {toasts.map((t) => (
-          <div key={t.id} className="sn-toast">
-            <span>{t.message}</span>
-            {t.undo && (
+          <div
+            key={t.id}
+            className="sn-toast"
+            onMouseEnter={() => pauseToastDismiss(t.id)}
+            onMouseLeave={() => scheduleToastDismiss(t.id, t.undo ? 4000 : 2500)}
+            onFocus={() => pauseToastDismiss(t.id)}
+            onBlur={() => scheduleToastDismiss(t.id, t.undo ? 4000 : 2500)}
+          >
+            <span className="min-w-0 break-words">{t.message}</span>
+            <div className="flex items-center gap-1 shrink-0">
+              {t.undo && (
+                <button
+                  type="button"
+                  className="sn-btn-quiet"
+                  onClick={() => {
+                    const fn = t.undo;
+                    dismissToast(t.id);
+                    if (fn) void fn();
+                  }}
+                >
+                  Undo
+                </button>
+              )}
               <button
                 type="button"
                 className="sn-btn-quiet"
-                onClick={() => {
-                  const fn = t.undo;
-                  setToasts((prev) => prev.filter((x) => x.id !== t.id));
-                  if (fn) void fn();
-                }}
+                aria-label="Dismiss notification"
+                onClick={() => dismissToast(t.id)}
               >
-                Undo
+                &times;
               </button>
-            )}
+            </div>
           </div>
         ))}
       </div>

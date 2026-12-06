@@ -101,6 +101,9 @@ export function TodayScreen({
   const [newRmTopics, setNewRmTopics] = useState("");
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
+  const [titleError, setTitleError] = useState<string | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [showAddTask, setShowAddTask] = useState(false);
   const [newTaskTitle, setNewTaskTitle] = useState("");
 
@@ -109,6 +112,7 @@ export function TodayScreen({
   const rmDaysId = useId();
   const rmTopicsId = useId();
   const titleInputId = useId();
+  const topicPickerId = useId();
   const taskInputId = useId();
 
   const roadmapById = useMemo(
@@ -116,8 +120,19 @@ export function TodayScreen({
     [roadmaps],
   );
 
-  const activeRoadmap = timer?.roadmapId ? roadmapById.get(timer.roadmapId) : undefined;
   const availableTopics = overview?.availableTopics ?? [];
+
+  const groupedTopics = useMemo(() => {
+    const groups = new Map<string, NextUpTopicItem[]>();
+    for (const topic of availableTopics) {
+      const list = groups.get(topic.roadmapName) ?? [];
+      list.push(topic);
+      groups.set(topic.roadmapName, list);
+    }
+    return Array.from(groups.entries());
+  }, [availableTopics]);
+
+  const activeRoadmap = timer?.roadmapId ? roadmapById.get(timer.roadmapId) : undefined;
   const linkedTopicMatch = timer?.topicId
     ? availableTopics.find((t) => t.topicId === timer.topicId)
     : undefined;
@@ -138,41 +153,21 @@ export function TodayScreen({
             : "Focusing"
           : `${timer.phase === "break" ? "Break" : "Focus"} paused`;
 
-  const cycleLinkedTopic = () => {
-    if (availableTopics.length === 0) {
-      if (timer?.roadmapId) {
-        onConfigureSession({
-          roadmapId: null,
-          topicId: null,
-          title: "Personal study session",
-        });
-      }
-      return;
-    }
-
-    if (!timer?.topicId) {
-      const first = availableTopics[0];
-      onConfigureSession({
-        roadmapId: first.roadmapId,
-        topicId: first.topicId,
-        title: first.title,
-      });
-      return;
-    }
-
-    const idx = availableTopics.findIndex((t) => t.topicId === timer.topicId);
-    if (idx === -1 || idx + 1 >= availableTopics.length) {
+  const handleTopicSelection = (selectedTopicId: string) => {
+    if (!selectedTopicId) {
       onConfigureSession({
         roadmapId: null,
         topicId: null,
         title: "Personal study session",
       });
-    } else {
-      const next = availableTopics[idx + 1];
+      return;
+    }
+    const match = availableTopics.find((t) => t.topicId === selectedTopicId);
+    if (match) {
       onConfigureSession({
-        roadmapId: next.roadmapId,
-        topicId: next.topicId,
-        title: next.title,
+        roadmapId: match.roadmapId,
+        topicId: match.topicId,
+        title: match.title,
       });
     }
   };
@@ -214,24 +209,25 @@ export function TodayScreen({
   return (
     <section aria-labelledby={headingId}>
       <header className="sn-today-header">
-        <h1 id={headingId} className="sn-today-greeting page-greeting">
-          Good {greetingPeriod}
-          {displayName ? (
-            <>
-              , <em>{displayName}.</em>
-            </>
-          ) : (
-            "."
+        <div>
+          <h1 id={headingId} className="sn-today-greeting page-greeting">
+            Good {greetingPeriod}
+            {displayName ? (
+              <>
+                , <em>{displayName}.</em>
+              </>
+            ) : (
+              "."
+            )}
+          </h1>
+          {quote && (
+            <p className="sn-quote-line">
+              &ldquo;{quote.text}&rdquo;{quote.author ? ` — ${quote.author}` : ""}
+            </p>
           )}
-        </h1>
+        </div>
         <span className="section-lbl">{overview?.dateLabel ?? ""}</span>
       </header>
-
-      {quote && (
-        <p className="sn-quote-line">
-          “{quote.text}”{quote.author ? ` — ${quote.author}` : ""}
-        </p>
-      )}
 
       {overview?.isEmpty && (
         <div className="sn-empty-block">
@@ -356,20 +352,46 @@ export function TodayScreen({
             <span className="tabular">{formatClock(displaySecs)}</span> ({timer.mode} /{" "}
             {timer.phase}). Resume or Stop &amp; Log.
           </div>
-          <button
-            type="button"
-            className="sn-btn sn-btn-danger"
-            onClick={onResetTimer}
-          >
-            Discard recovered
-          </button>
+          {confirmDiscard ? (
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="sn-btn sn-btn-danger"
+                onClick={() => {
+                  setConfirmDiscard(false);
+                  onResetTimer();
+                }}
+              >
+                Confirm discard
+              </button>
+              <button
+                type="button"
+                className="sn-btn"
+                onClick={() => setConfirmDiscard(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="sn-btn sn-btn-danger"
+              onClick={() => setConfirmDiscard(true)}
+            >
+              Discard recovered
+            </button>
+          )}
         </div>
       )}
 
       <div className="sn-today-grid">
         {/* LEFT COLUMN: TIMER + THIS WEEK */}
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)]">
+        <div className="min-w-0 space-y-6">
+          <div
+            className="sn-card sn-timer-card p-6"
+            data-running={timer?.isRunning ? "true" : "false"}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)]">
             <div role="tablist" aria-label="Timer mode" className="sn-mode-bar border-b-0">
               {MODE_OPTIONS.map((opt) => {
                 const selected = timer?.mode === opt.id;
@@ -389,66 +411,119 @@ export function TodayScreen({
                 );
               })}
             </div>
-            <span className="text-xs font-medium text-[var(--muted)]">{statusText}</span>
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--muted)]">
+              {timer?.isRunning && <span className="sn-live-dot" aria-hidden="true" />}
+              <span>{statusText}</span>
+            </span>
           </div>
 
           <div className="mt-4 flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              className="inline-flex min-h-[44px] items-center gap-2 text-sm text-[var(--ink)] hover:underline"
-              onClick={cycleLinkedTopic}
-              title="Click to cycle next unchecked topic or switch to personal study"
-            >
-              {activeRoadmap ? (
-                <>
-                  <span
-                    className="sn-swatch-dot"
-                    style={{ backgroundColor: activeRoadmap.color }}
-                    aria-hidden="true"
-                  />
-                  <span>{activeRoadmap.name}</span>
-                  <span className="text-[var(--muted)]">
-                    · {linkedTopicMatch?.title ?? timer?.title}
-                  </span>
-                </>
-              ) : (
-                <span className="text-[var(--muted)]">
-                  {timer?.title || "Personal study"} (click to link a topic)
-                </span>
+            <label htmlFor={topicPickerId} className="visually-hidden">
+              Link session to topic
+            </label>
+            <div className="flex items-center gap-2 min-w-0 max-w-md flex-1">
+              {activeRoadmap && (
+                <span
+                  className="sn-swatch-dot shrink-0"
+                  style={{ backgroundColor: activeRoadmap.color }}
+                  aria-hidden="true"
+                />
               )}
-            </button>
+              <select
+                id={topicPickerId}
+                className="sn-input"
+                value={linkedTopicMatch?.topicId ?? ""}
+                onChange={(e) => handleTopicSelection(e.target.value)}
+              >
+                <option value="">
+                  {activeRoadmap && !linkedTopicMatch
+                    ? `${activeRoadmap.name} · ${timer?.title || "Session"}`
+                    : "Personal study (unlinked)"}
+                </option>
+                {groupedTopics.map(([rmName, items]) => (
+                  <optgroup key={rmName} label={rmName}>
+                    {items.map((topic) => (
+                      <option key={topic.topicId} value={topic.topicId}>
+                        {topic.title}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </div>
 
             <button
               type="button"
               className="sn-btn-quiet"
               onClick={() => {
                 setTitleDraft(timer?.title ?? "Personal study session");
+                setTitleError(null);
                 setEditingTitle((v) => !v);
               }}
             >
-              {editingTitle ? "Done" : "Rename"}
+              {editingTitle ? "Close" : "Rename"}
             </button>
           </div>
 
           {editingTitle && (
-            <div className="mt-2 flex max-w-md gap-2">
-              <label htmlFor={titleInputId} className="visually-hidden">
-                Session title
-              </label>
-              <input
-                id={titleInputId}
-                type="text"
-                className="sn-input"
-                value={titleDraft}
-                onChange={(e) => setTitleDraft(e.target.value)}
-                onBlur={() => {
-                  const trimmed = titleDraft.trim();
-                  if (trimmed && trimmed !== timer?.title) {
-                    onConfigureSession({ title: trimmed });
-                  }
-                }}
-              />
-            </div>
+            <form
+              className="mt-2 flex flex-col gap-2 max-w-md"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const trimmed = titleDraft.trim();
+                if (!trimmed) {
+                  setTitleError("Enter a session title.");
+                  return;
+                }
+                setTitleError(null);
+                if (trimmed !== timer?.title) {
+                  onConfigureSession({ title: trimmed });
+                }
+                setEditingTitle(false);
+              }}
+            >
+              <div className="flex flex-wrap gap-2">
+                <label htmlFor={titleInputId} className="visually-hidden">
+                  Session title
+                </label>
+                <input
+                  id={titleInputId}
+                  type="text"
+                  className="sn-input flex-1 min-w-[180px]"
+                  value={titleDraft}
+                  onChange={(e) => {
+                    setTitleDraft(e.target.value);
+                    setTitleError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      setTitleDraft(timer?.title ?? "Personal study session");
+                      setTitleError(null);
+                      setEditingTitle(false);
+                    }
+                  }}
+                />
+                <button type="submit" className="sn-btn sn-btn-primary">
+                  Save
+                </button>
+                <button
+                  type="button"
+                  className="sn-btn"
+                  onClick={() => {
+                    setTitleDraft(timer?.title ?? "Personal study session");
+                    setTitleError(null);
+                    setEditingTitle(false);
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+              {titleError && (
+                <p role="alert" className="text-xs text-[var(--danger)]">
+                  {titleError}
+                </p>
+              )}
+            </form>
           )}
 
           <div
@@ -495,27 +570,59 @@ export function TodayScreen({
             )}
 
             {timer && timer.phase !== "idle" && (
-              <button type="button" className="sn-btn" onClick={onResetTimer}>
-                Reset
-              </button>
+              confirmReset ? (
+                <div className="inline-flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    className="sn-btn sn-btn-danger"
+                    onClick={() => {
+                      setConfirmReset(false);
+                      onResetTimer();
+                    }}
+                  >
+                    Confirm reset
+                  </button>
+                  <button
+                    type="button"
+                    className="sn-btn"
+                    onClick={() => setConfirmReset(false)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="sn-btn sn-btn-danger"
+                  onClick={() => setConfirmReset(true)}
+                >
+                  Reset
+                </button>
+              )
             )}
 
-            <button type="button" className="sn-btn" onClick={onOpenFloat}>
+            <button type="button" className="sn-btn ml-auto" onClick={onOpenFloat}>
               Float window
             </button>
           </div>
 
-          {timer && (timer.interruptions > 0 || timer.sessionFocusMs > 0) && (
+          {timer && (timer.interruptions > 0 || timer.sessionFocusMs > 0) ? (
             <p className="mt-3 text-xs text-[var(--muted)] tabular">
               Interruptions: {timer.interruptions}
               {timer.sessionFocusMs > 0
                 ? ` · Accumulated focus: ${Math.floor(timer.sessionFocusMs / 60000)}m`
-                : ""}
+                : ""}{" "}
+              · Strict focus: {settings?.strictFocus ? "On" : "Off"} · Sessions under 60s are discarded on stop.
+            </p>
+          ) : (
+            <p className="mt-3 text-xs text-[var(--muted)]">
+              Strict focus: {settings?.strictFocus ? "On" : "Off"} · Sessions 60s or longer log automatically.
             </p>
           )}
+          </div>
 
           {/* THIS WEEK STACKED BAR STRIP */}
-          <div className="sn-week-block">
+          <div className="pt-6 border-t border-[var(--border)]">
             <div className="mb-4 flex items-baseline justify-between">
               <span className="section-lbl">This week</span>
               <span className="tabular text-[0.8125rem] text-[var(--muted)]">
@@ -562,6 +669,13 @@ export function TodayScreen({
                 </span>
               ))}
             </div>
+            <ul className="visually-hidden" aria-label="Weekly study minutes by day">
+              {(overview?.weekDays ?? []).map((day) => (
+                <li key={`sr-${day.date}`}>
+                  {day.weekdayLabel} ({day.date}): {day.totalMinutes} minutes
+                </li>
+              ))}
+            </ul>
 
             <p className="mt-2.5 text-xs text-[var(--muted)]">
               {dailyGoalMins > 0
@@ -572,7 +686,7 @@ export function TodayScreen({
         </div>
 
         {/* RIGHT COLUMN: NEXT UP */}
-        <section className="min-w-0" aria-label="Next up">
+        <section className="sn-today-rail" aria-label="Next up">
           <div className="section-lbl mb-3">Next up</div>
 
           {!overview || overview.nextUp.length === 0 ? (

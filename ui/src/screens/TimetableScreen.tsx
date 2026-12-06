@@ -18,7 +18,6 @@ import {
   type ScheduleKind,
   type SettingsRecord,
   type TimetableDayEntry,
-  type TimetableIcsItem,
   type TimetableWeekView,
 } from "../types";
 import { formatClockTime, formatError } from "../utils/format";
@@ -48,6 +47,11 @@ const KIND_LABELS: Record<ScheduleKind, string> = {
   event: "Event",
 };
 
+interface SelectedTimetableItem {
+  entry: TimetableDayEntry;
+  date: string;
+}
+
 export function TimetableScreen({
   settings,
   roadmaps,
@@ -58,6 +62,9 @@ export function TimetableScreen({
   const [weekOffset, setWeekOffset] = useState(0);
   const [weekView, setWeekView] = useState<TimetableWeekView | null>(null);
   const [loading, setLoading] = useState(true);
+  const [activeComposer, setActiveComposer] = useState<"none" | "routine" | "task">("none");
+  const [selectedItem, setSelectedItem] = useState<SelectedTimetableItem | null>(null);
+  const [confirmDeleteSelected, setConfirmDeleteSelected] = useState(false);
 
   const loadWeek = useCallback(
     async (offset: number) => {
@@ -65,6 +72,14 @@ export function TimetableScreen({
         setLoading(true);
         const data = await api.getTimetableWeek(offset);
         setWeekView(data);
+        setSelectedItem((prev) => {
+          if (!prev) return null;
+          const day = data.days.find((d) => d.date === prev.date);
+          const refreshed = day?.entries.find(
+            (e) => e.itemType === prev.entry.itemType && e.id === prev.entry.id,
+          );
+          return refreshed ? { entry: refreshed, date: prev.date } : null;
+        });
       } catch (err) {
         onError(formatError(err));
       } finally {
@@ -124,6 +139,8 @@ export function TimetableScreen({
     async (item: NextUpScheduleItem) => {
       try {
         await api.deleteSchedule(item.id);
+        setSelectedItem(null);
+        setConfirmDeleteSelected(false);
         await reloadAll();
         onNotify(`Removed routine "${item.title}"`);
       } catch (err) {
@@ -137,6 +154,8 @@ export function TimetableScreen({
     async (item: NextUpOneOffItem) => {
       try {
         await api.deleteOneOffTask(item.id);
+        setSelectedItem(null);
+        setConfirmDeleteSelected(false);
         await reloadAll();
         onNotify(`Removed task "${item.title}"`);
       } catch (err) {
@@ -194,7 +213,7 @@ export function TimetableScreen({
           Loading timetable…
         </div>
       ) : weekView ? (
-        <div className="sn-tt-grid mb-10">
+        <div className="sn-tt-grid mb-6">
           {weekView.days.map((col) => (
             <div
               key={col.date}
@@ -206,7 +225,7 @@ export function TimetableScreen({
                   {col.weekdayLabel} {col.dayNumberLabel} {col.monthLabel}
                 </span>
                 {col.isToday && (
-                  <span className="text-[0.6875rem] uppercase tracking-[0.06em] font-semibold text-[var(--ink)]">
+                  <span className="text-[0.6875rem] uppercase tracking-[0.06em] font-semibold text-[var(--accent)]">
                     Today
                   </span>
                 )}
@@ -214,22 +233,68 @@ export function TimetableScreen({
 
               <div className="sn-tt-body">
                 {col.entries.length === 0 ? (
-                  <p className="text-[0.75rem] text-[var(--muted-soft)] py-2">
+                  <p className="text-[0.75rem] text-[var(--muted)] py-2">
                     Open day
                   </p>
                 ) : (
-                  col.entries.map((entry) => (
-                    <TimetableEntryCard
-                      key={`${entry.itemType}:${entry.id}:${col.date}`}
-                      entry={entry}
-                      date={col.date}
-                      timeFormat={timeFormat}
-                      onToggleSchedule={handleToggleSchedule}
-                      onToggleOneOff={handleToggleOneOff}
-                      onDeleteSchedule={handleDeleteSchedule}
-                      onDeleteOneOff={handleDeleteOneOff}
-                    />
-                  ))
+                  col.entries.map((entry) => {
+                    const isSelected =
+                      selectedItem?.date === col.date &&
+                      selectedItem.entry.itemType === entry.itemType &&
+                      selectedItem.entry.id === entry.id;
+                    const entryColor =
+                      entry.itemType === "ics"
+                        ? entry.color
+                        : entry.itemType === "schedule" && entry.color
+                          ? entry.color
+                          : undefined;
+                    const isDone = entry.itemType !== "ics" && entry.done;
+                    const timeLabel =
+                      entry.itemType === "ics"
+                        ? entry.isAllDay
+                          ? "All day"
+                          : `${formatClockTime(entry.startTime, timeFormat)}–${formatClockTime(entry.endTime, timeFormat)}`
+                        : entry.itemType === "schedule"
+                          ? `${formatClockTime(entry.startTime, timeFormat)}–${formatClockTime(entry.endTime, timeFormat)}`
+                          : entry.time
+                            ? formatClockTime(entry.time, timeFormat)
+                            : "Task";
+                    const metaTag =
+                      entry.itemType === "ics"
+                        ? entry.sourceName
+                        : entry.itemType === "schedule"
+                          ? entry.roadmapName ??
+                            KIND_LABELS[(entry.kind as ScheduleKind) ?? "class"] ??
+                            entry.kind
+                          : "One-off";
+
+                    return (
+                      <button
+                        key={`${entry.itemType}:${entry.id}:${col.date}`}
+                        type="button"
+                        className="sn-tt-entry"
+                        data-done={isDone}
+                        data-selected={isSelected}
+                        style={
+                          entryColor
+                            ? ({ "--entry-color": entryColor } as CSSProperties)
+                            : undefined
+                        }
+                        onClick={() => {
+                          setConfirmDeleteSelected(false);
+                          setSelectedItem(
+                            isSelected ? null : { entry, date: col.date },
+                          );
+                        }}
+                      >
+                        <span className="sn-tt-entry-title">{entry.title}</span>
+                        <span className="flex flex-wrap items-center justify-between gap-1 text-[0.6875rem] text-[var(--muted)] tabular-nums">
+                          <span>{timeLabel}</span>
+                          <span>{metaTag}</span>
+                        </span>
+                      </button>
+                    );
+                  })
                 )}
               </div>
             </div>
@@ -237,21 +302,175 @@ export function TimetableScreen({
         </div>
       ) : null}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start mb-10">
-        <AddRoutinePanel
-          roadmaps={roadmaps}
-          defaultDate={weekView?.todayDate ?? ""}
-          onCreated={reloadAll}
-          onNotify={onNotify}
-          onError={onError}
-        />
+      {/* Bottom Event Inspector */}
+      {selectedItem && (
+        <div
+          className="sn-card p-5 mb-6 flex flex-wrap items-center justify-between gap-4"
+          role="region"
+          aria-label="Selected schedule item"
+        >
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
+              <span
+                className="sn-swatch-dot"
+                style={{
+                  backgroundColor:
+                    selectedItem.entry.itemType === "ics"
+                      ? selectedItem.entry.color
+                      : selectedItem.entry.itemType === "schedule" && selectedItem.entry.color
+                        ? selectedItem.entry.color
+                        : "var(--accent)",
+                }}
+                aria-hidden="true"
+              />
+              <span>{selectedItem.date}</span>
+              <span>&middot;</span>
+              <span className="tabular-nums">
+                {selectedItem.entry.itemType === "ics"
+                  ? selectedItem.entry.isAllDay
+                    ? "All day"
+                    : `${formatClockTime(selectedItem.entry.startTime, timeFormat)}–${formatClockTime(selectedItem.entry.endTime, timeFormat)}`
+                  : selectedItem.entry.itemType === "schedule"
+                    ? `${formatClockTime(selectedItem.entry.startTime, timeFormat)}–${formatClockTime(selectedItem.entry.endTime, timeFormat)}`
+                    : selectedItem.entry.time
+                      ? formatClockTime(selectedItem.entry.time, timeFormat)
+                      : "One-off task"}
+              </span>
+            </div>
+            <div className="text-sm font-semibold text-[var(--ink)] break-words">
+              {selectedItem.entry.title}
+            </div>
+            {selectedItem.entry.itemType === "ics" && selectedItem.entry.location && (
+              <div className="text-xs text-[var(--muted)] break-words">
+                Location: {selectedItem.entry.location}
+              </div>
+            )}
+          </div>
 
-        <AddQuickTaskPanel
-          defaultDate={weekView?.todayDate ?? ""}
-          onCreated={reloadAll}
-          onNotify={onNotify}
-          onError={onError}
-        />
+          <div className="flex flex-wrap items-center gap-2">
+            {selectedItem.entry.itemType !== "ics" && (
+              <>
+                <button
+                  type="button"
+                  className="sn-btn sn-btn-primary"
+                  onClick={() => {
+                    if (selectedItem.entry.itemType === "schedule") {
+                      void handleToggleSchedule(
+                        selectedItem.entry,
+                        selectedItem.date,
+                        !selectedItem.entry.done,
+                      );
+                    } else if (selectedItem.entry.itemType === "oneOff") {
+                      void handleToggleOneOff(
+                        selectedItem.entry,
+                        !selectedItem.entry.done,
+                      );
+                    }
+                  }}
+                >
+                  {selectedItem.entry.done ? "Mark incomplete" : "Mark complete"}
+                </button>
+
+                {confirmDeleteSelected ? (
+                  <>
+                    <button
+                      type="button"
+                      className="sn-btn sn-btn-danger"
+                      onClick={() => {
+                        if (selectedItem.entry.itemType === "schedule") {
+                          void handleDeleteSchedule(selectedItem.entry);
+                        } else if (selectedItem.entry.itemType === "oneOff") {
+                          void handleDeleteOneOff(selectedItem.entry);
+                        }
+                      }}
+                    >
+                      Confirm delete
+                    </button>
+                    <button
+                      type="button"
+                      className="sn-btn"
+                      onClick={() => setConfirmDeleteSelected(false)}
+                    >
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="sn-btn sn-btn-danger"
+                    onClick={() => setConfirmDeleteSelected(true)}
+                  >
+                    Delete
+                  </button>
+                )}
+              </>
+            )}
+
+            <button
+              type="button"
+              className="sn-btn"
+              onClick={() => {
+                setSelectedItem(null);
+                setConfirmDeleteSelected(false);
+              }}
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="mb-10">
+        <div className="flex flex-wrap items-center gap-2 mb-4">
+          <button
+            type="button"
+            className="sn-btn"
+            aria-expanded={activeComposer === "routine"}
+            onClick={() =>
+              setActiveComposer((prev) => (prev === "routine" ? "none" : "routine"))
+            }
+          >
+            {activeComposer === "routine" ? "Close routine form" : "+ Add routine"}
+          </button>
+
+          <button
+            type="button"
+            className="sn-btn"
+            aria-expanded={activeComposer === "task"}
+            onClick={() =>
+              setActiveComposer((prev) => (prev === "task" ? "none" : "task"))
+            }
+          >
+            {activeComposer === "task" ? "Close task form" : "+ Add one-off task"}
+          </button>
+        </div>
+
+        {activeComposer === "routine" && (
+          <div className="max-w-2xl">
+            <AddRoutinePanel
+              roadmaps={roadmaps}
+              defaultDate={weekView?.todayDate ?? ""}
+              onCreated={async () => {
+                await reloadAll();
+                setActiveComposer("none");
+              }}
+              onNotify={onNotify}
+            />
+          </div>
+        )}
+
+        {activeComposer === "task" && (
+          <div className="max-w-xl">
+            <AddQuickTaskPanel
+              defaultDate={weekView?.todayDate ?? ""}
+              onCreated={async () => {
+                await reloadAll();
+                setActiveComposer("none");
+              }}
+              onNotify={onNotify}
+            />
+          </div>
+        )}
       </div>
 
       <CalendarSourcesPanel
@@ -264,132 +483,11 @@ export function TimetableScreen({
   );
 }
 
-interface TimetableEntryCardProps {
-  entry: TimetableDayEntry;
-  date: string;
-  timeFormat: "12h" | "24h";
-  onToggleSchedule: (item: NextUpScheduleItem, date: string, done: boolean) => Promise<void>;
-  onToggleOneOff: (item: NextUpOneOffItem, done: boolean) => Promise<void>;
-  onDeleteSchedule: (item: NextUpScheduleItem) => Promise<void>;
-  onDeleteOneOff: (item: NextUpOneOffItem) => Promise<void>;
-}
-
-function TimetableEntryCard({
-  entry,
-  date,
-  timeFormat,
-  onToggleSchedule,
-  onToggleOneOff,
-  onDeleteSchedule,
-  onDeleteOneOff,
-}: TimetableEntryCardProps) {
-  if (entry.itemType === "ics") {
-    return <IcsEntryCard entry={entry} timeFormat={timeFormat} />;
-  }
-
-  const accentStyle =
-    entry.itemType === "schedule" && entry.color
-      ? ({ "--entry-color": entry.color } as CSSProperties)
-      : undefined;
-
-  const timeLabel =
-    entry.itemType === "schedule"
-      ? `${formatClockTime(entry.startTime, timeFormat)}–${formatClockTime(entry.endTime, timeFormat)}`
-      : entry.time
-        ? formatClockTime(entry.time, timeFormat)
-        : "Task";
-
-  const metaTag =
-    entry.itemType === "schedule"
-      ? entry.roadmapName ?? KIND_LABELS[(entry.kind as ScheduleKind) ?? "class"] ?? entry.kind
-      : "One-off";
-
-  return (
-    <div
-      className="sn-tt-entry"
-      data-done={entry.done}
-      style={accentStyle}
-    >
-      <div className="flex items-start justify-between gap-1">
-        <label className="flex items-start gap-2 cursor-pointer flex-1 min-w-0 py-0.5">
-          <span className="sn-chk" style={{ minInlineSize: "auto", minBlockSize: "auto" }}>
-            <input
-              type="checkbox"
-              checked={entry.done}
-              onChange={(e) => {
-                if (entry.itemType === "schedule") {
-                  void onToggleSchedule(entry, date, e.target.checked);
-                } else {
-                  void onToggleOneOff(entry, e.target.checked);
-                }
-              }}
-              aria-label={`Mark ${entry.title} complete`}
-            />
-            <span className="sn-chk-box" aria-hidden="true" />
-          </span>
-          <span className="sn-tt-entry-title">{entry.title}</span>
-        </label>
-
-        <button
-          type="button"
-          className="sn-btn-quiet px-1"
-          aria-label={`Remove ${entry.title}`}
-          onClick={() => {
-            if (entry.itemType === "schedule") {
-              void onDeleteSchedule(entry);
-            } else {
-              void onDeleteOneOff(entry);
-            }
-          }}
-        >
-          &times;
-        </button>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-1 text-[0.6875rem] text-[var(--muted)] tabular-nums">
-        <span>{timeLabel}</span>
-        <span>{metaTag}</span>
-      </div>
-    </div>
-  );
-}
-
-function IcsEntryCard({
-  entry,
-  timeFormat,
-}: {
-  entry: TimetableIcsItem;
-  timeFormat: "12h" | "24h";
-}) {
-  const timeLabel = entry.isAllDay
-    ? "All day"
-    : `${formatClockTime(entry.startTime, timeFormat)}–${formatClockTime(entry.endTime, timeFormat)}`;
-
-  return (
-    <div
-      className="sn-tt-entry"
-      style={{ "--entry-color": entry.color } as CSSProperties}
-    >
-      <div className="sn-tt-entry-title">{entry.title}</div>
-      <div className="flex flex-wrap items-center justify-between gap-1 text-[0.6875rem] text-[var(--muted)] tabular-nums">
-        <span>{timeLabel}</span>
-        <span>{entry.sourceName}</span>
-      </div>
-      {entry.location && (
-        <div className="text-[0.6875rem] text-[var(--muted)] break-words">
-          {entry.location}
-        </div>
-      )}
-    </div>
-  );
-}
-
 interface AddRoutinePanelProps {
   roadmaps: RoadmapSummary[];
   defaultDate: string;
   onCreated: () => Promise<void>;
   onNotify: (message: string) => void;
-  onError: (message: string) => void;
 }
 
 function AddRoutinePanel({
@@ -397,7 +495,6 @@ function AddRoutinePanel({
   defaultDate,
   onCreated,
   onNotify,
-  onError,
 }: AddRoutinePanelProps) {
   const [title, setTitle] = useState("");
   const [kind, setKind] = useState<ScheduleKind>("study");
@@ -409,6 +506,7 @@ function AddRoutinePanel({
   const [roadmapId, setRoadmapId] = useState("");
   const [color, setColor] = useState<string>(CURATED_SWATCHES[0].hex);
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!specificDate && defaultDate) {
@@ -424,6 +522,7 @@ function AddRoutinePanel({
   const roadmapSelectId = useId();
 
   function toggleWeekday(day: number) {
+    setFormError(null);
     setDaysOfWeek((prev) =>
       prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day].sort((a, b) => a - b),
     );
@@ -433,19 +532,20 @@ function AddRoutinePanel({
     e.preventDefault();
     const trimmed = title.trim();
     if (!trimmed) {
-      onError("Enter a routine title.");
+      setFormError("Enter a routine title.");
       return;
     }
     if (scheduleMode === "weekly" && daysOfWeek.length === 0) {
-      onError("Select at least one weekday.");
+      setFormError("Select at least one weekday.");
       return;
     }
     if (scheduleMode === "date" && !specificDate) {
-      onError("Choose a date for the one-time schedule.");
+      setFormError("Choose a date for the one-time schedule.");
       return;
     }
 
     try {
+      setFormError(null);
       setSubmitting(true);
       await api.createSchedule({
         title: trimmed,
@@ -461,7 +561,7 @@ function AddRoutinePanel({
       await onCreated();
       onNotify(`Added routine "${trimmed}"`);
     } catch (err) {
-      onError(formatError(err));
+      setFormError(formatError(err));
     } finally {
       setSubmitting(false);
     }
@@ -470,7 +570,7 @@ function AddRoutinePanel({
   return (
     <form
       onSubmit={(e) => void handleSubmit(e)}
-      className="border border-[var(--border)] bg-[var(--bg)] p-5 flex flex-col gap-4"
+      className="sn-card p-5 flex flex-col gap-4"
     >
       <div>
         <h2 className="sn-section-label">Add routine or class</h2>
@@ -478,6 +578,12 @@ function AddRoutinePanel({
           Recurring weekly blocks or dated sessions shown across your timetable and Today view.
         </p>
       </div>
+
+      {formError && (
+        <div role="alert" className="sn-banner-error text-[0.8125rem]">
+          {formError}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div>
@@ -508,7 +614,10 @@ function AddRoutinePanel({
             className="sn-input"
             placeholder="e.g. Algorithms Lecture"
             value={title}
-            onChange={(e) => setTitle(e.target.value)}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              setFormError(null);
+            }}
           />
         </div>
       </div>
@@ -566,7 +675,7 @@ function AddRoutinePanel({
       </div>
 
       <div className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Repeat cadence">
+        <div className="flex flex-wrap items-center gap-4 border-b border-[var(--border)]">
           <button
             type="button"
             className="sn-mode-tab"
@@ -586,7 +695,7 @@ function AddRoutinePanel({
         </div>
 
         {scheduleMode === "weekly" ? (
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Weekdays">
+          <div className="flex flex-wrap gap-1.5 pt-1" role="group" aria-label="Weekdays">
             {WEEKDAY_OPTIONS.map((wd) => {
               const active = daysOfWeek.includes(wd.value);
               return (
@@ -603,7 +712,7 @@ function AddRoutinePanel({
             })}
           </div>
         ) : (
-          <div className="max-w-[14rem]">
+          <div className="max-w-[14rem] pt-1">
             <label htmlFor={dateId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
               Date
             </label>
@@ -634,7 +743,7 @@ function AddRoutinePanel({
               >
                 <span
                   aria-hidden="true"
-                  className="inline-block w-3 h-3"
+                  className="sn-swatch-dot"
                   style={{ backgroundColor: swatch.hex }}
                 />
                 <span className="text-[0.75rem]">{swatch.name}</span>
@@ -657,19 +766,18 @@ interface AddQuickTaskPanelProps {
   defaultDate: string;
   onCreated: () => Promise<void>;
   onNotify: (message: string) => void;
-  onError: (message: string) => void;
 }
 
 function AddQuickTaskPanel({
   defaultDate,
   onCreated,
   onNotify,
-  onError,
 }: AddQuickTaskPanelProps) {
   const [title, setTitle] = useState("");
   const [date, setDate] = useState(defaultDate);
   const [time, setTime] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!date && defaultDate) {
@@ -685,11 +793,12 @@ function AddQuickTaskPanel({
     e.preventDefault();
     const trimmed = title.trim();
     if (!trimmed) {
-      onError("Enter a task title.");
+      setFormError("Enter a task title.");
       return;
     }
 
     try {
+      setFormError(null);
       setSubmitting(true);
       await api.createOneOffTask(trimmed, time || null, date || null);
       setTitle("");
@@ -697,7 +806,7 @@ function AddQuickTaskPanel({
       await onCreated();
       onNotify(`Added task "${trimmed}"`);
     } catch (err) {
-      onError(formatError(err));
+      setFormError(formatError(err));
     } finally {
       setSubmitting(false);
     }
@@ -706,7 +815,7 @@ function AddQuickTaskPanel({
   return (
     <form
       onSubmit={(e) => void handleSubmit(e)}
-      className="border border-[var(--border)] bg-[var(--bg)] p-5 flex flex-col gap-4"
+      className="sn-card p-5 flex flex-col gap-4"
     >
       <div>
         <h2 className="sn-section-label">One-off task</h2>
@@ -714,6 +823,12 @@ function AddQuickTaskPanel({
           Pin a single dated reminder or deadline onto any day column.
         </p>
       </div>
+
+      {formError && (
+        <div role="alert" className="sn-banner-error text-[0.8125rem]">
+          {formError}
+        </div>
+      )}
 
       <div>
         <label htmlFor={titleId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
@@ -726,7 +841,10 @@ function AddQuickTaskPanel({
           className="sn-input"
           placeholder="e.g. Submit Problem Set 4"
           value={title}
-          onChange={(e) => setTitle(e.target.value)}
+          onChange={(e) => {
+            setTitle(e.target.value);
+            setFormError(null);
+          }}
         />
       </div>
 
@@ -781,6 +899,7 @@ function CalendarSourcesPanel({
   onNotify,
   onError,
 }: CalendarSourcesPanelProps) {
+  const [feedTab, setFeedTab] = useState<"url" | "file">("url");
   const [urlName, setUrlName] = useState("");
   const [icalUrl, setIcalUrl] = useState("");
   const [urlColor, setUrlColor] = useState<string>(CURATED_SWATCHES[2].hex);
@@ -790,6 +909,8 @@ function CalendarSourcesPanel({
   const [fileColor, setFileColor] = useState<string>(CURATED_SWATCHES[1].hex);
   const [importingFile, setImportingFile] = useState(false);
   const [busySourceId, setBusySourceId] = useState<string | null>(null);
+  const [confirmDeleteSourceId, setConfirmDeleteSourceId] = useState<string | null>(null);
+  const [showAddFeed, setShowAddFeed] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -816,6 +937,7 @@ function CalendarSourcesPanel({
       });
       setUrlName("");
       setIcalUrl("");
+      setShowAddFeed(false);
       await onUpdated();
       onNotify(`Subscribed to "${created.name}" (${created.eventCount} events)`);
     } catch (err) {
@@ -840,6 +962,7 @@ function CalendarSourcesPanel({
         color: fileColor,
       });
       setFileName("");
+      setShowAddFeed(false);
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
       }
@@ -892,146 +1015,180 @@ function CalendarSourcesPanel({
 
   return (
     <section className="border-t border-[var(--border)] pt-7">
-      <div className="mb-5">
-        <h2 className="sn-section-label">Calendar sources (.ics)</h2>
-        <p className="text-[0.8125rem] text-[var(--muted)] mt-1">
-          Feeds are cached locally in SQLite so recurring events stay visible offline.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+        <div>
+          <h2 className="sn-section-label">Calendar sources (.ics)</h2>
+          <p className="text-[0.8125rem] text-[var(--muted)] mt-1">
+            Feeds are cached locally in SQLite so recurring events stay visible offline.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          className="sn-btn"
+          aria-expanded={showAddFeed}
+          onClick={() => setShowAddFeed((prev) => !prev)}
+        >
+          {showAddFeed ? "Close feed import" : "+ Add .ics feed"}
+        </button>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-        <form
-          onSubmit={(e) => void handleUrlSubscribe(e)}
-          className="border border-[var(--border)] bg-[var(--bg)] p-5 flex flex-col gap-3"
-        >
-          <h3 className="text-[0.875rem] font-semibold">Subscribe via URL</h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label htmlFor={urlNameId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
-                Feed name
-              </label>
-              <input
-                id={urlNameId}
-                type="text"
-                required
-                className="sn-input"
-                placeholder="University Classes"
-                value={urlName}
-                onChange={(e) => setUrlName(e.target.value)}
-              />
-            </div>
-
-            <div>
-              <label htmlFor={urlInputId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
-                iCalendar URL
-              </label>
-              <input
-                id={urlInputId}
-                type="url"
-                required
-                className="sn-input text-[0.8125rem]"
-                placeholder="https://example.edu/schedule.ics"
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                value={icalUrl}
-                onChange={(e) => setIcalUrl(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div className="flex items-center gap-1.5">
-              {CURATED_SWATCHES.slice(0, 4).map((sw) => (
-                <button
-                  key={sw.hex}
-                  type="button"
-                  className="sn-btn px-2.5"
-                  aria-label={`Feed color ${sw.name}`}
-                  aria-pressed={urlColor === sw.hex}
-                  onClick={() => setUrlColor(sw.hex)}
-                >
-                  <span
-                    aria-hidden="true"
-                    className="inline-block w-3 h-3"
-                    style={{ backgroundColor: sw.hex }}
-                  />
-                </button>
-              ))}
-            </div>
-
-            <button type="submit" className="sn-btn sn-btn-primary" disabled={subscribing}>
-              {subscribing ? "Fetching…" : "Subscribe"}
+      {showAddFeed && (
+        <div className="sn-card p-5 mb-6 max-w-2xl space-y-4">
+          <div className="sn-mode-bar" role="tablist" aria-label="Feed import method">
+            <button
+              type="button"
+              role="tab"
+              className="sn-mode-tab"
+              aria-selected={feedTab === "url"}
+              onClick={() => setFeedTab("url")}
+            >
+              Subscribe via URL
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className="sn-mode-tab"
+              aria-selected={feedTab === "file"}
+              onClick={() => setFeedTab("file")}
+            >
+              Import .ics file
             </button>
           </div>
-        </form>
 
-        <div className="border border-[var(--border)] bg-[var(--bg)] p-5 flex flex-col gap-3">
-          <h3 className="text-[0.875rem] font-semibold">Import .ics file</h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label
-                htmlFor={fileNameId}
-                className="block text-[0.75rem] text-[var(--muted)] mb-1"
-              >
-                Label (optional)
-              </label>
-              <input
-                id={fileNameId}
-                type="text"
-                className="sn-input"
-                placeholder="Defaults to filename"
-                value={fileName}
-                onChange={(e) => setFileName(e.target.value)}
-              />
+          {feedTab === "url" ? (
+            <form
+              onSubmit={(e) => void handleUrlSubscribe(e)}
+              className="flex flex-col gap-3"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor={urlNameId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                    Feed name
+                  </label>
+                  <input
+                    id={urlNameId}
+                    type="text"
+                    required
+                    className="sn-input"
+                    placeholder="University Classes"
+                    value={urlName}
+                    onChange={(e) => setUrlName(e.target.value)}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor={urlInputId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                    iCalendar URL
+                  </label>
+                  <input
+                    id={urlInputId}
+                    type="url"
+                    required
+                    className="sn-input text-[0.8125rem]"
+                    placeholder="https://example.edu/schedule.ics"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    value={icalUrl}
+                    onChange={(e) => setIcalUrl(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {CURATED_SWATCHES.slice(0, 4).map((sw) => (
+                    <button
+                      key={sw.hex}
+                      type="button"
+                      className="sn-btn px-2.5 gap-2"
+                      aria-pressed={urlColor === sw.hex}
+                      onClick={() => setUrlColor(sw.hex)}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="sn-swatch-dot"
+                        style={{ backgroundColor: sw.hex }}
+                      />
+                      <span className="text-[0.75rem]">{sw.name}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <button type="submit" className="sn-btn sn-btn-primary" disabled={subscribing}>
+                  {subscribing ? "Fetching…" : "Subscribe"}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="flex flex-col gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor={fileNameId}
+                    className="block text-[0.75rem] text-[var(--muted)] mb-1"
+                  >
+                    Label (optional)
+                  </label>
+                  <input
+                    id={fileNameId}
+                    type="text"
+                    className="sn-input"
+                    placeholder="Defaults to filename"
+                    value={fileName}
+                    onChange={(e) => setFileName(e.target.value)}
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor={filePickerId}
+                    className="block text-[0.75rem] text-[var(--muted)] mb-1"
+                  >
+                    Choose .ics file
+                  </label>
+                  <input
+                    ref={fileInputRef}
+                    id={filePickerId}
+                    type="file"
+                    accept=".ics,text/calendar"
+                    className="sn-input py-2 text-[0.8125rem]"
+                    disabled={importingFile}
+                    onChange={(e) => void handleFileChange(e)}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                {CURATED_SWATCHES.slice(0, 4).map((sw) => (
+                  <button
+                    key={sw.hex}
+                    type="button"
+                    className="sn-btn px-2.5 gap-2"
+                    aria-pressed={fileColor === sw.hex}
+                    onClick={() => setFileColor(sw.hex)}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="sn-swatch-dot"
+                      style={{ backgroundColor: sw.hex }}
+                    />
+                    <span className="text-[0.75rem]">{sw.name}</span>
+                  </button>
+                ))}
+              </div>
             </div>
-
-            <div>
-              <label
-                htmlFor={filePickerId}
-                className="block text-[0.75rem] text-[var(--muted)] mb-1"
-              >
-                Choose .ics file
-              </label>
-              <input
-                ref={fileInputRef}
-                id={filePickerId}
-                type="file"
-                accept=".ics,text/calendar"
-                className="sn-input py-2 text-[0.8125rem]"
-                disabled={importingFile}
-                onChange={(e) => void handleFileChange(e)}
-              />
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5 pt-1">
-            {CURATED_SWATCHES.slice(0, 4).map((sw) => (
-              <button
-                key={sw.hex}
-                type="button"
-                className="sn-btn px-2.5"
-                aria-label={`File color ${sw.name}`}
-                aria-pressed={fileColor === sw.hex}
-                onClick={() => setFileColor(sw.hex)}
-              >
-                <span
-                  aria-hidden="true"
-                  className="inline-block w-3 h-3"
-                  style={{ backgroundColor: sw.hex }}
-                />
-              </button>
-            ))}
-          </div>
+          )}
         </div>
-      </div>
+      )}
 
       {sources.length === 0 ? (
         <p className="text-[0.8125rem] text-[var(--muted)]">
           No external calendars imported yet.
         </p>
       ) : (
-        <ul className="border border-[var(--border)] bg-[var(--bg)] divide-y divide-[var(--border)]">
+        <ul className="sn-card divide-y divide-[var(--border)]">
           {sources.map((src) => {
             const isBusy = busySourceId === src.id;
             return (
@@ -1042,15 +1199,15 @@ function CalendarSourcesPanel({
                 <div className="flex items-start gap-3 min-w-0">
                   <span
                     aria-hidden="true"
-                    className="inline-block w-3.5 h-3.5 mt-1 shrink-0"
+                    className="sn-swatch-dot mt-1 shrink-0"
                     style={{ backgroundColor: src.color }}
                   />
                   <div className="min-w-0">
                     <div className="font-medium text-[0.875rem] break-words">
                       {src.name}
                     </div>
-                    <div className="text-[0.75rem] text-[var(--muted)] tabular-nums">
-                      {src.sourceKind.toUpperCase()} · {src.eventCount} base events
+                    <div className="text-[0.75rem] text-[var(--muted)] tabular-nums break-all">
+                      {src.sourceKind.toUpperCase()} &middot; {src.eventCount} base events
                       {src.icalUrl ? ` · ${src.icalUrl}` : ""}
                     </div>
                   </div>
@@ -1078,14 +1235,38 @@ function CalendarSourcesPanel({
                     </button>
                   )}
 
-                  <button
-                    type="button"
-                    className="sn-btn sn-btn-danger"
-                    disabled={isBusy}
-                    onClick={() => void handleDelete(src)}
-                  >
-                    Remove
-                  </button>
+                  {confirmDeleteSourceId === src.id ? (
+                    <>
+                      <button
+                        type="button"
+                        className="sn-btn sn-btn-danger"
+                        disabled={isBusy}
+                        onClick={() => {
+                          setConfirmDeleteSourceId(null);
+                          void handleDelete(src);
+                        }}
+                      >
+                        Confirm remove
+                      </button>
+                      <button
+                        type="button"
+                        className="sn-btn"
+                        disabled={isBusy}
+                        onClick={() => setConfirmDeleteSourceId(null)}
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="sn-btn sn-btn-danger"
+                      disabled={isBusy}
+                      onClick={() => setConfirmDeleteSourceId(src.id)}
+                    >
+                      Remove
+                    </button>
+                  )}
                 </div>
               </li>
             );

@@ -114,7 +114,7 @@ export function AnalyticsScreen({
                 {stats.freezesRemainingInMonth}
               </div>
               <div className="mt-1.5 text-[0.75rem] text-[var(--muted)]">
-                of 3 left this month
+                of 3 left · auto-bridges 2–4 day gaps
               </div>
             </div>
 
@@ -129,8 +129,8 @@ export function AnalyticsScreen({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="border border-[var(--border)] bg-[var(--bg)] p-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="sn-card p-5">
               <div className="flex items-baseline justify-between gap-2 mb-2">
                 <span className="sn-section-label">Daily goal</span>
                 <span className="text-[0.8125rem] text-[var(--muted)] tabular-nums">
@@ -150,7 +150,7 @@ export function AnalyticsScreen({
               </div>
             </div>
 
-            <div className="border border-[var(--border)] bg-[var(--bg)] p-5">
+            <div className="sn-card p-5">
               <div className="flex items-baseline justify-between gap-2 mb-2">
                 <span className="sn-section-label">Yearly goal</span>
                 <span className="text-[0.8125rem] text-[var(--muted)] tabular-nums">
@@ -171,7 +171,7 @@ export function AnalyticsScreen({
             </div>
           </div>
 
-          <div className="border-b border-[var(--border)] pb-7">
+          <div className="sn-card p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="sn-section-label">Activity heatmap (12 weeks)</h2>
@@ -193,20 +193,35 @@ export function AnalyticsScreen({
               </div>
             </div>
 
-            <div className="sn-heatmap-grid mt-3" role="img" aria-label="12-week study activity heatmap">
-              {data.heatmapDays.map((day) => (
-                <div
-                  key={day.date}
-                  className="sn-heat-cell"
-                  data-level={day.level}
-                  data-future={day.isFuture}
-                  title={
-                    day.isFuture
-                      ? `${day.date} (upcoming)`
-                      : `${day.date}: ${day.minutes}m across ${day.sessionCount} session${day.sessionCount === 1 ? "" : "s"}`
-                  }
-                />
-              ))}
+            <div className="sn-heatmap-wrap mt-4">
+              <div className="sn-heatmap-labels" aria-hidden="true">
+                <span>Sun</span>
+                <span>Tue</span>
+                <span>Thu</span>
+                <span>Sat</span>
+              </div>
+              <div
+                className="sn-heatmap-grid"
+                role="region"
+                aria-label="12-week study activity heatmap"
+              >
+                {data.heatmapDays.map((day) => {
+                  const label = day.isFuture
+                    ? `${day.date}: upcoming`
+                    : `${day.date}: ${day.minutes}m across ${day.sessionCount} session${day.sessionCount === 1 ? "" : "s"}`;
+                  return (
+                    <div
+                      key={day.date}
+                      className="sn-heat-cell"
+                      data-level={day.level}
+                      data-future={day.isFuture}
+                      tabIndex={day.isFuture ? -1 : 0}
+                      aria-label={label}
+                      title={label}
+                    />
+                  );
+                })}
+              </div>
             </div>
           </div>
 
@@ -217,8 +232,9 @@ export function AnalyticsScreen({
                 No active roadmaps yet.
               </p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="sn-data-table">
+              <div className="sn-card overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="sn-data-table">
                   <thead>
                     <tr>
                       <th>Roadmap</th>
@@ -276,7 +292,8 @@ export function AnalyticsScreen({
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                  </table>
+                </div>
               </div>
             )}
           </div>
