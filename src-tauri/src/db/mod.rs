@@ -8,6 +8,7 @@ pub mod models;
 pub mod roadmap_repo;
 pub mod session_repo;
 pub mod settings_repo;
+pub mod timer_repo;
 pub mod topic_repo;
 
 use std::fs;
@@ -24,16 +25,16 @@ use ulid::Ulid;
 
 use migrations::{current_user_version, file_non_empty, run_migrations, Migration, MIGRATIONS};
 
-/// Curated 8-swatch roadmap palette matching `HANDOFF.md` Section 8.
+/// Curated 8-swatch roadmap palette matching `HANDOFF.md` Section 8 and reference HTML.
 pub const CURATED_ROADMAP_COLORS: [&str; 8] = [
     "#3D6FB3", // Cobalt
     "#2E8B84", // Teal
     "#7A5BB0", // Violet
     "#B8613B", // Terracotta
-    "#4E7D5B", // Sage
-    "#A35C7A", // Dusty Rose
-    "#9A7434", // Ochre
-    "#5C6F84", // Slate
+    "#4A7C59", // Moss
+    "#A85475", // Berry
+    "#8C6D2E", // Ochre
+    "#526A82", // Slate
 ];
 
 /// Default roadmap swatch used when none is provided.

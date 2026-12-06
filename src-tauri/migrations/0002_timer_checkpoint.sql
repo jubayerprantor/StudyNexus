@@ -1,0 +1,20 @@
+CREATE TABLE timer_checkpoint (
+    id                   TEXT PRIMARY KEY,
+    singleton_guard      INTEGER NOT NULL UNIQUE DEFAULT 1 CHECK (singleton_guard = 1),
+    mode                 TEXT NOT NULL CHECK (mode IN ('focus', 'pomodoro', 'continuous')),
+    phase                TEXT NOT NULL CHECK (phase IN ('focus', 'break')),
+    is_running           INTEGER NOT NULL DEFAULT 0 CHECK (is_running IN (0, 1)),
+    focus_duration_secs  INTEGER NOT NULL CHECK (focus_duration_secs > 0),
+    break_duration_secs  INTEGER NOT NULL CHECK (break_duration_secs > 0),
+    auto_start_pomodoro  INTEGER NOT NULL DEFAULT 0 CHECK (auto_start_pomodoro IN (0, 1)),
+    phase_target_secs    INTEGER NOT NULL CHECK (phase_target_secs >= 0),
+    phase_elapsed_ms     INTEGER NOT NULL DEFAULT 0 CHECK (phase_elapsed_ms >= 0),
+    session_focus_ms     INTEGER NOT NULL DEFAULT 0 CHECK (session_focus_ms >= 0),
+    interruptions        INTEGER NOT NULL DEFAULT 0 CHECK (interruptions >= 0),
+    title                TEXT NOT NULL,
+    roadmap_id           TEXT REFERENCES roadmap(id) ON DELETE SET NULL,
+    topic_id             TEXT REFERENCES topic(id) ON DELETE SET NULL,
+    checkpointed_at      TEXT NOT NULL,
+    created_at           TEXT NOT NULL,
+    updated_at           TEXT NOT NULL
+);

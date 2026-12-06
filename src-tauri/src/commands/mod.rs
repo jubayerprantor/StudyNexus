@@ -3,6 +3,7 @@
 pub mod roadmaps;
 pub mod sessions;
 pub mod settings;
+pub mod timer;
 pub mod topics;
 
 use serde::Serialize;
@@ -74,5 +75,13 @@ pub fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> 
         sessions::list_sessions,
         sessions::delete_session,
         sessions::get_stats,
+        timer::timer_get_state,
+        timer::timer_start,
+        timer::timer_pause,
+        timer::timer_stop,
+        timer::timer_reset,
+        timer::timer_add_time,
+        timer::timer_set_mode,
+        timer::timer_configure_session,
     ]
 }

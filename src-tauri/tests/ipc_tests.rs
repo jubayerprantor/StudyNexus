@@ -13,7 +13,7 @@ use tauri::WebviewWindow;
 fn setup_test_webview() -> (tauri::App<tauri::test::MockRuntime>, WebviewWindow<tauri::test::MockRuntime>) {
     let db = Database::open_in_memory().expect("in-memory db");
     let app = mock_builder()
-        .manage(AppState::new(db))
+        .manage(AppState::new(db).expect("app state"))
         .invoke_handler(commands::invoke_handler())
         .build(mock_context(noop_assets()))
         .expect("build mock app");

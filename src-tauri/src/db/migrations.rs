@@ -17,11 +17,18 @@ pub struct Migration {
 }
 
 /// Ordered list of all embedded database migrations.
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "0001_init",
-    sql: include_str!("../../migrations/0001_init.sql"),
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "0001_init",
+        sql: include_str!("../../migrations/0001_init.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "0002_timer_checkpoint",
+        sql: include_str!("../../migrations/0002_timer_checkpoint.sql"),
+    },
+];
 
 /// Returns the current `PRAGMA user_version` of `conn`.
 pub fn current_user_version(conn: &Connection) -> Result<u32, DbError> {

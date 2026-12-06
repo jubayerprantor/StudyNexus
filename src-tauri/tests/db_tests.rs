@@ -5,7 +5,7 @@ use tempfile::tempdir;
 #[test]
 fn in_memory_database_initializes_schema_and_default_settings() {
     let db = Database::open_in_memory().expect("in-memory init");
-    assert_eq!(db.schema_version().unwrap(), 1);
+    assert_eq!(db.schema_version().unwrap(), 2);
 
     let fk_enabled: i64 = db
         .conn()
@@ -51,6 +51,7 @@ fn in_memory_database_initializes_schema_and_default_settings() {
             "session",
             "settings",
             "subject",
+            "timer_checkpoint",
             "topic",
         ]
     );
@@ -66,7 +67,7 @@ fn fresh_file_install_creates_parents_enables_wal_and_is_idempotent() {
 
     {
         let db = Database::open_at(&db_path, &backup_dir).expect("fresh file install");
-        assert_eq!(db.schema_version().unwrap(), 1);
+        assert_eq!(db.schema_version().unwrap(), 2);
         let journal: String = db
             .conn()
             .query_row("PRAGMA journal_mode", [], |r| r.get(0))
@@ -76,7 +77,7 @@ fn fresh_file_install_creates_parents_enables_wal_and_is_idempotent() {
 
     // Reopening with no pending migrations should not create unnecessary backups.
     let db2 = Database::open_at(&db_path, &backup_dir).expect("reopen");
-    assert_eq!(db2.schema_version().unwrap(), 1);
+    assert_eq!(db2.schema_version().unwrap(), 2);
     assert!(!backup_dir.exists());
 }
 
@@ -96,28 +97,29 @@ fn upgrade_migration_backs_up_database_file_before_applying_sql() {
             .unwrap();
     }
 
-    let v1_and_v2 = [
+    let v1_to_v3 = [
         studynexus_desktop_lib::db::migrations::MIGRATIONS[0],
+        studynexus_desktop_lib::db::migrations::MIGRATIONS[1],
         Migration {
-            version: 2,
-            name: "0002_test_upgrade",
+            version: 3,
+            name: "0003_test_upgrade",
             sql: "ALTER TABLE subject ADD COLUMN notes TEXT;",
         },
     ];
 
     let (upgraded, backup_path) =
-        Database::open_at_with_migrations(&db_path, &backup_dir, &v1_and_v2).unwrap();
-    assert_eq!(upgraded.schema_version().unwrap(), 2);
+        Database::open_at_with_migrations(&db_path, &backup_dir, &v1_to_v3).unwrap();
+    assert_eq!(upgraded.schema_version().unwrap(), 3);
 
     let backup_path = backup_path.expect("pre-migration backup must be created");
     assert!(backup_path.exists());
 
-    // Backup holds the pre-migration v1 schema and data.
+    // Backup holds the pre-migration v2 schema and data.
     let backup_conn = rusqlite::Connection::open(&backup_path).unwrap();
     let backup_version: u32 = backup_conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(backup_version, 1);
+    assert_eq!(backup_version, 2);
     let subject_name: String = backup_conn
         .query_row("SELECT name FROM subject WHERE id='sub1'", [], |r| r.get(0))
         .unwrap();

@@ -336,3 +336,29 @@ pub struct OverallStats {
     pub daily_goal_minutes: i64,
     pub yearly_goal_hours: i64,
 }
+
+// ---------------------------------------------------------------------------
+// Timer Checkpoints
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimerCheckpointRecord {
+    pub id: String,
+    pub mode: String,
+    pub phase: String,
+    pub is_running: bool,
+    pub focus_duration_secs: i64,
+    pub break_duration_secs: i64,
+    pub auto_start_pomodoro: bool,
+    pub phase_target_secs: i64,
+    pub phase_elapsed_ms: i64,
+    pub session_focus_ms: i64,
+    pub interruptions: i64,
+    pub title: String,
+    pub roadmap_id: Option<String>,
+    pub topic_id: Option<String>,
+    pub checkpointed_at: String,
+    pub created_at: String,
+    pub updated_at: String,
+}

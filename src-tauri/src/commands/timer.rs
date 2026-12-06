@@ -1,0 +1,102 @@
+//! Tauri commands for the Rust timer service.
+
+use studynexus_core::timer::TimerMode;
+use tauri::{AppHandle, Emitter, Runtime, State};
+
+use crate::state::AppState;
+use crate::timer::{ConfigureTimerSessionInput, TimerActionResult, TimerSyncPayload};
+
+use super::CommandError;
+
+fn emit_timer_events<R: Runtime>(app: &AppHandle<R>, result: &TimerActionResult) {
+    if let Some(ref session) = result.logged_session {
+        let _ = app.emit("timer:session-logged", session);
+    }
+    let _ = app.emit("timer:state", &result.timer);
+}
+
+#[tauri::command]
+pub fn timer_get_state(state: State<'_, AppState>) -> Result<TimerSyncPayload, CommandError> {
+    let db = state.db_arc();
+    Ok(state.timer.get_state(&db)?)
+}
+
+#[tauri::command]
+pub fn timer_start<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> Result<TimerActionResult, CommandError> {
+    let db = state.db_arc();
+    let res = state.timer.start(&db)?;
+    emit_timer_events(&app, &res);
+    Ok(res)
+}
+
+#[tauri::command]
+pub fn timer_pause<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> Result<TimerActionResult, CommandError> {
+    let db = state.db_arc();
+    let res = state.timer.pause(&db)?;
+    emit_timer_events(&app, &res);
+    Ok(res)
+}
+
+#[tauri::command]
+pub fn timer_stop<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> Result<TimerActionResult, CommandError> {
+    let db = state.db_arc();
+    let res = state.timer.stop(&db)?;
+    emit_timer_events(&app, &res);
+    Ok(res)
+}
+
+#[tauri::command]
+pub fn timer_reset<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> Result<TimerActionResult, CommandError> {
+    let db = state.db_arc();
+    let res = state.timer.reset(&db)?;
+    emit_timer_events(&app, &res);
+    Ok(res)
+}
+
+#[tauri::command]
+pub fn timer_add_time<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    minutes: u64,
+) -> Result<TimerActionResult, CommandError> {
+    let db = state.db_arc();
+    let res = state.timer.add_time(&db, minutes)?;
+    emit_timer_events(&app, &res);
+    Ok(res)
+}
+
+#[tauri::command]
+pub fn timer_set_mode<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    mode: TimerMode,
+) -> Result<TimerActionResult, CommandError> {
+    let db = state.db_arc();
+    let res = state.timer.set_mode(&db, mode)?;
+    emit_timer_events(&app, &res);
+    Ok(res)
+}
+
+#[tauri::command]
+pub fn timer_configure_session<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    input: ConfigureTimerSessionInput,
+) -> Result<TimerActionResult, CommandError> {
+    let db = state.db_arc();
+    let res = state.timer.configure_session(&db, input)?;
+    emit_timer_events(&app, &res);
+    Ok(res)
+}
