@@ -110,6 +110,7 @@ export interface RoadmapSummary {
   status: string;
   targetDays: number;
   defaultTimerStyle: TimerMode;
+  scratchpad: string | null;
   isPinned: boolean;
   archivedAt: string | null;
   totalMilestones: number;
@@ -193,6 +194,55 @@ export interface ToggleTopicResult {
     done: boolean;
   };
   milestoneStatus: string;
+}
+
+export interface TopicRecord {
+  id: string;
+  milestoneId: string;
+  title: string;
+  done: boolean;
+  position: number;
+  completedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MilestoneWithTopics {
+  id: string;
+  roadmapId: string;
+  dayNumber: number;
+  title: string;
+  objective: string | null;
+  status: "pending" | "partial" | "completed" | "missed";
+  completedAt: string | null;
+  durationDays: number;
+  createdAt: string;
+  updatedAt: string;
+  topics: TopicRecord[];
+}
+
+export interface ResourceRecord {
+  id: string;
+  roadmapId: string;
+  title: string;
+  url: string;
+  type: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RoadmapDetail {
+  roadmap: RoadmapSummary;
+  milestones: MilestoneWithTopics[];
+  resources: ResourceRecord[];
+}
+
+export interface ParsedMilestone {
+  day_number: number;
+  title: string;
+  objective: string;
+  topics: { title: string; done: boolean }[];
+  duration_days: number;
 }
 
 export interface CommandError {

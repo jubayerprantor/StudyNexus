@@ -405,6 +405,27 @@
   border-color: var(--ink);
 }
 
+.sn-input:user-invalid {
+  border-color: var(--danger);
+}
+
+.sn-textarea {
+  display: block;
+  inline-size: 100%;
+  min-block-size: 9rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg);
+  color: var(--ink);
+  font-size: 0.875rem;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.sn-textarea:focus {
+  border-color: var(--ink);
+}
+
 .sn-swatch-dot {
   display: inline-block;
   inline-size: 0.5rem;

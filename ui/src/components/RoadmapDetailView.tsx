@@ -1,0 +1,1052 @@
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { api } from "../api";
+import {
+  CURATED_SWATCHES,
+  type NextUpTopicItem,
+  type RoadmapDetail,
+  type TimerMode,
+} from "../types";
+import { formatDuration, formatError } from "../utils/format";
+
+interface RoadmapDetailViewProps {
+  roadmapId: string;
+  onBack: () => void;
+  onDataChanged: () => Promise<void>;
+  onFocusTopic: (topic: NextUpTopicItem) => void;
+  onNotify: (message: string, undo?: () => void | Promise<void>) => void;
+  onError: (message: string) => void;
+}
+
+export function RoadmapDetailView({
+  roadmapId,
+  onBack,
+  onDataChanged,
+  onFocusTopic,
+  onNotify,
+  onError,
+}: RoadmapDetailViewProps) {
+  const [detail, setDetail] = useState<RoadmapDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  // Metadata edit form
+  const [editingDetails, setEditingDetails] = useState(false);
+  const [nameDraft, setNameDraft] = useState("");
+  const [descDraft, setDescDraft] = useState("");
+  const [statusDraft, setStatusDraft] = useState("active");
+  const [targetDaysDraft, setTargetDaysDraft] = useState(90);
+  const [timerStyleDraft, setTimerStyleDraft] = useState<TimerMode>("focus");
+
+  // Add milestone
+  const [showAddMilestone, setShowAddMilestone] = useState(false);
+  const [msTitle, setMsTitle] = useState("");
+  const [msObjective, setMsObjective] = useState("");
+  const [msDuration, setMsDuration] = useState(7);
+  const [msTopics, setMsTopics] = useState("");
+
+  // Add / rename topic
+  const [addingTopicForMs, setAddingTopicForMs] = useState<string | null>(null);
+  const [newTopicTitle, setNewTopicTitle] = useState("");
+  const [renamingTopicId, setRenamingTopicId] = useState<string | null>(null);
+  const [renameTopicDraft, setRenameTopicDraft] = useState("");
+
+  // Scratchpad autosave
+  const [scratchpad, setScratchpad] = useState("");
+  const [scratchpadStatus, setScratchpadStatus] = useState<"Saved" | "Saving..." | "Unsaved">("Saved");
+  const scratchpadTimerRef = useRef<number | null>(null);
+  const scratchpadDirtyRef = useRef(false);
+
+  // Add resource
+  const [resTitle, setResTitle] = useState("");
+  const [resUrl, setResUrl] = useState("");
+  const [resType, setResType] = useState("link");
+
+  const headingId = useId();
+  const scratchpadId = useId();
+  const resFormId = useId();
+  const resTitleId = useId();
+  const resUrlId = useId();
+  const resTypeId = useId();
+  const msFormId = useId();
+  const msTitleId = useId();
+  const msObjId = useId();
+  const msDaysId = useId();
+  const msTopicsId = useId();
+  const editNameId = useId();
+  const editDescId = useId();
+  const editStatusId = useId();
+  const editDaysId = useId();
+  const editTimerId = useId();
+
+  const loadDetail = useCallback(async () => {
+    try {
+      const next = await api.getRoadmap(roadmapId);
+      setDetail(next);
+      setNameDraft(next.roadmap.name);
+      setDescDraft(next.roadmap.description ?? "");
+      setStatusDraft(next.roadmap.status);
+      setTargetDaysDraft(next.roadmap.targetDays);
+      setTimerStyleDraft(next.roadmap.defaultTimerStyle);
+      if (!scratchpadDirtyRef.current) {
+        setScratchpad(next.roadmap.scratchpad ?? "");
+        setScratchpadStatus("Saved");
+      }
+      setLoading(false);
+    } catch (err) {
+      onError(formatError(err));
+      setLoading(false);
+    }
+  }, [onError, roadmapId]);
+
+  useEffect(() => {
+    setLoading(true);
+    setConfirmDelete(false);
+    scratchpadDirtyRef.current = false;
+    void loadDetail();
+
+    return () => {
+      if (scratchpadTimerRef.current !== null) {
+        window.clearTimeout(scratchpadTimerRef.current);
+      }
+    };
+  }, [loadDetail]);
+
+  const flushScratchpad = useCallback(
+    async (value: string) => {
+      if (!scratchpadDirtyRef.current) return;
+      if (scratchpadTimerRef.current !== null) {
+        window.clearTimeout(scratchpadTimerRef.current);
+        scratchpadTimerRef.current = null;
+      }
+      setScratchpadStatus("Saving...");
+      try {
+        await api.updateRoadmap(roadmapId, {
+          scratchpad: value.trim() ? value : null,
+        });
+        scratchpadDirtyRef.current = false;
+        setScratchpadStatus("Saved");
+      } catch (err) {
+        setScratchpadStatus("Unsaved");
+        onError(formatError(err));
+      }
+    },
+    [onError, roadmapId],
+  );
+
+  const handleScratchpadChange = (value: string) => {
+    setScratchpad(value);
+    scratchpadDirtyRef.current = true;
+    setScratchpadStatus("Unsaved");
+    if (scratchpadTimerRef.current !== null) {
+      window.clearTimeout(scratchpadTimerRef.current);
+    }
+    scratchpadTimerRef.current = window.setTimeout(() => {
+      void flushScratchpad(value);
+    }, 600);
+  };
+
+  if (loading && !detail) {
+    return <p className="text-sm text-[var(--muted)]">Loading roadmap...</p>;
+  }
+
+  if (!detail) {
+    return (
+      <div>
+        <button type="button" className="sn-btn-quiet mb-4 px-0" onClick={onBack}>
+          ← All roadmaps
+        </button>
+        <p className="text-sm text-[var(--muted)]">Roadmap not found.</p>
+      </div>
+    );
+  }
+
+  const { roadmap, milestones, resources } = detail;
+
+  const handleTogglePin = async () => {
+    try {
+      await api.updateRoadmap(roadmap.id, { isPinned: !roadmap.isPinned });
+      await Promise.all([loadDetail(), onDataChanged()]);
+      onNotify(roadmap.isPinned ? `Unpinned "${roadmap.name}"` : `Pinned "${roadmap.name}"`);
+    } catch (err) {
+      onError(formatError(err));
+    }
+  };
+
+  const handleArchive = async () => {
+    try {
+      await api.archiveRoadmap(roadmap.id);
+      await onDataChanged();
+      onNotify(`Archived "${roadmap.name}"`);
+      onBack();
+    } catch (err) {
+      onError(formatError(err));
+    }
+  };
+
+  const handleRestore = async () => {
+    try {
+      await api.restoreRoadmap(roadmap.id);
+      await Promise.all([loadDetail(), onDataChanged()]);
+      onNotify(`Restored "${roadmap.name}"`);
+    } catch (err) {
+      onError(formatError(err));
+    }
+  };
+
+  const handlePermanentDelete = async () => {
+    try {
+      await api.deleteRoadmapPermanently(roadmap.id);
+      await onDataChanged();
+      onNotify(`Deleted "${roadmap.name}" permanently`);
+      onBack();
+    } catch (err) {
+      onError(formatError(err));
+    }
+  };
+
+  const handlePickSwatch = async (hex: string) => {
+    try {
+      await api.updateRoadmap(roadmap.id, { color: hex });
+      await Promise.all([loadDetail(), onDataChanged()]);
+    } catch (err) {
+      onError(formatError(err));
+    }
+  };
+
+  const handleSaveDetails = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = nameDraft.trim();
+    if (!trimmed) return;
+    try {
+      await api.updateRoadmap(roadmap.id, {
+        name: trimmed,
+        description: descDraft.trim() || null,
+        status: statusDraft,
+        targetDays: Math.max(1, targetDaysDraft || 90),
+        defaultTimerStyle: timerStyleDraft,
+      });
+      setEditingDetails(false);
+      await Promise.all([loadDetail(), onDataChanged()]);
+      onNotify("Saved roadmap details");
+    } catch (err) {
+      onError(formatError(err));
+    }
+  };
+
+  const handleAddMilestone = async (e: FormEvent) => {
+    e.preventDefault();
+    const title = msTitle.trim();
+    if (!title) return;
+    try {
+      const topics = msTopics
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean)
+        .map((t) => ({ title: t }));
+      await api.addMilestone(roadmap.id, {
+        title,
+        objective: msObjective.trim() || null,
+        durationDays: Math.max(1, msDuration || 7),
+        topics,
+      });
+      setMsTitle("");
+      setMsObjective("");
+      setMsDuration(7);
+      setMsTopics("");
+      setShowAddMilestone(false);
+      await Promise.all([loadDetail(), onDataChanged()]);
+      onNotify(`Added milestone "${title}"`);
+    } catch (err) {
+      onError(formatError(err));
+    }
+  };
+
+  const handleMoveMilestone = async (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= milestones.length) return;
+    const ids = milestones.map((m) => m.id);
+    const [moved] = ids.splice(index, 1);
+    ids.splice(target, 0, moved);
+    try {
+      await api.reorderMilestones(roadmap.id, ids);
+      await Promise.all([loadDetail(), onDataChanged()]);
+    } catch (err) {
+      onError(formatError(err));
+    }
+  };
+
+  const handleDeleteMilestone = async (milestoneId: string, title: string) => {
+    try {
+      await api.deleteMilestone(milestoneId);
+      await Promise.all([loadDetail(), onDataChanged()]);
+      onNotify(`Removed milestone "${title}"`);
+    } catch (err) {
+      onError(formatError(err));
+    }
+  };
+
+  const handleToggleTopic = async (topicId: string, done: boolean, title: string) => {
+    try {
+      await api.toggleTopic(topicId, done);
+      await Promise.all([loadDetail(), onDataChanged()]);
+      if (done) {
+        onNotify(`Completed "${title}"`, async () => {
+          await api.toggleTopic(topicId, false);
+          await Promise.all([loadDetail(), onDataChanged()]);
+        });
+      }
+    } catch (err) {
+      onError(formatError(err));
+    }
+  };
+
+  const handleAddTopic = async (e: FormEvent, milestoneId: string) => {
+    e.preventDefault();
+    const trimmed = newTopicTitle.trim();
+    if (!trimmed) return;
+    try {
+      await api.addTopic(milestoneId, trimmed);
+      setNewTopicTitle("");
+      setAddingTopicForMs(null);
+      await Promise.all([loadDetail(), onDataChanged()]);
+    } catch (err) {
+      onError(formatError(err));
+    }
+  };
+
+  const handleSaveTopicRename = async (e: FormEvent, topicId: string) => {
+    e.preventDefault();
+    const trimmed = renameTopicDraft.trim();
+    if (!trimmed) return;
+    try {
+      await api.updateTopicTitle(topicId, trimmed);
+      setRenamingTopicId(null);
+      await Promise.all([loadDetail(), onDataChanged()]);
+    } catch (err) {
+      onError(formatError(err));
+    }
+  };
+
+  const handleMoveTopic = async (
+    milestoneId: string,
+    topicIds: string[],
+    index: number,
+    delta: -1 | 1,
+  ) => {
+    const target = index + delta;
+    if (target < 0 || target >= topicIds.length) return;
+    const next = [...topicIds];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved);
+    try {
+      await api.reorderTopics(milestoneId, next);
+      await Promise.all([loadDetail(), onDataChanged()]);
+    } catch (err) {
+      onError(formatError(err));
+    }
+  };
+
+  const handleDeleteTopic = async (topicId: string) => {
+    try {
+      await api.deleteTopic(topicId);
+      await Promise.all([loadDetail(), onDataChanged()]);
+    } catch (err) {
+      onError(formatError(err));
+    }
+  };
+
+  const handleAddResource = async (e: FormEvent) => {
+    e.preventDefault();
+    const title = resTitle.trim();
+    const url = resUrl.trim();
+    if (!title || !url) return;
+    try {
+      await api.addResource({
+        roadmapId: roadmap.id,
+        title,
+        url,
+        type: resType,
+      });
+      setResTitle("");
+      setResUrl("");
+      setResType("link");
+      await loadDetail();
+      onNotify(`Added resource "${title}"`);
+    } catch (err) {
+      onError(formatError(err));
+    }
+  };
+
+  const handleDeleteResource = async (resourceId: string) => {
+    try {
+      await api.deleteResource(resourceId);
+      await loadDetail();
+    } catch (err) {
+      onError(formatError(err));
+    }
+  };
+
+  return (
+    <section aria-labelledby={headingId}>
+      <button type="button" className="sn-btn-quiet mb-3 px-0" onClick={onBack}>
+        ← All roadmaps
+      </button>
+
+      <header className="mb-7 flex flex-wrap items-baseline justify-between gap-4 border-b border-[var(--border)] pb-5">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span
+              className="sn-swatch-dot"
+              style={{ backgroundColor: roadmap.color }}
+              aria-hidden="true"
+            />
+            <h1 id={headingId} className="text-[1.375rem] font-semibold tracking-tight">
+              {roadmap.name}
+            </h1>
+            <span className="section-lbl">{roadmap.status}</span>
+            {roadmap.archivedAt && <span className="section-lbl">· Archived</span>}
+          </div>
+          <p className="mt-1.5 text-[0.8125rem] text-[var(--muted)] tabular">
+            {roadmap.completedTopics}/{roadmap.totalTopics} topics ·{" "}
+            {roadmap.completedMilestones}/{roadmap.totalMilestones} milestones ·{" "}
+            {formatDuration(roadmap.totalMinutes)} studied · {roadmap.targetDays}d target
+          </p>
+          {roadmap.description && (
+            <p className="mt-1.5 max-w-2xl text-sm text-[var(--muted)]">
+              {roadmap.description}
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="sn-btn"
+            onClick={() => setEditingDetails((v) => !v)}
+          >
+            {editingDetails ? "Close edit" : "Edit details"}
+          </button>
+
+          {!roadmap.archivedAt && (
+            <button
+              type="button"
+              className="sn-btn"
+              onClick={() => void handleTogglePin()}
+            >
+              {roadmap.isPinned ? "Unpin" : "Pin to sidebar"}
+            </button>
+          )}
+
+          {!roadmap.archivedAt ? (
+            <button
+              type="button"
+              className="sn-btn"
+              onClick={() => void handleArchive()}
+            >
+              Archive
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="sn-btn sn-btn-primary"
+              onClick={() => void handleRestore()}
+            >
+              Restore
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="sn-btn sn-btn-danger"
+            onClick={() => setConfirmDelete((v) => !v)}
+          >
+            Delete permanently
+          </button>
+        </div>
+      </header>
+
+      {confirmDelete && (
+        <div
+          role="alert"
+          className="mb-6 border border-[var(--danger)] p-4"
+        >
+          <p className="mb-3 text-sm text-[var(--danger)]">
+            Deleting permanently removes this roadmap, its milestones, and its topics.
+            All-time topic and milestone counts will drop, while logged sessions remain
+            intact (unlinked from this roadmap).
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="sn-btn sn-btn-danger"
+              onClick={() => void handlePermanentDelete()}
+            >
+              Confirm permanent delete
+            </button>
+            <button
+              type="button"
+              className="sn-btn"
+              onClick={() => setConfirmDelete(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {editingDetails && (
+        <form
+          onSubmit={(e) => void handleSaveDetails(e)}
+          className="mb-6 space-y-4 border border-[var(--border)] p-5"
+        >
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div>
+              <label htmlFor={editNameId} className="section-lbl mb-1.5 block">
+                Name
+              </label>
+              <input
+                id={editNameId}
+                type="text"
+                className="sn-input"
+                value={nameDraft}
+                onChange={(e) => setNameDraft(e.target.value)}
+                required
+              />
+            </div>
+
+            <div>
+              <label htmlFor={editStatusId} className="section-lbl mb-1.5 block">
+                Status
+              </label>
+              <select
+                id={editStatusId}
+                className="sn-input"
+                value={statusDraft}
+                onChange={(e) => setStatusDraft(e.target.value)}
+              >
+                <option value="active">Active</option>
+                <option value="planned">Planned</option>
+                <option value="paused">Paused</option>
+                <option value="completed">Completed</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor={editDescId} className="section-lbl mb-1.5 block">
+              Description
+            </label>
+            <input
+              id={editDescId}
+              type="text"
+              className="sn-input"
+              value={descDraft}
+              onChange={(e) => setDescDraft(e.target.value)}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div>
+              <label htmlFor={editDaysId} className="section-lbl mb-1.5 block">
+                Target days
+              </label>
+              <input
+                id={editDaysId}
+                type="number"
+                min={1}
+                max={730}
+                className="sn-input tabular"
+                value={targetDaysDraft}
+                onChange={(e) => setTargetDaysDraft(Number(e.target.value))}
+              />
+            </div>
+
+            <div>
+              <label htmlFor={editTimerId} className="section-lbl mb-1.5 block">
+                Default timer style
+              </label>
+              <select
+                id={editTimerId}
+                className="sn-input"
+                value={timerStyleDraft}
+                onChange={(e) => setTimerStyleDraft(e.target.value as TimerMode)}
+              >
+                <option value="focus">Focus</option>
+                <option value="pomodoro">Pomodoro</option>
+                <option value="continuous">Continuous</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" className="sn-btn sn-btn-primary">
+              Save details
+            </button>
+            <button
+              type="button"
+              className="sn-btn"
+              onClick={() => setEditingDetails(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* COLOR SWATCHES */}
+      <div className="mb-6 border-b border-[var(--border)] pb-6">
+        <fieldset className="border-0 p-0">
+          <legend className="section-lbl mb-2.5">Roadmap color</legend>
+          <div className="flex flex-wrap gap-2">
+            {CURATED_SWATCHES.map((sw) => {
+              const selected = roadmap.color.toUpperCase() === sw.hex;
+              return (
+                <button
+                  key={sw.hex}
+                  type="button"
+                  className="sn-btn"
+                  aria-pressed={selected}
+                  style={{
+                    borderColor: selected ? "var(--ink)" : "var(--border)",
+                    backgroundColor: selected ? "var(--bg-active)" : "var(--bg)",
+                  }}
+                  onClick={() => void handlePickSwatch(sw.hex)}
+                >
+                  <span
+                    className="sn-swatch-dot"
+                    style={{ backgroundColor: sw.hex }}
+                    aria-hidden="true"
+                  />
+                  <span>{sw.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
+      </div>
+
+      {/* MILESTONES & TOPICS */}
+      <div className="mb-6 border-b border-[var(--border)] pb-6">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="section-lbl">Milestones &amp; Topics</h2>
+          <button
+            type="button"
+            className="sn-btn"
+            onClick={() => setShowAddMilestone((v) => !v)}
+          >
+            {showAddMilestone ? "Cancel" : "+ Add milestone"}
+          </button>
+        </div>
+
+        {showAddMilestone && (
+          <form
+            aria-labelledby={msFormId}
+            onSubmit={(e) => void handleAddMilestone(e)}
+            className="mb-6 space-y-3 border border-[var(--border)] p-4"
+          >
+            <h3 id={msFormId} className="section-lbl">
+              New milestone
+            </h3>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_140px]">
+              <div>
+                <label htmlFor={msTitleId} className="section-lbl mb-1 block">
+                  Title
+                </label>
+                <input
+                  id={msTitleId}
+                  type="text"
+                  className="sn-input"
+                  value={msTitle}
+                  onChange={(e) => setMsTitle(e.target.value)}
+                  required
+                />
+              </div>
+              <div>
+                <label htmlFor={msDaysId} className="section-lbl mb-1 block">
+                  Duration (days)
+                </label>
+                <input
+                  id={msDaysId}
+                  type="number"
+                  min={1}
+                  max={365}
+                  className="sn-input tabular"
+                  value={msDuration}
+                  onChange={(e) => setMsDuration(Number(e.target.value))}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor={msObjId} className="section-lbl mb-1 block">
+                Objective (optional)
+              </label>
+              <input
+                id={msObjId}
+                type="text"
+                className="sn-input"
+                value={msObjective}
+                onChange={(e) => setMsObjective(e.target.value)}
+              />
+            </div>
+
+            <div>
+              <label htmlFor={msTopicsId} className="section-lbl mb-1 block">
+                Initial topics (optional, comma-separated)
+              </label>
+              <input
+                id={msTopicsId}
+                type="text"
+                className="sn-input"
+                placeholder="Topic 1, Topic 2"
+                value={msTopics}
+                onChange={(e) => setMsTopics(e.target.value)}
+              />
+            </div>
+
+            <button type="submit" className="sn-btn sn-btn-primary">
+              Add milestone
+            </button>
+          </form>
+        )}
+
+        {milestones.length === 0 ? (
+          <p className="py-3 text-sm text-[var(--muted)]">
+            No milestones yet. Add a milestone to track topics.
+          </p>
+        ) : (
+          <div className="space-y-6">
+            {milestones.map((ms, msIdx) => {
+              const topicIds = ms.topics.map((t) => t.id);
+              const doneCount = ms.topics.filter((t) => t.done).length;
+              return (
+                <div
+                  key={ms.id}
+                  className="border-t border-[var(--border)] pt-4"
+                >
+                  <div className="mb-2 flex flex-wrap items-baseline justify-between gap-3">
+                    <div>
+                      <div className="flex flex-wrap items-baseline gap-2.5">
+                        <span className="section-lbl tabular">Day {ms.dayNumber}</span>
+                        <h3 className="text-base font-semibold">{ms.title}</h3>
+                        <span className="text-xs text-[var(--muted)] tabular">
+                          {ms.status} · {doneCount}/{ms.topics.length} topics · {ms.durationDays}d
+                        </span>
+                      </div>
+                      {ms.objective && (
+                        <p className="mt-0.5 text-xs text-[var(--muted)]">{ms.objective}</p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1">
+                      <button
+                        type="button"
+                        className="sn-btn-quiet"
+                        disabled={msIdx === 0}
+                        onClick={() => void handleMoveMilestone(msIdx, -1)}
+                      >
+                        Move up
+                      </button>
+                      <button
+                        type="button"
+                        className="sn-btn-quiet"
+                        disabled={msIdx === milestones.length - 1}
+                        onClick={() => void handleMoveMilestone(msIdx, 1)}
+                      >
+                        Move down
+                      </button>
+                      <button
+                        type="button"
+                        className="sn-btn-quiet text-[var(--danger)]"
+                        onClick={() => void handleDeleteMilestone(ms.id, ms.title)}
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+
+                  {ms.topics.length === 0 ? (
+                    <p className="py-2 text-xs text-[var(--muted)]">No topics in this milestone.</p>
+                  ) : (
+                    <ul>
+                      {ms.topics.map((topic, tIdx) => (
+                        <li key={topic.id} className="sn-nextup-row">
+                          <button
+                            type="button"
+                            className="sn-chk-btn"
+                            aria-label={`Mark ${topic.title} done`}
+                            aria-pressed={topic.done}
+                            onClick={() =>
+                              void handleToggleTopic(topic.id, !topic.done, topic.title)
+                            }
+                          >
+                            <span className="sn-chk-box" />
+                          </button>
+
+                          <div className="min-w-0 flex-1">
+                            {renamingTopicId === topic.id ? (
+                              <form
+                                onSubmit={(e) => void handleSaveTopicRename(e, topic.id)}
+                                className="flex flex-wrap gap-2"
+                              >
+                                <label htmlFor={`rename-${topic.id}`} className="visually-hidden">
+                                  Topic title
+                                </label>
+                                <input
+                                  id={`rename-${topic.id}`}
+                                  type="text"
+                                  className="sn-input max-w-sm"
+                                  value={renameTopicDraft}
+                                  onChange={(e) => setRenameTopicDraft(e.target.value)}
+                                  required
+                                />
+                                <button type="submit" className="sn-btn sn-btn-primary">
+                                  Save
+                                </button>
+                                <button
+                                  type="button"
+                                  className="sn-btn"
+                                  onClick={() => setRenamingTopicId(null)}
+                                >
+                                  Cancel
+                                </button>
+                              </form>
+                            ) : (
+                              <span
+                                className={
+                                  topic.done ? "line-through text-[var(--muted)]" : undefined
+                                }
+                              >
+                                {topic.title}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1">
+                            {!topic.done && (
+                              <button
+                                type="button"
+                                className="sn-btn-quiet text-[var(--ink)]"
+                                onClick={() =>
+                                  onFocusTopic({
+                                    topicId: topic.id,
+                                    milestoneId: ms.id,
+                                    milestoneTitle: ms.title,
+                                    roadmapId: roadmap.id,
+                                    roadmapName: roadmap.name,
+                                    color: roadmap.color,
+                                    title: topic.title,
+                                    done: false,
+                                  })
+                                }
+                              >
+                                Focus
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="sn-btn-quiet"
+                              onClick={() => {
+                                setRenamingTopicId(topic.id);
+                                setRenameTopicDraft(topic.title);
+                              }}
+                            >
+                              Rename
+                            </button>
+                            <button
+                              type="button"
+                              className="sn-btn-quiet"
+                              disabled={tIdx === 0}
+                              onClick={() => void handleMoveTopic(ms.id, topicIds, tIdx, -1)}
+                            >
+                              Up
+                            </button>
+                            <button
+                              type="button"
+                              className="sn-btn-quiet"
+                              disabled={tIdx === ms.topics.length - 1}
+                              onClick={() => void handleMoveTopic(ms.id, topicIds, tIdx, 1)}
+                            >
+                              Down
+                            </button>
+                            <button
+                              type="button"
+                              className="sn-btn-quiet text-[var(--danger)]"
+                              onClick={() => void handleDeleteTopic(topic.id)}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  {addingTopicForMs === ms.id ? (
+                    <form
+                      onSubmit={(e) => void handleAddTopic(e, ms.id)}
+                      className="mt-2 flex flex-wrap gap-2 border-t border-[var(--border)] pt-3"
+                    >
+                      <label htmlFor={`add-topic-${ms.id}`} className="visually-hidden">
+                        New topic title
+                      </label>
+                      <input
+                        id={`add-topic-${ms.id}`}
+                        type="text"
+                        className="sn-input max-w-md"
+                        placeholder="New topic title"
+                        value={newTopicTitle}
+                        onChange={(e) => setNewTopicTitle(e.target.value)}
+                        required
+                      />
+                      <button type="submit" className="sn-btn sn-btn-primary">
+                        Add topic
+                      </button>
+                      <button
+                        type="button"
+                        className="sn-btn"
+                        onClick={() => {
+                          setAddingTopicForMs(null);
+                          setNewTopicTitle("");
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      className="sn-btn-quiet px-0"
+                      onClick={() => {
+                        setAddingTopicForMs(ms.id);
+                        setNewTopicTitle("");
+                      }}
+                    >
+                      + Add topic
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* SCRATCHPAD */}
+      <div className="mb-6 border-b border-[var(--border)] pb-6">
+        <div className="mb-2 flex items-baseline justify-between">
+          <label htmlFor={scratchpadId} className="section-lbl">
+            Scratchpad
+          </label>
+          <span className="text-xs text-[var(--muted)]">{scratchpadStatus}</span>
+        </div>
+        <textarea
+          id={scratchpadId}
+          className="sn-textarea"
+          placeholder="Notes, key concepts, or formulas for this roadmap..."
+          value={scratchpad}
+          onChange={(e) => handleScratchpadChange(e.target.value)}
+          onBlur={() => void flushScratchpad(scratchpad)}
+        />
+      </div>
+
+      {/* RESOURCES */}
+      <div>
+        <h2 className="section-lbl mb-3">Resources</h2>
+        {resources.length === 0 ? (
+          <p className="py-2 text-sm text-[var(--muted)]">No resources added yet.</p>
+        ) : (
+          <ul>
+            {resources.map((r) => (
+              <li key={r.id} className="sn-nextup-row">
+                <span className="section-lbl w-14 flex-none">{r.type}</span>
+                <div className="min-w-0 flex-1">
+                  <a
+                    href={r.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[44px] items-center underline"
+                  >
+                    {r.title}
+                  </a>
+                  <p className="truncate text-xs text-[var(--muted)]">{r.url}</p>
+                </div>
+                <button
+                  type="button"
+                  className="sn-btn sn-btn-danger"
+                  onClick={() => void handleDeleteResource(r.id)}
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <form
+          aria-labelledby={resFormId}
+          onSubmit={(e) => void handleAddResource(e)}
+          className="mt-4 space-y-3 border-t border-[var(--border)] pt-4"
+        >
+          <h3 id={resFormId} className="section-lbl">
+            Add resource link
+          </h3>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_1fr_130px_auto]">
+            <div>
+              <label htmlFor={resTitleId} className="section-lbl mb-1 block">
+                Title
+              </label>
+              <input
+                id={resTitleId}
+                type="text"
+                className="sn-input"
+                placeholder="Course notes"
+                value={resTitle}
+                onChange={(e) => setResTitle(e.target.value)}
+                required
+              />
+            </div>
+            <div>
+              <label htmlFor={resUrlId} className="section-lbl mb-1 block">
+                URL
+              </label>
+              <input
+                id={resUrlId}
+                type="url"
+                className="sn-input"
+                placeholder="https://..."
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={resUrl}
+                onChange={(e) => setResUrl(e.target.value)}
+                required
+              />
+            </div>
+            <div>
+              <label htmlFor={resTypeId} className="section-lbl mb-1 block">
+                Type
+              </label>
+              <select
+                id={resTypeId}
+                className="sn-input"
+                value={resType}
+                onChange={(e) => setResType(e.target.value)}
+              >
+                <option value="link">Link</option>
+                <option value="video">Video</option>
+                <option value="book">Book</option>
+                <option value="doc">Doc</option>
+              </select>
+            </div>
+            <div className="flex items-end">
+              <button type="submit" className="sn-btn w-full md:w-auto">
+                + Add link
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </section>
+  );
+}

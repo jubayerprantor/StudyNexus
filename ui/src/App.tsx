@@ -3,10 +3,10 @@ import { api } from "./api";
 import { CommandPalette } from "./components/CommandPalette";
 import { ScreenPlaceholder } from "./components/ScreenPlaceholder";
 import { Sidebar } from "./components/Sidebar";
+import { RoadmapsScreen } from "./screens/RoadmapsScreen";
 import { TodayScreen } from "./screens/TodayScreen";
 import type {
   AppScreen,
-  CommandError,
   NextUpTopicItem,
   OverallStats,
   QuoteOutput,
@@ -17,6 +17,7 @@ import type {
   TimerSyncPayload,
   TodayOverview,
 } from "./types";
+import { formatError } from "./utils/format";
 
 interface ToastItem {
   id: number;
@@ -46,13 +47,6 @@ function computeDisplaySeconds(
   }
   const remainingMs = Math.max(0, payload.phaseTargetSecs * 1000 - livePhaseElapsedMs);
   return Math.ceil(remainingMs / 1000);
-}
-
-function formatError(err: unknown): string {
-  if (typeof err === "object" && err !== null && "message" in err) {
-    return String((err as CommandError).message);
-  }
-  return String(err);
 }
 
 export function App() {
@@ -375,12 +369,13 @@ export function App() {
         )}
 
         {screen === "roadmaps" && (
-          <ScreenPlaceholder
-            title="Roadmaps"
-            subtitle="Milestones, topics, scratchpad, resource vault, archiving, and markdown import will be built here next."
-            stepHint="Step 4b"
+          <RoadmapsScreen
             selectedRoadmapId={selectedRoadmapId}
-            onBackToToday={() => setScreen("today")}
+            onSelectRoadmap={setSelectedRoadmapId}
+            onDataChanged={refreshData}
+            onFocusTopic={(topic) => void handleFocusTopic(topic)}
+            onNotify={pushToast}
+            onError={setErrorBanner}
           />
         )}
 

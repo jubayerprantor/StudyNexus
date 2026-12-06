@@ -1,0 +1,493 @@
+import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { api } from "../api";
+import { RoadmapDetailView } from "../components/RoadmapDetailView";
+import {
+  CURATED_SWATCHES,
+  type NextUpTopicItem,
+  type ParsedMilestone,
+  type RoadmapSummary,
+  type TimerMode,
+} from "../types";
+import { formatDuration, formatError } from "../utils/format";
+
+interface RoadmapsScreenProps {
+  selectedRoadmapId: string | null;
+  onSelectRoadmap: (roadmapId: string | null) => void;
+  onDataChanged: () => Promise<void>;
+  onFocusTopic: (topic: NextUpTopicItem) => void;
+  onNotify: (message: string, undo?: () => void | Promise<void>) => void;
+  onError: (message: string) => void;
+}
+
+export function RoadmapsScreen({
+  selectedRoadmapId,
+  onSelectRoadmap,
+  onDataChanged,
+  onFocusTopic,
+  onNotify,
+  onError,
+}: RoadmapsScreenProps) {
+  const [tab, setTab] = useState<"active" | "archived">("active");
+  const [roadmaps, setRoadmaps] = useState<RoadmapSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const [showCreate, setShowCreate] = useState(false);
+  const [createMode, setCreateMode] = useState<"quick" | "markdown">("quick");
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [targetDays, setTargetDays] = useState(45);
+  const [timerStyle, setTimerStyle] = useState<TimerMode>("focus");
+  const [color, setColor] = useState<string>(CURATED_SWATCHES[0].hex);
+  const [isPinned, setIsPinned] = useState(true);
+  const [initialTopics, setInitialTopics] = useState("");
+  const [markdown, setMarkdown] = useState("");
+  const [parsedPreview, setParsedPreview] = useState<ParsedMilestone[] | null>(null);
+  const [parseError, setParseError] = useState<string | null>(null);
+
+  const headingId = useId();
+  const createFormId = useId();
+  const nameId = useId();
+  const descId = useId();
+  const daysId = useId();
+  const timerId = useId();
+  const pinId = useId();
+  const topicsId = useId();
+  const mdId = useId();
+
+  const loadList = useCallback(async () => {
+    try {
+      const list = await api.listRoadmaps(tab);
+      setRoadmaps(list);
+      setLoading(false);
+    } catch (err) {
+      onError(formatError(err));
+      setLoading(false);
+    }
+  }, [onError, tab]);
+
+  useEffect(() => {
+    if (!selectedRoadmapId) {
+      setLoading(true);
+      void loadList();
+    }
+  }, [loadList, selectedRoadmapId]);
+
+  if (selectedRoadmapId) {
+    return (
+      <RoadmapDetailView
+        roadmapId={selectedRoadmapId}
+        onBack={() => onSelectRoadmap(null)}
+        onDataChanged={onDataChanged}
+        onFocusTopic={onFocusTopic}
+        onNotify={onNotify}
+        onError={onError}
+      />
+    );
+  }
+
+  const handlePreviewMarkdown = async () => {
+    setParseError(null);
+    try {
+      const parsed = await api.parseRoadmapMarkdown(markdown);
+      setParsedPreview(parsed);
+    } catch (err) {
+      setParsedPreview(null);
+      setParseError(formatError(err));
+    }
+  };
+
+  const handleCreateSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmedName = name.trim();
+    if (!trimmedName) return;
+
+    try {
+      const created =
+        createMode === "markdown"
+          ? await api.createRoadmap({
+              name: trimmedName,
+              description: description.trim() || null,
+              color,
+              targetDays: Math.max(1, targetDays || 45),
+              defaultTimerStyle: timerStyle,
+              isPinned,
+              markdown,
+            })
+          : await api.createRoadmap({
+              name: trimmedName,
+              description: description.trim() || null,
+              color,
+              targetDays: Math.max(1, targetDays || 45),
+              defaultTimerStyle: timerStyle,
+              isPinned,
+              milestones: initialTopics
+                .split(",")
+                .map((t) => t.trim())
+                .filter(Boolean)
+                .length > 0
+                ? [
+                    {
+                      title: "Milestone 1",
+                      topics: initialTopics
+                        .split(",")
+                        .map((t) => t.trim())
+                        .filter(Boolean)
+                        .map((title) => ({ title })),
+                    },
+                  ]
+                : [],
+            });
+
+      setName("");
+      setDescription("");
+      setInitialTopics("");
+      setMarkdown("");
+      setParsedPreview(null);
+      setParseError(null);
+      setShowCreate(false);
+      await Promise.all([loadList(), onDataChanged()]);
+      onNotify(`Created "${created.roadmap.name}"`);
+      onSelectRoadmap(created.roadmap.id);
+    } catch (err) {
+      onError(formatError(err));
+    }
+  };
+
+  const handleQuickPin = async (rm: RoadmapSummary) => {
+    try {
+      await api.updateRoadmap(rm.id, { isPinned: !rm.isPinned });
+      await Promise.all([loadList(), onDataChanged()]);
+    } catch (err) {
+      onError(formatError(err));
+    }
+  };
+
+  return (
+    <section aria-labelledby={headingId}>
+      <header className="mb-7 flex flex-wrap items-baseline justify-between gap-4 border-b border-[var(--border)] pb-5">
+        <h1 id={headingId} className="text-[1.375rem] font-semibold tracking-tight">
+          Roadmaps
+        </h1>
+        <button
+          type="button"
+          className="sn-btn sn-btn-primary"
+          onClick={() => {
+            setTab("active");
+            setShowCreate((v) => !v);
+          }}
+        >
+          {showCreate ? "Cancel" : "+ New roadmap"}
+        </button>
+      </header>
+
+      <div role="tablist" aria-label="Roadmap filter" className="sn-mode-bar mb-5">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "active"}
+          className="sn-mode-tab"
+          onClick={() => setTab("active")}
+        >
+          Active
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "archived"}
+          className="sn-mode-tab"
+          onClick={() => setTab("archived")}
+        >
+          Archived
+        </button>
+      </div>
+
+      {showCreate && (
+        <form
+          aria-labelledby={createFormId}
+          onSubmit={(e) => void handleCreateSubmit(e)}
+          className="mb-6 space-y-4 border-b border-[var(--border)] pb-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 id={createFormId} className="section-lbl">
+              New roadmap
+            </h2>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="sn-btn"
+                aria-pressed={createMode === "quick"}
+                style={{
+                  borderColor: createMode === "quick" ? "var(--ink)" : "var(--border)",
+                  backgroundColor: createMode === "quick" ? "var(--bg-active)" : "var(--bg)",
+                }}
+                onClick={() => setCreateMode("quick")}
+              >
+                Quick setup
+              </button>
+              <button
+                type="button"
+                className="sn-btn"
+                aria-pressed={createMode === "markdown"}
+                style={{
+                  borderColor: createMode === "markdown" ? "var(--ink)" : "var(--border)",
+                  backgroundColor: createMode === "markdown" ? "var(--bg-active)" : "var(--bg)",
+                }}
+                onClick={() => setCreateMode("markdown")}
+              >
+                From Markdown table
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_140px_160px]">
+            <div>
+              <label htmlFor={nameId} className="section-lbl mb-1.5 block">
+                Roadmap name
+              </label>
+              <input
+                id={nameId}
+                type="text"
+                className="sn-input"
+                placeholder="e.g., Rust Systems"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                required
+              />
+            </div>
+
+            <div>
+              <label htmlFor={daysId} className="section-lbl mb-1.5 block">
+                Target days
+              </label>
+              <input
+                id={daysId}
+                type="number"
+                min={1}
+                max={730}
+                className="sn-input tabular"
+                value={targetDays}
+                onChange={(e) => setTargetDays(Number(e.target.value))}
+              />
+            </div>
+
+            <div>
+              <label htmlFor={timerId} className="section-lbl mb-1.5 block">
+                Default timer
+              </label>
+              <select
+                id={timerId}
+                className="sn-input"
+                value={timerStyle}
+                onChange={(e) => setTimerStyle(e.target.value as TimerMode)}
+              >
+                <option value="focus">Focus</option>
+                <option value="pomodoro">Pomodoro</option>
+                <option value="continuous">Continuous</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor={descId} className="section-lbl mb-1.5 block">
+              Description (optional)
+            </label>
+            <input
+              id={descId}
+              type="text"
+              className="sn-input"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+          </div>
+
+          {createMode === "quick" ? (
+            <div>
+              <label htmlFor={topicsId} className="section-lbl mb-1.5 block">
+                First milestone topics (optional, comma-separated)
+              </label>
+              <input
+                id={topicsId}
+                type="text"
+                className="sn-input"
+                placeholder="Ownership, Lifetimes, Async traits"
+                value={initialTopics}
+                onChange={(e) => setInitialTopics(e.target.value)}
+              />
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div>
+                <label htmlFor={mdId} className="section-lbl mb-1.5 block">
+                  Markdown table
+                </label>
+                <textarea
+                  id={mdId}
+                  className="sn-textarea"
+                  placeholder={
+                    "| Day | Milestone | Objective | Topics | Duration |\n| --- | --- | --- | --- | --- |\n| 1 | Foundations | Core syntax | [ ] Ownership, [ ] Borrowing | 5 |"
+                  }
+                  value={markdown}
+                  onChange={(e) => {
+                    setMarkdown(e.target.value);
+                    setParseError(null);
+                  }}
+                  required
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  className="sn-btn"
+                  onClick={() => void handlePreviewMarkdown()}
+                >
+                  Preview parsed milestones
+                </button>
+                {parseError && (
+                  <span className="text-xs text-[var(--danger)]">{parseError}</span>
+                )}
+              </div>
+
+              {parsedPreview && (
+                <table className="w-full border-collapse border border-[var(--border)] text-left text-xs">
+                  <caption className="section-lbl mb-1.5 text-left">
+                    Parsed preview ({parsedPreview.length} milestones)
+                  </caption>
+                  <thead>
+                    <tr className="border-b border-[var(--border)] bg-[var(--bg-hover)]">
+                      <th scope="col" className="p-2">Day</th>
+                      <th scope="col" className="p-2">Milestone</th>
+                      <th scope="col" className="p-2">Topics</th>
+                      <th scope="col" className="p-2">Days</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {parsedPreview.map((row, idx) => (
+                      <tr key={idx} className="border-b border-[var(--border)]">
+                        <td className="p-2 tabular">{row.day_number}</td>
+                        <td className="p-2 font-medium">{row.title}</td>
+                        <td className="p-2 tabular">{row.topics.length}</td>
+                        <td className="p-2 tabular">{row.duration_days}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+
+          <fieldset className="border-0 p-0">
+            <legend className="section-lbl mb-2">Color swatch</legend>
+            <div className="flex flex-wrap gap-2">
+              {CURATED_SWATCHES.map((sw) => {
+                const selected = color === sw.hex;
+                return (
+                  <button
+                    key={sw.hex}
+                    type="button"
+                    className="sn-btn"
+                    aria-pressed={selected}
+                    style={{
+                      borderColor: selected ? "var(--ink)" : "var(--border)",
+                      backgroundColor: selected ? "var(--bg-active)" : "var(--bg)",
+                    }}
+                    onClick={() => setColor(sw.hex)}
+                  >
+                    <span
+                      className="sn-swatch-dot"
+                      style={{ backgroundColor: sw.hex }}
+                      aria-hidden="true"
+                    />
+                    <span>{sw.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </fieldset>
+
+          <div className="flex items-center gap-2.5">
+            <input
+              id={pinId}
+              type="checkbox"
+              checked={isPinned}
+              onChange={(e) => setIsPinned(e.target.checked)}
+              className="h-4 w-4 accent-[var(--ink)]"
+            />
+            <label htmlFor={pinId} className="inline-flex min-h-[44px] cursor-pointer items-center text-sm">
+              Pin to sidebar
+            </label>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" className="sn-btn sn-btn-primary">
+              Create roadmap
+            </button>
+            <button
+              type="button"
+              className="sn-btn"
+              onClick={() => setShowCreate(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      {loading ? (
+        <p className="text-sm text-[var(--muted)]">Loading roadmaps...</p>
+      ) : roadmaps.length === 0 ? (
+        <div className="sn-empty-block">
+          <h2 className="mb-1.5 text-base font-semibold">
+            {tab === "archived" ? "No archived roadmaps." : "No active roadmaps yet."}
+          </h2>
+          <p className="text-sm text-[var(--muted)]">
+            {tab === "archived"
+              ? "Archived roadmaps preserve their completed topics and milestones in all-time stats."
+              : "Create your first roadmap to organize milestones, topics, scratchpad notes, and resources."}
+          </p>
+        </div>
+      ) : (
+        <ul>
+          {roadmaps.map((rm) => (
+            <li key={rm.id} className="sn-nextup-row">
+              <span
+                className="sn-swatch-dot"
+                style={{ backgroundColor: rm.color }}
+                aria-hidden="true"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-baseline gap-2">
+                  <span className="font-medium">{rm.name}</span>
+                  <span className="section-lbl">{rm.status}</span>
+                </div>
+                <div className="mt-0.5 text-xs text-[var(--muted)] tabular">
+                  {rm.completedTopics}/{rm.totalTopics} topics ·{" "}
+                  {rm.completedMilestones}/{rm.totalMilestones} milestones ·{" "}
+                  {formatDuration(rm.totalMinutes)}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {tab === "active" && (
+                  <button
+                    type="button"
+                    className="sn-btn-quiet"
+                    onClick={() => void handleQuickPin(rm)}
+                  >
+                    {rm.isPinned ? "Unpin" : "Pin"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="sn-btn"
+                  onClick={() => onSelectRoadmap(rm.id)}
+                >
+                  Open
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

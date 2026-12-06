@@ -2,7 +2,6 @@ interface ScreenPlaceholderProps {
   title: string;
   subtitle: string;
   stepHint: string;
-  selectedRoadmapId?: string | null;
   onBackToToday: () => void;
 }
 
@@ -10,7 +9,6 @@ export function ScreenPlaceholder({
   title,
   subtitle,
   stepHint,
-  selectedRoadmapId,
   onBackToToday,
 }: ScreenPlaceholderProps) {
   return (
@@ -25,11 +23,6 @@ export function ScreenPlaceholder({
       <div className="sn-empty-block max-w-xl">
         <h2 className="mb-2 text-base font-semibold">{title} screen is next</h2>
         <p className="mb-4 text-sm text-[var(--muted)]">{subtitle}</p>
-        {selectedRoadmapId && (
-          <p className="mb-4 text-xs text-[var(--muted)] tabular">
-            Selected roadmap ID: {selectedRoadmapId}
-          </p>
-        )}
         <button type="button" className="sn-btn" onClick={onBackToToday}>
           Back to Today
         </button>
