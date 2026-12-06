@@ -4,6 +4,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { ScreenPlaceholder } from "./components/ScreenPlaceholder";
 import { Sidebar } from "./components/Sidebar";
 import { RoadmapsScreen } from "./screens/RoadmapsScreen";
+import { TimetableScreen } from "./screens/TimetableScreen";
 import { TodayScreen } from "./screens/TodayScreen";
 import type {
   AppScreen,
@@ -380,11 +381,12 @@ export function App() {
         )}
 
         {screen === "timetable" && (
-          <ScreenPlaceholder
-            title="Timetable"
-            subtitle="Weekly class/study schedules, one-off tasks, and .ics calendar expansion will be built here."
-            stepHint="Step 4c"
-            onBackToToday={() => setScreen("today")}
+          <TimetableScreen
+            settings={settings}
+            roadmaps={roadmaps}
+            onDataChanged={refreshData}
+            onNotify={pushToast}
+            onError={setErrorBanner}
           />
         )}
 

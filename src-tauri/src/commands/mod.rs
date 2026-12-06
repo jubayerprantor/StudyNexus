@@ -4,6 +4,7 @@ pub mod roadmaps;
 pub mod sessions;
 pub mod settings;
 pub mod timer;
+pub mod timetable;
 pub mod today;
 pub mod topics;
 
@@ -23,9 +24,10 @@ impl From<DbError> for CommandError {
     fn from(err: DbError) -> Self {
         let code = match &err {
             DbError::NotFound(_) => "not_found",
-            DbError::Validation(_) | DbError::CoreStreak(_) | DbError::CoreParse(_) => {
-                "validation"
-            }
+            DbError::Validation(_)
+            | DbError::CoreStreak(_)
+            | DbError::CoreParse(_)
+            | DbError::CoreCalendar(_) => "validation",
             DbError::Sqlite(_) | DbError::Io(_) => "internal",
         };
         Self {
@@ -88,5 +90,16 @@ pub fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> 
         today::create_one_off_task,
         today::toggle_one_off_task,
         today::toggle_schedule_completion,
+        timetable::get_timetable_week,
+        timetable::list_schedules,
+        timetable::create_schedule,
+        timetable::delete_schedule,
+        timetable::delete_one_off_task,
+        timetable::list_calendar_sources,
+        timetable::add_ics_file_source,
+        timetable::add_ics_url_source,
+        timetable::refresh_ics_source,
+        timetable::toggle_calendar_source,
+        timetable::delete_calendar_source,
     ]
 }

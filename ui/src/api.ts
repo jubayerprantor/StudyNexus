@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  CalendarSourceRecord,
   MilestoneWithTopics,
   NextUpOneOffItem,
   OverallStats,
@@ -9,11 +10,14 @@ import type {
   ResourceRecord,
   RoadmapDetail,
   RoadmapSummary,
+  ScheduleKind,
+  ScheduleRecord,
   SessionRecord,
   SettingsRecord,
   TimerActionResult,
   TimerMode,
   TimerSyncPayload,
+  TimetableWeekView,
   TodayOverview,
   ToggleTopicResult,
   TopicRecord,
@@ -115,14 +119,44 @@ export const api = {
   listSessions: (limit = 15) =>
     invoke<SessionRecord[]>("list_sessions", { filter: { limit } }),
 
-  createOneOffTask: (title: string, time?: string | null) =>
+  createOneOffTask: (title: string, time?: string | null, date?: string | null) =>
     invoke<NextUpOneOffItem>("create_one_off_task", {
-      input: { title, time: time ?? null },
+      input: { title, time: time ?? null, date: date ?? null },
     }),
   toggleOneOffTask: (taskId: string, done: boolean) =>
     invoke<NextUpOneOffItem>("toggle_one_off_task", { taskId, done }),
+  deleteOneOffTask: (taskId: string) =>
+    invoke<void>("delete_one_off_task", { taskId }),
   toggleScheduleCompletion: (scheduleId: string, date: string, done: boolean) =>
     invoke<boolean>("toggle_schedule_completion", { scheduleId, date, done }),
+
+  getTimetableWeek: (weekOffset = 0) =>
+    invoke<TimetableWeekView>("get_timetable_week", { weekOffset }),
+  listSchedules: () => invoke<ScheduleRecord[]>("list_schedules"),
+  createSchedule: (input: {
+    title: string;
+    kind: ScheduleKind;
+    daysOfWeek: number[];
+    date?: string | null;
+    startTime: string;
+    endTime: string;
+    roadmapId?: string | null;
+    color?: string | null;
+  }) => invoke<ScheduleRecord[]>("create_schedule", { input }),
+  deleteSchedule: (scheduleId: string) =>
+    invoke<void>("delete_schedule", { scheduleId }),
+
+  listCalendarSources: () => invoke<CalendarSourceRecord[]>("list_calendar_sources"),
+  addIcsFileSource: (input: { name: string; rawIcs: string; color?: string | null }) =>
+    invoke<CalendarSourceRecord>("add_ics_file_source", { input }),
+  addIcsUrlSource: (input: { name: string; icalUrl: string; color?: string | null }) =>
+    invoke<CalendarSourceRecord>("add_ics_url_source", { input }),
+  refreshIcsSource: (sourceId: string) =>
+    invoke<CalendarSourceRecord>("refresh_ics_source", { sourceId }),
+  toggleCalendarSource: (sourceId: string, active: boolean) =>
+    invoke<CalendarSourceRecord>("toggle_calendar_source", { sourceId, active }),
+  deleteCalendarSource: (sourceId: string) =>
+    invoke<void>("delete_calendar_source", { sourceId }),
 
   timerGetState: () => invoke<TimerSyncPayload>("timer_get_state"),
   timerStart: () => invoke<TimerActionResult>("timer_start"),

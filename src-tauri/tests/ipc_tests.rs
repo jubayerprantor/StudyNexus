@@ -178,4 +178,67 @@ fn tauri_commands_end_to_end_ipc_harness() {
     let overview = invoke_ipc(&webview, "get_today_overview", json!({})).unwrap();
     assert_eq!(overview["weekDays"].as_array().unwrap().len(), 7);
     assert_eq!(overview["nextUp"].as_array().unwrap().len(), 2);
+
+    let created_scheds = invoke_ipc(
+        &webview,
+        "create_schedule",
+        json!({
+            "input": {
+                "title": "IPC Study Block",
+                "kind": "study",
+                "daysOfWeek": [0, 3],
+                "date": null,
+                "startTime": "08:30",
+                "endTime": "09:30",
+                "roadmapId": null,
+                "color": "#4A7C59"
+            }
+        }),
+    )
+    .unwrap();
+    assert_eq!(created_scheds.as_array().unwrap().len(), 2);
+    let sched_id = created_scheds[0]["id"].as_str().unwrap().to_string();
+
+    let ics_source = invoke_ipc(
+        &webview,
+        "add_ics_file_source",
+        json!({
+            "input": {
+                "name": "Demo Feed",
+                "rawIcs": "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:u1\r\nSUMMARY:Check-in\r\nDTSTART:20261206T120000Z\r\nDTEND:20261206T130000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+                "color": "#7A5BB0"
+            }
+        }),
+    )
+    .unwrap();
+    let src_id = ics_source["id"].as_str().unwrap().to_string();
+
+    let tt = invoke_ipc(&webview, "get_timetable_week", json!({ "weekOffset": 0 })).unwrap();
+    assert_eq!(tt["days"].as_array().unwrap().len(), 7);
+    assert_eq!(tt["sources"].as_array().unwrap().len(), 1);
+
+    invoke_ipc(
+        &webview,
+        "toggle_calendar_source",
+        json!({ "sourceId": src_id, "active": false }),
+    )
+    .unwrap();
+    invoke_ipc(
+        &webview,
+        "delete_calendar_source",
+        json!({ "sourceId": src_id }),
+    )
+    .unwrap();
+    invoke_ipc(
+        &webview,
+        "delete_schedule",
+        json!({ "scheduleId": sched_id }),
+    )
+    .unwrap();
+    invoke_ipc(
+        &webview,
+        "delete_one_off_task",
+        json!({ "taskId": created_task["id"].as_str().unwrap() }),
+    )
+    .unwrap();
 }

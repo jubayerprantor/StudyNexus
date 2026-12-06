@@ -1,0 +1,642 @@
+//! Repository for Timetable schedules, rolling Today-first week view, and `.ics` sources.
+//!
+//! Intentionally imports zero Tauri types so all persistence and calendar
+//! expansion logic is directly testable against an in-memory SQLite database.
+
+use std::collections::{BTreeMap, HashSet};
+
+use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, Utc};
+use chrono_tz::Tz;
+use rusqlite::{params, Connection, OptionalExtension};
+use studynexus_core::calendar::{base_event_utc_bounds, expand_ics_for_range, parse_ics, ParsedIcsEvent};
+use studynexus_core::streak::parse_timezone;
+
+use super::models::{
+    CalendarSourceRecord, CreateScheduleInput, NextUpOneOffItem, NextUpScheduleItem,
+    ScheduleRecord, TimetableDayColumn, TimetableDayEntry, TimetableIcsItem, TimetableWeekView,
+};
+use super::settings_repo::get_settings;
+use super::{new_id, normalize_curated_color, now_utc_rfc3339, to_sqlite_bool, DbError};
+
+const WEEKDAY_LABELS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const DEFAULT_ICS_COLOR: &str = "#7A5BB0";
+
+/// Lists all saved manual schedule entries ordered by recurring weekday, date, and start time.
+pub fn list_schedules(conn: &Connection) -> Result<Vec<ScheduleRecord>, DbError> {
+    let mut stmt = conn.prepare(
+        "SELECT sc.id, sc.roadmap_id, r.name, sc.title, sc.kind, sc.day_of_week,
+                sc.date, sc.start_time, sc.end_time, COALESCE(sc.color, r.color),
+                sc.created_at, sc.updated_at
+         FROM schedule sc
+         LEFT JOIN roadmap r ON r.id = sc.roadmap_id
+         ORDER BY CASE WHEN sc.day_of_week IS NULL THEN 1 ELSE 0 END,
+                  sc.day_of_week ASC, sc.date ASC, sc.start_time ASC, sc.created_at ASC",
+    )?;
+    let rows = stmt
+        .query_map([], map_schedule_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// Creates one-time (`input.date`) or weekly recurring (`input.days_of_week`) schedule entries.
+pub fn create_schedule(
+    conn: &Connection,
+    input: CreateScheduleInput,
+) -> Result<Vec<ScheduleRecord>, DbError> {
+    let title = input.title.trim();
+    if title.is_empty() {
+        return Err(DbError::Validation("schedule title cannot be empty".into()));
+    }
+
+    let kind = validate_kind(&input.kind)?;
+    let start_time = validate_hhmm(&input.start_time, "start time")?;
+    let end_time = validate_hhmm(&input.end_time, "end time")?;
+    if end_time < start_time {
+        return Err(DbError::Validation(
+            "end time cannot be earlier than start time".into(),
+        ));
+    }
+
+    let roadmap_id = normalize_optional_id(input.roadmap_id);
+    if let Some(ref rid) = roadmap_id {
+        let exists: Option<String> = conn
+            .query_row("SELECT id FROM roadmap WHERE id = ?1", params![rid], |r| r.get(0))
+            .optional()?;
+        if exists.is_none() {
+            return Err(DbError::NotFound(format!("roadmap '{rid}'")));
+        }
+    }
+
+    let color = match input.color {
+        Some(ref c) if !c.trim().is_empty() => Some(normalize_curated_color(c)?),
+        _ => None,
+    };
+
+    let specific_date = match normalize_optional_id(input.date) {
+        Some(d) => {
+            NaiveDate::parse_from_str(&d, "%Y-%m-%d").map_err(|_| {
+                DbError::Validation(format!("invalid date '{d}' (expected YYYY-MM-DD)"))
+            })?;
+            Some(d)
+        }
+        None => None,
+    };
+
+    let mut days: Vec<i64> = Vec::new();
+    let mut seen_days: HashSet<i64> = HashSet::new();
+    for day in input.days_of_week {
+        if !(0..=6).contains(&day) {
+            return Err(DbError::Validation(format!(
+                "invalid dayOfWeek '{day}' (expected 0..6 for Sun..Sat)"
+            )));
+        }
+        if seen_days.insert(day) {
+            days.push(day);
+        }
+    }
+
+    if specific_date.is_none() && days.is_empty() {
+        return Err(DbError::Validation(
+            "choose at least one weekday or a specific date".into(),
+        ));
+    }
+
+    let now = now_utc_rfc3339();
+    let tx = conn.unchecked_transaction()?;
+    let mut created_ids = Vec::new();
+
+    if let Some(date) = specific_date {
+        let id = new_id();
+        tx.execute(
+            "INSERT INTO schedule
+                (id, roadmap_id, title, kind, day_of_week, date, start_time, end_time, color, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, ?7, ?8, ?9, ?9)",
+            params![id, roadmap_id, title, kind, date, start_time, end_time, color, now],
+        )?;
+        created_ids.push(id);
+    } else {
+        for day in days {
+            let id = new_id();
+            tx.execute(
+                "INSERT INTO schedule
+                    (id, roadmap_id, title, kind, day_of_week, date, start_time, end_time, color, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7, ?8, ?9, ?9)",
+                params![id, roadmap_id, title, kind, day, start_time, end_time, color, now],
+            )?;
+            created_ids.push(id);
+        }
+    }
+
+    tx.commit()?;
+
+    let mut records = Vec::with_capacity(created_ids.len());
+    for id in created_ids {
+        records.push(get_schedule_by_id(conn, &id)?);
+    }
+    Ok(records)
+}
+
+/// Deletes a manual schedule entry (and cascades its completion rows).
+pub fn delete_schedule(conn: &Connection, schedule_id: &str) -> Result<(), DbError> {
+    let deleted = conn.execute("DELETE FROM schedule WHERE id = ?1", params![schedule_id])?;
+    if deleted == 0 {
+        return Err(DbError::NotFound(format!("schedule '{schedule_id}'")));
+    }
+    Ok(())
+}
+
+/// Lists all saved `.ics` calendar sources with cached event counts.
+pub fn list_calendar_sources(conn: &Connection) -> Result<Vec<CalendarSourceRecord>, DbError> {
+    let mut stmt = conn.prepare(
+        "SELECT cs.id, cs.name, cs.source_kind, cs.ical_url, cs.color, cs.active,
+                cs.last_synced_at, COUNT(ce.id) AS event_count, cs.created_at, cs.updated_at
+         FROM calendar_source cs
+         LEFT JOIN calendar_event ce ON ce.calendar_source_id = cs.id
+         GROUP BY cs.id
+         ORDER BY cs.created_at DESC, cs.id ASC",
+    )?;
+    let rows = stmt
+        .query_map([], map_calendar_source_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// Validates and stores a new `.ics` calendar source (`file` or fetched `url`)
+/// along with its base `VEVENT` rows in SQLite.
+pub fn save_ics_source(
+    conn: &Connection,
+    name: &str,
+    source_kind: &str,
+    ical_url: Option<&str>,
+    raw_ics: &str,
+    color: Option<&str>,
+    now_utc: DateTime<Utc>,
+) -> Result<CalendarSourceRecord, DbError> {
+    let trimmed_name = name.trim();
+    if trimmed_name.is_empty() {
+        return Err(DbError::Validation(
+            "calendar source name cannot be empty".into(),
+        ));
+    }
+    if source_kind != "url" && source_kind != "file" {
+        return Err(DbError::Validation(format!(
+            "unsupported calendar source kind '{source_kind}'"
+        )));
+    }
+    let clean_url = ical_url
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if source_kind == "url" && clean_url.is_none() {
+        return Err(DbError::Validation(
+            "calendar URL cannot be empty".into(),
+        ));
+    }
+
+    let settings = get_settings(conn)?;
+    let tz = parse_timezone(&settings.timezone)?;
+    let parsed = validate_and_parse_ics(raw_ics, now_utc, tz)?;
+
+    let normalized_color = match color {
+        Some(c) if !c.trim().is_empty() => normalize_curated_color(c)?,
+        _ => DEFAULT_ICS_COLOR.to_string(),
+    };
+
+    let id = new_id();
+    let now = now_utc.to_rfc3339();
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "INSERT INTO calendar_source
+            (id, name, source_kind, ical_url, raw_ics, color, active, last_synced_at, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?7, ?7)",
+        params![
+            id,
+            trimmed_name,
+            source_kind,
+            clean_url,
+            raw_ics,
+            normalized_color,
+            now
+        ],
+    )?;
+    insert_calendar_events_for_source(&tx, &id, &parsed, tz, &now)?;
+    tx.commit()?;
+
+    get_calendar_source_by_id(conn, &id)
+}
+
+/// Replaces cached `raw_ics` and synced base `calendar_event` rows for an existing source.
+pub fn update_ics_source_raw(
+    conn: &Connection,
+    source_id: &str,
+    raw_ics: &str,
+    now_utc: DateTime<Utc>,
+) -> Result<CalendarSourceRecord, DbError> {
+    let existing = get_calendar_source_by_id(conn, source_id)?;
+    let settings = get_settings(conn)?;
+    let tz = parse_timezone(&settings.timezone)?;
+    let parsed = validate_and_parse_ics(raw_ics, now_utc, tz)?;
+    let now = now_utc.to_rfc3339();
+
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE calendar_source
+         SET raw_ics = ?2, last_synced_at = ?3, updated_at = ?3
+         WHERE id = ?1",
+        params![existing.id, raw_ics, now],
+    )?;
+    tx.execute(
+        "DELETE FROM calendar_event WHERE calendar_source_id = ?1",
+        params![existing.id],
+    )?;
+    insert_calendar_events_for_source(&tx, &existing.id, &parsed, tz, &now)?;
+    tx.commit()?;
+
+    get_calendar_source_by_id(conn, source_id)
+}
+
+/// Returns the configured subscription URL for a `url` calendar source.
+pub fn get_calendar_source_url(conn: &Connection, source_id: &str) -> Result<String, DbError> {
+    let (source_kind, ical_url): (String, Option<String>) = conn
+        .query_row(
+            "SELECT source_kind, ical_url FROM calendar_source WHERE id = ?1",
+            params![source_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+        .ok_or_else(|| DbError::NotFound(format!("calendar_source '{source_id}'")))?;
+
+    if source_kind != "url" {
+        return Err(DbError::Validation(
+            "only URL-subscribed calendars can be refreshed from the network".into(),
+        ));
+    }
+
+    ical_url
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| DbError::Validation("calendar source has no saved URL".into()))
+}
+
+/// Enables or disables a saved `.ics` calendar source in the timetable view.
+pub fn toggle_calendar_source(
+    conn: &Connection,
+    source_id: &str,
+    active: bool,
+) -> Result<CalendarSourceRecord, DbError> {
+    let now = now_utc_rfc3339();
+    let changed = conn.execute(
+        "UPDATE calendar_source SET active = ?2, updated_at = ?3 WHERE id = ?1",
+        params![source_id, to_sqlite_bool(active), now],
+    )?;
+    if changed == 0 {
+        return Err(DbError::NotFound(format!("calendar_source '{source_id}'")));
+    }
+    get_calendar_source_by_id(conn, source_id)
+}
+
+/// Deletes a saved `.ics` calendar source and cascades its `calendar_event` rows.
+pub fn delete_calendar_source(conn: &Connection, source_id: &str) -> Result<(), DbError> {
+    let deleted = conn.execute(
+        "DELETE FROM calendar_source WHERE id = ?1",
+        params![source_id],
+    )?;
+    if deleted == 0 {
+        return Err(DbError::NotFound(format!("calendar_source '{source_id}'")));
+    }
+    Ok(())
+}
+
+/// Builds the rolling 7-day Today-first timetable view (`today + week_offset * 7 .. +6d`)
+/// resolved in `settings.timezone`, merging manual schedules, one-off tasks, and active `.ics` feeds.
+pub fn get_timetable_week(
+    conn: &Connection,
+    now_utc: DateTime<Utc>,
+    week_offset: i64,
+) -> Result<TimetableWeekView, DbError> {
+    let settings = get_settings(conn)?;
+    let tz = parse_timezone(&settings.timezone)?;
+    let clamped_offset = week_offset.clamp(-52, 52);
+    let today = now_utc.with_timezone(&tz).date_naive();
+    let start_date = today + Duration::days(clamped_offset * 7);
+    let end_date = start_date + Duration::days(6);
+    let start_str = start_date.format("%Y-%m-%d").to_string();
+    let end_str = end_date.format("%Y-%m-%d").to_string();
+
+    let range_label = if clamped_offset == 0 {
+        let start_wd = WEEKDAY_LABELS[start_date.weekday().num_days_from_sunday() as usize];
+        let end_wd = WEEKDAY_LABELS[end_date.weekday().num_days_from_sunday() as usize];
+        format!("Today first · {start_wd} – {end_wd}")
+    } else {
+        format!("{} – {}", start_date.format("%b %-d"), end_date.format("%b %-d"))
+    };
+
+    // Load completions within the visible 7-day range.
+    let mut comp_stmt = conn.prepare(
+        "SELECT schedule_id, date
+         FROM schedule_completion
+         WHERE date >= ?1 AND date <= ?2",
+    )?;
+    let completions: HashSet<(String, String)> = comp_stmt
+        .query_map(params![start_str, end_str], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<HashSet<_>, _>>()?;
+
+    let schedules = list_schedules(conn)?;
+
+    // Load one-off tasks within the visible 7-day range.
+    let mut one_off_stmt = conn.prepare(
+        "SELECT id, title, date, time, completed_at
+         FROM one_off_task
+         WHERE date >= ?1 AND date <= ?2
+         ORDER BY CASE WHEN time IS NULL THEN 1 ELSE 0 END, time ASC, created_at ASC",
+    )?;
+    let one_offs = one_off_stmt
+        .query_map(params![start_str, end_str], |row| {
+            let completed_at: Option<String> = row.get(4)?;
+            Ok(NextUpOneOffItem {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                date: row.get(2)?,
+                time: row.get(3)?,
+                done: completed_at.is_some(),
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut one_offs_by_date: BTreeMap<String, Vec<NextUpOneOffItem>> = BTreeMap::new();
+    for item in one_offs {
+        one_offs_by_date
+            .entry(item.date.clone())
+            .or_default()
+            .push(item);
+    }
+
+    // Expand active .ics sources across the requested 7-day range in user's timezone.
+    let mut active_ics_stmt = conn.prepare(
+        "SELECT id, name, color, raw_ics
+         FROM calendar_source
+         WHERE active = 1 AND raw_ics IS NOT NULL
+         ORDER BY created_at DESC, id ASC",
+    )?;
+    let active_sources = active_ics_stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut ics_by_date: BTreeMap<String, Vec<TimetableIcsItem>> = BTreeMap::new();
+    for (source_id, source_name, color, raw_ics) in active_sources {
+        let expanded = expand_ics_for_range(&raw_ics, start_date, end_date, tz)?;
+        for ev in expanded {
+            let date = ev.local_date.clone();
+            ics_by_date.entry(date.clone()).or_default().push(TimetableIcsItem {
+                id: format!("{source_id}:{}", ev.id),
+                uid: ev.uid,
+                source_id: source_id.clone(),
+                source_name: source_name.clone(),
+                color: color.clone(),
+                title: ev.title,
+                description: ev.description,
+                location: ev.location,
+                is_all_day: ev.is_all_day,
+                start_time: ev.start_time,
+                end_time: ev.end_time,
+                date,
+            });
+        }
+    }
+
+    let mut days = Vec::with_capacity(7);
+    for day_offset in 0..7_i64 {
+        let day = start_date + Duration::days(day_offset);
+        let date_str = day.format("%Y-%m-%d").to_string();
+        let weekday_idx = i64::from(day.weekday().num_days_from_sunday());
+        let weekday_label = WEEKDAY_LABELS[weekday_idx as usize].to_string();
+
+        let mut entries: Vec<TimetableDayEntry> = Vec::new();
+
+        for sc in &schedules {
+            let matches_day = match (&sc.date, sc.day_of_week) {
+                (Some(d), _) => d == &date_str,
+                (None, Some(dow)) => dow == weekday_idx,
+                (None, None) => false,
+            };
+            if matches_day {
+                let done = completions.contains(&(sc.id.clone(), date_str.clone()));
+                entries.push(TimetableDayEntry::Schedule(NextUpScheduleItem {
+                    id: sc.id.clone(),
+                    title: sc.title.clone(),
+                    kind: sc.kind.clone(),
+                    start_time: sc.start_time.clone(),
+                    end_time: sc.end_time.clone(),
+                    roadmap_id: sc.roadmap_id.clone(),
+                    roadmap_name: sc.roadmap_name.clone(),
+                    color: sc.color.clone(),
+                    done,
+                }));
+            }
+        }
+
+        if let Some(day_one_offs) = one_offs_by_date.remove(&date_str) {
+            for item in day_one_offs {
+                entries.push(TimetableDayEntry::OneOff(item));
+            }
+        }
+
+        if let Some(day_ics) = ics_by_date.remove(&date_str) {
+            for item in day_ics {
+                entries.push(TimetableDayEntry::Ics(item));
+            }
+        }
+
+        entries.sort_by(|a, b| entry_sort_key(a).cmp(&entry_sort_key(b)));
+
+        days.push(TimetableDayColumn {
+            date: date_str,
+            weekday_index: weekday_idx,
+            weekday_label,
+            day_number_label: day.format("%-d").to_string(),
+            month_label: day.format("%b").to_string(),
+            is_today: day == today,
+            entries,
+        });
+    }
+
+    let sources = list_calendar_sources(conn)?;
+
+    Ok(TimetableWeekView {
+        week_offset: clamped_offset,
+        today_date: today.format("%Y-%m-%d").to_string(),
+        range_label,
+        timezone: settings.timezone,
+        time_format: settings.time_format,
+        days,
+        sources,
+    })
+}
+
+fn entry_sort_key(entry: &TimetableDayEntry) -> (String, u8, String) {
+    match entry {
+        TimetableDayEntry::Ics(ev) => {
+            let order = if ev.is_all_day { 0 } else { 2 };
+            (ev.start_time.clone(), order, ev.title.clone())
+        }
+        TimetableDayEntry::Schedule(sc) => (sc.start_time.clone(), 1, sc.title.clone()),
+        TimetableDayEntry::OneOff(o) => (
+            o.time.clone().unwrap_or_else(|| "23:59".to_string()),
+            3,
+            o.title.clone(),
+        ),
+    }
+}
+
+fn validate_and_parse_ics(
+    raw_ics: &str,
+    now_utc: DateTime<Utc>,
+    tz: Tz,
+) -> Result<Vec<ParsedIcsEvent>, DbError> {
+    let parsed = parse_ics(raw_ics)?;
+    let today = now_utc.with_timezone(&tz).date_naive();
+    expand_ics_for_range(raw_ics, today, today, tz)?;
+    Ok(parsed)
+}
+
+fn insert_calendar_events_for_source(
+    tx: &Connection,
+    source_id: &str,
+    parsed: &[ParsedIcsEvent],
+    tz: Tz,
+    now: &str,
+) -> Result<(), DbError> {
+    for ev in parsed {
+        if ev.cancelled {
+            continue;
+        }
+        let (start_at, end_at) = base_event_utc_bounds(ev, tz);
+        tx.execute(
+            "INSERT INTO calendar_event
+                (id, calendar_source_id, uid, title, description, location,
+                 start_at, end_at, is_all_day, recurrence, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
+            params![
+                new_id(),
+                source_id,
+                ev.uid,
+                ev.title,
+                ev.description,
+                ev.location,
+                start_at,
+                end_at,
+                to_sqlite_bool(ev.is_all_day),
+                ev.rrule,
+                now
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+fn get_schedule_by_id(conn: &Connection, id: &str) -> Result<ScheduleRecord, DbError> {
+    conn.query_row(
+        "SELECT sc.id, sc.roadmap_id, r.name, sc.title, sc.kind, sc.day_of_week,
+                sc.date, sc.start_time, sc.end_time, COALESCE(sc.color, r.color),
+                sc.created_at, sc.updated_at
+         FROM schedule sc
+         LEFT JOIN roadmap r ON r.id = sc.roadmap_id
+         WHERE sc.id = ?1",
+        params![id],
+        map_schedule_row,
+    )
+    .optional()?
+    .ok_or_else(|| DbError::NotFound(format!("schedule '{id}'")))
+}
+
+fn get_calendar_source_by_id(conn: &Connection, id: &str) -> Result<CalendarSourceRecord, DbError> {
+    conn.query_row(
+        "SELECT cs.id, cs.name, cs.source_kind, cs.ical_url, cs.color, cs.active,
+                cs.last_synced_at, COUNT(ce.id) AS event_count, cs.created_at, cs.updated_at
+         FROM calendar_source cs
+         LEFT JOIN calendar_event ce ON ce.calendar_source_id = cs.id
+         WHERE cs.id = ?1
+         GROUP BY cs.id",
+        params![id],
+        map_calendar_source_row,
+    )
+    .optional()?
+    .ok_or_else(|| DbError::NotFound(format!("calendar_source '{id}'")))
+}
+
+fn map_schedule_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ScheduleRecord> {
+    Ok(ScheduleRecord {
+        id: row.get(0)?,
+        roadmap_id: row.get(1)?,
+        roadmap_name: row.get(2)?,
+        title: row.get(3)?,
+        kind: row.get(4)?,
+        day_of_week: row.get(5)?,
+        date: row.get(6)?,
+        start_time: row.get(7)?,
+        end_time: row.get(8)?,
+        color: row.get(9)?,
+        created_at: row.get(10)?,
+        updated_at: row.get(11)?,
+    })
+}
+
+fn map_calendar_source_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CalendarSourceRecord> {
+    Ok(CalendarSourceRecord {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        source_kind: row.get(2)?,
+        ical_url: row.get(3)?,
+        color: row.get(4)?,
+        active: super::from_sqlite_bool(row.get::<_, i64>(5)?),
+        last_synced_at: row.get(6)?,
+        event_count: row.get(7)?,
+        created_at: row.get(8)?,
+        updated_at: row.get(9)?,
+    })
+}
+
+fn validate_kind(raw: &str) -> Result<&'static str, DbError> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "class" => Ok("class"),
+        "study" => Ok("study"),
+        "task" => Ok("task"),
+        "event" => Ok("event"),
+        other => Err(DbError::Validation(format!(
+            "invalid schedule kind '{other}' (expected class, study, task, or event)"
+        ))),
+    }
+}
+
+fn validate_hhmm(raw: &str, field_name: &str) -> Result<String, DbError> {
+    let trimmed = raw.trim();
+    if trimmed.len() != 5 {
+        return Err(DbError::Validation(format!(
+            "invalid {field_name} '{trimmed}' (expected HH:MM)"
+        )));
+    }
+    let parsed = NaiveTime::parse_from_str(trimmed, "%H:%M").map_err(|_| {
+        DbError::Validation(format!("invalid {field_name} '{trimmed}' (expected HH:MM)"))
+    })?;
+    Ok(parsed.format("%H:%M").to_string())
+}
+
+fn normalize_optional_id(val: Option<String>) -> Option<String> {
+    val.and_then(|s| {
+        let t = s.trim();
+        if t.is_empty() {
+            None
+        } else {
+            Some(t.to_string())
+        }
+    })
+}

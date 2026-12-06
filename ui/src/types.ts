@@ -245,6 +245,77 @@ export interface ParsedMilestone {
   duration_days: number;
 }
 
+export type ScheduleKind = "class" | "study" | "task" | "event";
+
+export interface ScheduleRecord {
+  id: string;
+  roadmapId: string | null;
+  roadmapName: string | null;
+  title: string;
+  kind: ScheduleKind;
+  dayOfWeek: number | null;
+  date: string | null;
+  startTime: string;
+  endTime: string;
+  color: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CalendarSourceRecord {
+  id: string;
+  name: string;
+  sourceKind: "url" | "file";
+  icalUrl: string | null;
+  color: string;
+  active: boolean;
+  lastSyncedAt: string | null;
+  eventCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TimetableIcsItem {
+  itemType: "ics";
+  id: string;
+  uid: string;
+  sourceId: string;
+  sourceName: string;
+  color: string;
+  title: string;
+  description: string | null;
+  location: string | null;
+  isAllDay: boolean;
+  startTime: string;
+  endTime: string;
+  date: string;
+}
+
+export type TimetableDayEntry =
+  | NextUpScheduleItem
+  | NextUpOneOffItem
+  | TimetableIcsItem;
+
+export interface TimetableDayColumn {
+  date: string;
+  weekdayIndex: number;
+  weekdayLabel: string;
+  dayNumberLabel: string;
+  monthLabel: string;
+  isToday: boolean;
+  entries: TimetableDayEntry[];
+}
+
+export interface TimetableWeekView {
+  weekOffset: number;
+  todayDate: string;
+  rangeLabel: string;
+  timezone: string;
+  timeFormat: "12h" | "24h";
+  days: TimetableDayColumn[];
+  sources: CalendarSourceRecord[];
+}
+
 export interface CommandError {
   code: string;
   message: string;

@@ -2,11 +2,12 @@ use chrono::{DateTime, Utc};
 use serde_json::json;
 use studynexus_desktop_lib::db::models::{
     AddResourceInput, CreateMilestoneInput, CreateOneOffTaskInput, CreateRoadmapInput,
-    CreateSubjectInput, CreateTopicInput, LogSessionInput, NextUpEntry, RoadmapListFilter,
-    SessionFilter, UpdateRoadmapInput, UpdateSettingsInput,
+    CreateScheduleInput, CreateSubjectInput, CreateTopicInput, LogSessionInput, NextUpEntry,
+    RoadmapListFilter, SessionFilter, TimetableDayEntry, UpdateRoadmapInput, UpdateSettingsInput,
 };
 use studynexus_desktop_lib::db::{
-    roadmap_repo, session_repo, settings_repo, today_repo, topic_repo, Database, DbError,
+    roadmap_repo, session_repo, settings_repo, timetable_repo, today_repo, topic_repo, Database,
+    DbError,
 };
 
 #[test]
@@ -510,4 +511,172 @@ fn today_overview_computes_timezone_week_strip_and_merged_next_up() {
     let after = today_repo::get_today_overview(db.conn(), now).unwrap();
     assert!(matches!(&after.next_up[0], NextUpEntry::Schedule(s) if s.done));
     assert!(matches!(&after.next_up[1], NextUpEntry::OneOff(o) if o.done));
+}
+
+#[test]
+fn timetable_schedule_crud_and_ics_expansion() {
+    let mut db = Database::open_in_memory().unwrap();
+    let patch: UpdateSettingsInput =
+        serde_json::from_value(json!({ "timezone": "America/Chicago" })).unwrap();
+    settings_repo::update_settings(db.conn(), patch).unwrap();
+
+    // 2026-12-06 02:00Z == Saturday 2026-12-05 20:00 America/Chicago.
+    let now: DateTime<Utc> = "2026-12-06T02:00:00Z".parse().unwrap();
+
+    let rm = roadmap_repo::create_roadmap(
+        db.conn_mut(),
+        serde_json::from_value(json!({
+            "name": "Algorithms",
+            "color": "#3D6FB3"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    // Invalid time order is rejected cleanly.
+    let bad = timetable_repo::create_schedule(
+        db.conn(),
+        CreateScheduleInput {
+            title: "Bad".into(),
+            kind: "class".into(),
+            days_of_week: vec![1],
+            date: None,
+            start_time: "14:00".into(),
+            end_time: "13:00".into(),
+            roadmap_id: None,
+            color: None,
+        },
+    );
+    assert!(matches!(bad, Err(DbError::Validation(_))));
+
+    // Multi-day recurring schedule (Sat=6, Mon=1) + one-time Sunday schedule.
+    let recurring = timetable_repo::create_schedule(
+        db.conn(),
+        CreateScheduleInput {
+            title: "CS Lecture".into(),
+            kind: "class".into(),
+            days_of_week: vec![6, 1],
+            date: None,
+            start_time: "09:00".into(),
+            end_time: "10:15".into(),
+            roadmap_id: Some(rm.roadmap.id.clone()),
+            color: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(recurring.len(), 2);
+
+    let one_time = timetable_repo::create_schedule(
+        db.conn(),
+        CreateScheduleInput {
+            title: "Mock Exam".into(),
+            kind: "event".into(),
+            days_of_week: vec![],
+            date: Some("2026-12-06".into()),
+            start_time: "11:00".into(),
+            end_time: "12:30".into(),
+            roadmap_id: None,
+            color: Some("#B8613B".into()),
+        },
+    )
+    .unwrap();
+    assert_eq!(one_time.len(), 1);
+
+    today_repo::create_one_off_task(
+        db.conn(),
+        CreateOneOffTaskInput {
+            title: "Submit lab".into(),
+            time: Some("17:00".into()),
+            date: Some("2026-12-07".into()),
+        },
+        now,
+    )
+    .unwrap();
+
+    // Import an .ics feed: weekly Saturday seminar at 16:00Z (= 10:00 America/Chicago)
+    // plus an all-day event on Monday 2026-12-07.
+    let raw_ics = "\
+BEGIN:VCALENDAR\r\n\
+VERSION:2.0\r\n\
+BEGIN:VEVENT\r\n\
+UID:sat-seminar\r\n\
+SUMMARY:Weekly Seminar\r\n\
+LOCATION:Room 204\r\n\
+DTSTART:20261205T160000Z\r\n\
+DTEND:20261205T170000Z\r\n\
+RRULE:FREQ=WEEKLY;COUNT=4\r\n\
+END:VEVENT\r\n\
+BEGIN:VEVENT\r\n\
+UID:mon-deadline\r\n\
+SUMMARY:Project Freeze\r\n\
+DTSTART;VALUE=DATE:20261207\r\n\
+DTEND;VALUE=DATE:20261208\r\n\
+END:VEVENT\r\n\
+END:VCALENDAR\r\n";
+
+    let source = timetable_repo::save_ics_source(
+        db.conn(),
+        "University Feed",
+        "file",
+        None,
+        raw_ics,
+        Some("#2E8B84"),
+        now,
+    )
+    .unwrap();
+    assert_eq!(source.event_count, 2);
+
+    let week0 = timetable_repo::get_timetable_week(db.conn(), now, 0).unwrap();
+    assert_eq!(week0.range_label, "Today first · Sat – Fri");
+    assert_eq!(week0.days.len(), 7);
+    assert_eq!(week0.days[0].date, "2026-12-05");
+    assert!(week0.days[0].is_today);
+    assert_eq!(week0.days[0].entries.len(), 2);
+    assert!(matches!(
+        &week0.days[0].entries[0],
+        TimetableDayEntry::Schedule(s) if s.title == "CS Lecture" && !s.done
+    ));
+    assert!(matches!(
+        &week0.days[0].entries[1],
+        TimetableDayEntry::Ics(ev) if ev.title == "Weekly Seminar" && ev.start_time == "10:00"
+    ));
+
+    // Sunday 2026-12-06 has Mock Exam.
+    assert_eq!(week0.days[1].date, "2026-12-06");
+    assert!(matches!(
+        &week0.days[1].entries[0],
+        TimetableDayEntry::Schedule(s) if s.title == "Mock Exam"
+    ));
+
+    // Monday 2026-12-07 has all-day .ics, CS Lecture, and one-off task.
+    assert_eq!(week0.days[2].date, "2026-12-07");
+    assert_eq!(week0.days[2].entries.len(), 3);
+    assert!(matches!(
+        &week0.days[2].entries[0],
+        TimetableDayEntry::Ics(ev) if ev.title == "Project Freeze" && ev.is_all_day
+    ));
+
+    // Next week (+1) expands the recurring seminar on Sat 2026-12-12.
+    let week1 = timetable_repo::get_timetable_week(db.conn(), now, 1).unwrap();
+    assert_eq!(week1.days[0].date, "2026-12-12");
+    assert!(!week1.days[0].is_today);
+    assert!(week1.days[0]
+        .entries
+        .iter()
+        .any(|e| matches!(e, TimetableDayEntry::Ics(ev) if ev.title == "Weekly Seminar")));
+
+    // Toggle source inactive hides .ics items while preserving cached events.
+    let toggled = timetable_repo::toggle_calendar_source(db.conn(), &source.id, false).unwrap();
+    assert!(!toggled.active);
+    assert_eq!(toggled.event_count, 2);
+
+    let week_hidden = timetable_repo::get_timetable_week(db.conn(), now, 0).unwrap();
+    assert_eq!(week_hidden.days[0].entries.len(), 1);
+
+    // Delete schedule & source.
+    timetable_repo::delete_schedule(db.conn(), &one_time[0].id).unwrap();
+    timetable_repo::delete_calendar_source(db.conn(), &source.id).unwrap();
+    assert!(timetable_repo::list_calendar_sources(db.conn())
+        .unwrap()
+        .is_empty());
 }

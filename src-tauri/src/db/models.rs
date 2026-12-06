@@ -452,3 +452,118 @@ pub struct CreateOneOffTaskInput {
     pub time: Option<String>,
     pub date: Option<String>,
 }
+
+// ---------------------------------------------------------------------------
+// Timetable Schedules & .ics Calendar Sources
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleRecord {
+    pub id: String,
+    pub roadmap_id: Option<String>,
+    pub roadmap_name: Option<String>,
+    pub title: String,
+    pub kind: String,
+    pub day_of_week: Option<i64>,
+    pub date: Option<String>,
+    pub start_time: String,
+    pub end_time: String,
+    pub color: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateScheduleInput {
+    pub title: String,
+    pub kind: String,
+    #[serde(default)]
+    pub days_of_week: Vec<i64>,
+    pub date: Option<String>,
+    pub start_time: String,
+    pub end_time: String,
+    pub roadmap_id: Option<String>,
+    pub color: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalendarSourceRecord {
+    pub id: String,
+    pub name: String,
+    pub source_kind: String,
+    pub ical_url: Option<String>,
+    pub color: String,
+    pub active: bool,
+    pub last_synced_at: Option<String>,
+    pub event_count: i64,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddIcsFileInput {
+    pub name: String,
+    pub raw_ics: String,
+    pub color: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddIcsUrlInput {
+    pub name: String,
+    pub ical_url: String,
+    pub color: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimetableIcsItem {
+    pub id: String,
+    pub uid: String,
+    pub source_id: String,
+    pub source_name: String,
+    pub color: String,
+    pub title: String,
+    pub description: Option<String>,
+    pub location: Option<String>,
+    pub is_all_day: bool,
+    pub start_time: String,
+    pub end_time: String,
+    pub date: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "itemType", rename_all = "camelCase")]
+pub enum TimetableDayEntry {
+    Schedule(NextUpScheduleItem),
+    OneOff(NextUpOneOffItem),
+    Ics(TimetableIcsItem),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimetableDayColumn {
+    pub date: String,
+    pub weekday_index: i64,
+    pub weekday_label: String,
+    pub day_number_label: String,
+    pub month_label: String,
+    pub is_today: bool,
+    pub entries: Vec<TimetableDayEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimetableWeekView {
+    pub week_offset: i64,
+    pub today_date: String,
+    pub range_label: String,
+    pub timezone: String,
+    pub time_format: String,
+    pub days: Vec<TimetableDayColumn>,
+    pub sources: Vec<CalendarSourceRecord>,
+}

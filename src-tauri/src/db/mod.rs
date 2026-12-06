@@ -9,6 +9,7 @@ pub mod roadmap_repo;
 pub mod session_repo;
 pub mod settings_repo;
 pub mod timer_repo;
+pub mod timetable_repo;
 pub mod today_repo;
 pub mod topic_repo;
 
@@ -19,6 +20,7 @@ use std::time::Duration;
 use chrono::Utc;
 use chrono_tz::Tz;
 use rusqlite::{params, Connection};
+use studynexus_core::calendar::CalendarError;
 use studynexus_core::parser::ParseError;
 use studynexus_core::streak::{parse_timezone, StreakError};
 use thiserror::Error;
@@ -52,6 +54,8 @@ pub enum DbError {
     CoreStreak(#[from] StreakError),
     #[error(transparent)]
     CoreParse(#[from] ParseError),
+    #[error(transparent)]
+    CoreCalendar(#[from] CalendarError),
     #[error("not found: {0}")]
     NotFound(String),
     #[error("validation error: {0}")]
