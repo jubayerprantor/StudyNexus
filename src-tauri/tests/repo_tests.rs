@@ -1,13 +1,14 @@
 use chrono::{DateTime, Utc};
 use serde_json::json;
+use studynexus_desktop_lib::db::backup_repo::ImportMode;
 use studynexus_desktop_lib::db::models::{
     AddResourceInput, CreateMilestoneInput, CreateOneOffTaskInput, CreateRoadmapInput,
     CreateScheduleInput, CreateSubjectInput, CreateTopicInput, LogSessionInput, NextUpEntry,
     RoadmapListFilter, SessionFilter, TimetableDayEntry, UpdateRoadmapInput, UpdateSettingsInput,
 };
 use studynexus_desktop_lib::db::{
-    roadmap_repo, session_repo, settings_repo, timetable_repo, today_repo, topic_repo, Database,
-    DbError,
+    backup_repo, roadmap_repo, session_repo, settings_repo, timetable_repo, today_repo,
+    topic_repo, Database, DbError,
 };
 
 #[test]
@@ -737,4 +738,97 @@ fn analytics_overview_builds_heatmap_and_roadmap_breakdown() {
     assert_eq!(analytics.roadmap_breakdown[0].total_minutes, 60);
     assert_eq!(analytics.roadmap_breakdown[0].completed_topics, 1);
     assert_eq!(analytics.roadmap_breakdown[0].total_topics, 2);
+}
+
+#[test]
+fn backup_export_restore_legacy_v3_import_and_markdown_export() {
+    let mut db = Database::open_in_memory().unwrap();
+    let now: DateTime<Utc> = "2026-12-05T18:00:00Z".parse().unwrap();
+
+    // Import a legacy v3.0 JSON backup.
+    let legacy_json = json!({
+        "version": "3.0",
+        "timestamp": "2026-12-01T00:00:00Z",
+        "data": {
+            "userSettings": {
+                "timezone": "America/New_York",
+                "timeFormat": "12h",
+                "defaultTimerStyle": "pomodoro",
+                "timerIncrement": 10,
+                "autoConsumeFreeze": true
+            },
+            "subjects": [{ "id": "sub-1", "name": "CS", "color": "#112233" }],
+            "trackers": [{
+                "id": "trk-1",
+                "name": "Rust Core",
+                "subjectId": "sub-1",
+                "color": "#3D6FB3",
+                "targetDays": 30,
+                "roadmap": [{
+                    "dayNumber": 1,
+                    "title": "Ownership",
+                    "objective": "Master borrowing",
+                    "topics": ["[x] Moves", "[ ] Lifetimes"],
+                    "durationDays": 7
+                }],
+                "resources": [{ "title": "Rust Book", "url": "https://doc.rust-lang.org/book/", "type": "book" }]
+            }],
+            "entries": [{
+                "id": "ent-1",
+                "trackerId": "trk-1",
+                "subjectId": "sub-1",
+                "duration": 50,
+                "data": { "title": "Borrow checker", "mode": "pomodoro" },
+                "createdAt": "2026-12-05T15:00:00Z"
+            }],
+            "timetable": {
+                "classSchedules": [{
+                    "className": "Systems Lecture",
+                    "dayOfWeek": 1,
+                    "startTime": "09:00",
+                    "endTime": "10:15",
+                    "trackerId": "trk-1"
+                }],
+                "oneOffTasks": [{ "title": "Read RFC", "date": "2026-12-06", "completed": false }]
+            }
+        }
+    })
+    .to_string();
+
+    let v3_summary =
+        backup_repo::import_backup_json(db.conn_mut(), &legacy_json, ImportMode::Merge, now)
+            .unwrap();
+    assert_eq!(v3_summary.format, "legacy-v3.0");
+    assert_eq!(v3_summary.roadmaps_imported, 1);
+    assert_eq!(v3_summary.topics_imported, 2);
+    assert_eq!(v3_summary.sessions_imported, 1);
+    assert_eq!(v3_summary.schedules_imported, 1);
+    assert_eq!(v3_summary.one_off_tasks_imported, 1);
+
+    let rms = roadmap_repo::list_roadmaps(db.conn(), RoadmapListFilter::All).unwrap();
+    assert_eq!(rms.len(), 1);
+    assert_eq!(rms[0].completed_topics, 1);
+    assert_eq!(rms[0].total_topics, 2);
+
+    // Export Markdown and ensure it parses cleanly.
+    let md = backup_repo::export_roadmap_markdown(db.conn(), &rms[0].id).unwrap();
+    assert!(md.contains("Ownership"));
+    assert!(md.contains("[x] Moves"));
+    let reparsed = studynexus_core::parser::parse_markdown_table(&md).unwrap();
+    assert_eq!(reparsed.len(), 1);
+    assert_eq!(reparsed[0].topics.len(), 2);
+
+    // Export desktop backup, restore into a fresh DB in Replace mode.
+    let exported = backup_repo::export_backup_json(db.conn(), now).unwrap();
+    let mut fresh = Database::open_in_memory().unwrap();
+    let restore_summary =
+        backup_repo::import_backup_json(fresh.conn_mut(), &exported, ImportMode::Replace, now)
+            .unwrap();
+    assert_eq!(restore_summary.format, backup_repo::DESKTOP_BACKUP_VERSION);
+    assert_eq!(restore_summary.roadmaps_imported, 1);
+    assert_eq!(restore_summary.sessions_imported, 1);
+    assert_eq!(
+        settings_repo::get_settings(fresh.conn()).unwrap().timezone,
+        "America/New_York"
+    );
 }

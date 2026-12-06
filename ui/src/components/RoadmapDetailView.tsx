@@ -162,6 +162,22 @@ export function RoadmapDetailView({
 
   const { roadmap, milestones, resources } = detail;
 
+  const handleExportMarkdown = async () => {
+    try {
+      const md = await api.exportRoadmapMarkdown(roadmap.id);
+      const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${roadmap.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "roadmap"}.md`;
+      a.click();
+      URL.revokeObjectURL(url);
+      onNotify(`Exported "${roadmap.name}" as Markdown.`);
+    } catch (err) {
+      onError(formatError(err));
+    }
+  };
+
   const handleTogglePin = async () => {
     try {
       await api.updateRoadmap(roadmap.id, { isPinned: !roadmap.isPinned });
@@ -425,6 +441,14 @@ export function RoadmapDetailView({
             onClick={() => setEditingDetails((v) => !v)}
           >
             {editingDetails ? "Close edit" : "Edit details"}
+          </button>
+
+          <button
+            type="button"
+            className="sn-btn"
+            onClick={() => void handleExportMarkdown()}
+          >
+            Export Markdown
           </button>
 
           {!roadmap.archivedAt && (

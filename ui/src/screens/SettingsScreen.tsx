@@ -1,6 +1,14 @@
-import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from "react";
 import { api } from "../api";
-import type { SettingsRecord, TimerMode } from "../types";
+import type { BackupImportSummary, SettingsRecord, TimerMode } from "../types";
 import { formatError } from "../utils/format";
 
 interface SettingsScreenProps {
@@ -66,6 +74,11 @@ export function SettingsScreen({
   const [yearlyGoalHours, setYearlyGoalHours] = useState(300);
   const [saving, setSaving] = useState(false);
 
+  const [importMode, setImportMode] = useState<"merge" | "replace">("merge");
+  const [busyBackup, setBusyBackup] = useState(false);
+  const [lastImport, setLastImport] = useState<BackupImportSummary | null>(null);
+  const backupInputRef = useRef<HTMLInputElement>(null);
+
   useEffect(() => {
     if (!settings) return;
     setName(settings.name ?? "");
@@ -103,6 +116,8 @@ export function SettingsScreen({
   const metricId = useId();
   const quoteTextId = useId();
   const quoteAuthorId = useId();
+  const importModeId = useId();
+  const importFileId = useId();
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -440,6 +455,121 @@ export function SettingsScreen({
           </button>
         </div>
       </form>
+
+      <section className="mt-10 pt-8 border-t border-[var(--border)] max-w-3xl">
+        <div className="mb-4">
+          <h2 className="sn-section-label">Backup &amp; import</h2>
+          <p className="text-[0.8125rem] text-[var(--muted)] mt-1">
+            Export a portable JSON snapshot of your SQLite database, or import a StudyNexus
+            Desktop backup or Legacy Web v3.0 JSON export.
+          </p>
+        </div>
+
+        <div className="border border-[var(--border)] bg-[var(--bg)] p-5 flex flex-col gap-5">
+          <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[var(--border)]">
+            <div>
+              <div className="text-[0.875rem] font-semibold">Export local database</div>
+              <div className="text-[0.75rem] text-[var(--muted)]">
+                Includes settings, roadmaps, milestones, topics, sessions, and schedules.
+              </div>
+            </div>
+            <button
+              type="button"
+              className="sn-btn"
+              disabled={busyBackup}
+              onClick={() => void handleExportBackup()}
+            >
+              {busyBackup ? "Working…" : "Export JSON backup"}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+            <div>
+              <label
+                htmlFor={importModeId}
+                className="block text-[0.75rem] text-[var(--muted)] mb-1"
+              >
+                Import mode
+              </label>
+              <select
+                id={importModeId}
+                className="sn-input"
+                value={importMode}
+                onChange={(e) => setImportMode(e.target.value as "merge" | "replace")}
+              >
+                <option value="merge">Merge with existing data</option>
+                <option value="replace">Replace all local data</option>
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor={importFileId}
+                className="block text-[0.75rem] text-[var(--muted)] mb-1"
+              >
+                Choose backup (.json)
+              </label>
+              <input
+                ref={backupInputRef}
+                id={importFileId}
+                type="file"
+                accept=".json,application/json"
+                className="sn-input py-2 text-[0.8125rem]"
+                disabled={busyBackup}
+                onChange={(e) => void handleImportBackup(e)}
+              />
+            </div>
+          </div>
+
+          {lastImport && (
+            <div className="text-[0.8125rem] text-[var(--muted)] border-t border-[var(--border)] pt-3 tabular-nums">
+              Imported ({lastImport.format}, {lastImport.mode}): {lastImport.roadmapsImported}{" "}
+              roadmaps, {lastImport.milestonesImported} milestones, {lastImport.topicsImported}{" "}
+              topics, {lastImport.sessionsImported} sessions, {lastImport.schedulesImported}{" "}
+              schedules, {lastImport.oneOffTasksImported} one-off tasks.
+            </div>
+          )}
+        </div>
+      </section>
     </section>
   );
+
+  async function handleExportBackup() {
+    try {
+      setBusyBackup(true);
+      const raw = await api.exportBackupJson();
+      const blob = new Blob([raw], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `studynexus-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      onNotify("Exported JSON backup.");
+    } catch (err) {
+      onError(formatError(err));
+    } finally {
+      setBusyBackup(false);
+    }
+  }
+
+  async function handleImportBackup(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      setBusyBackup(true);
+      const raw = await file.text();
+      const summary = await api.importBackupJson(raw, importMode);
+      setLastImport(summary);
+      if (backupInputRef.current) {
+        backupInputRef.current.value = "";
+      }
+      await onSaved();
+      onNotify(`Imported ${summary.roadmapsImported} roadmaps and ${summary.sessionsImported} sessions.`);
+    } catch (err) {
+      onError(formatError(err));
+    } finally {
+      setBusyBackup(false);
+    }
+  }
 }

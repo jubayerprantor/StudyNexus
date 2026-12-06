@@ -244,4 +244,8 @@ fn tauri_commands_end_to_end_ipc_harness() {
 
     let analytics = invoke_ipc(&webview, "get_analytics_overview", json!({})).unwrap();
     assert_eq!(analytics["heatmapDays"].as_array().unwrap().len(), 84);
+
+    let exported_json = invoke_ipc(&webview, "export_backup_json", json!({})).unwrap();
+    let exported_str = exported_json.as_str().unwrap();
+    assert!(exported_str.contains("studynexus-desktop-1.0"));
 }

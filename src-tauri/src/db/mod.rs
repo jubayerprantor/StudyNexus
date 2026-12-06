@@ -3,6 +3,7 @@
 //! This module intentionally imports zero Tauri types so all persistence logic
 //! can be exercised against an in-memory or temporary SQLite database.
 
+pub mod backup_repo;
 pub mod migrations;
 pub mod models;
 pub mod roadmap_repo;

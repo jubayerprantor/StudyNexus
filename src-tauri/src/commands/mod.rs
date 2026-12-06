@@ -1,5 +1,6 @@
 //! Tauri IPC command handlers for StudyNexus Desktop.
 
+pub mod backup;
 pub mod roadmaps;
 pub mod sessions;
 pub mod settings;
@@ -105,5 +106,8 @@ pub fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> 
         timetable::refresh_ics_source,
         timetable::toggle_calendar_source,
         timetable::delete_calendar_source,
+        backup::export_backup_json,
+        backup::import_backup_json,
+        backup::export_roadmap_markdown,
     ]
 }

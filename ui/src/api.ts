@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AnalyticsOverview,
+  BackupImportSummary,
   CalendarSourceRecord,
   MilestoneWithTopics,
   NextUpOneOffItem,
@@ -209,6 +210,12 @@ export const api = {
   openFloatWindow: () => invoke<void>("open_float_window"),
   closeFloatWindow: () => invoke<void>("close_float_window"),
   focusMainWindow: () => invoke<void>("focus_main_window"),
+
+  exportBackupJson: () => invoke<string>("export_backup_json"),
+  importBackupJson: (rawJson: string, mode: "merge" | "replace") =>
+    invoke<BackupImportSummary>("import_backup_json", { rawJson, mode }),
+  exportRoadmapMarkdown: (roadmapId: string) =>
+    invoke<string>("export_roadmap_markdown", { roadmapId }),
 
   onTimerState: (cb: (payload: TimerSyncPayload) => void): Promise<UnlistenFn> =>
     listen<TimerSyncPayload>("timer:state", (e) => cb(e.payload)),

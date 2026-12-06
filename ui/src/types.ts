@@ -346,6 +346,19 @@ export interface AnalyticsOverview {
   roadmapBreakdown: RoadmapAnalyticsRow[];
 }
 
+export interface BackupImportSummary {
+  format: string;
+  mode: string;
+  subjectsImported: number;
+  roadmapsImported: number;
+  milestonesImported: number;
+  topicsImported: number;
+  sessionsImported: number;
+  schedulesImported: number;
+  oneOffTasksImported: number;
+  calendarSourcesImported: number;
+}
+
 export interface CommandError {
   code: string;
   message: string;
