@@ -26,6 +26,26 @@ import type {
 
 export const api = {
   getSettings: () => invoke<SettingsRecord>("get_settings"),
+  updateSettings: (input: {
+    name?: string | null;
+    nickname?: string | null;
+    avatarPath?: string | null;
+    timezone?: string;
+    timeFormat?: "12h" | "24h";
+    defaultTimerStyle?: TimerMode;
+    focusDurationMins?: number;
+    breakDurationMins?: number;
+    strictFocus?: boolean;
+    timerIncrementMins?: number;
+    autoConsumeFreeze?: boolean;
+    autoStartPomodoro?: boolean;
+    showQuote?: boolean;
+    customQuoteText?: string | null;
+    customQuoteAuthor?: string | null;
+    dashboardMetric?: "topics" | "milestones";
+    dailyGoalMinutes?: number;
+    yearlyGoalHours?: number;
+  }) => invoke<SettingsRecord>("update_settings", { input }),
   getQuote: () => invoke<QuoteOutput | null>("get_quote"),
   getStats: () => invoke<OverallStats>("get_stats"),
   getAnalyticsOverview: () => invoke<AnalyticsOverview>("get_analytics_overview"),
@@ -118,8 +138,22 @@ export const api = {
   reorderTopics: (milestoneId: string, orderedIds: string[]) =>
     invoke<TopicRecord[]>("reorder_topics", { milestoneId, orderedIds }),
 
-  listSessions: (limit = 15) =>
-    invoke<SessionRecord[]>("list_sessions", { filter: { limit } }),
+  listSessions: (
+    filter:
+      | number
+      | {
+          roadmapId?: string | null;
+          fromDate?: string | null;
+          toDate?: string | null;
+          limit?: number;
+          offset?: number;
+        } = 15,
+  ) =>
+    invoke<SessionRecord[]>("list_sessions", {
+      filter: typeof filter === "number" ? { limit: filter } : filter,
+    }),
+  deleteSession: (sessionId: string) =>
+    invoke<void>("delete_session", { sessionId }),
 
   createOneOffTask: (title: string, time?: string | null, date?: string | null) =>
     invoke<NextUpOneOffItem>("create_one_off_task", {

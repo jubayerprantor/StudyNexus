@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { CommandPalette } from "./components/CommandPalette";
-import { ScreenPlaceholder } from "./components/ScreenPlaceholder";
 import { Sidebar } from "./components/Sidebar";
 import { AnalyticsScreen } from "./screens/AnalyticsScreen";
+import { LogsScreen } from "./screens/LogsScreen";
 import { RoadmapsScreen } from "./screens/RoadmapsScreen";
+import { SettingsScreen } from "./screens/SettingsScreen";
 import { TimetableScreen } from "./screens/TimetableScreen";
 import { TodayScreen } from "./screens/TodayScreen";
 import type {
@@ -403,20 +404,24 @@ export function App() {
         )}
 
         {screen === "logs" && (
-          <ScreenPlaceholder
-            title="Logs"
-            subtitle="Filterable session history and deletion will be built here."
-            stepHint="Step 4e"
-            onBackToToday={() => setScreen("today")}
+          <LogsScreen
+            roadmaps={roadmaps}
+            refreshSignal={(stats?.totalMinutes ?? 0) + roadmaps.length}
+            onDataChanged={refreshData}
+            onNotify={pushToast}
+            onError={setErrorBanner}
           />
         )}
 
         {screen === "settings" && (
-          <ScreenPlaceholder
-            title="Settings"
-            subtitle="Profile, timezone, daily/yearly goals, timer preferences, and quote configuration will be built here."
-            stepHint="Step 4e"
-            onBackToToday={() => setScreen("today")}
+          <SettingsScreen
+            settings={settings}
+            onSaved={async () => {
+              await refreshData();
+              syncTimerState(await api.timerGetState());
+            }}
+            onNotify={pushToast}
+            onError={setErrorBanner}
           />
         )}
       </main>
