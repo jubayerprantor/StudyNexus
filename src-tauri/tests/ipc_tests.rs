@@ -241,4 +241,7 @@ fn tauri_commands_end_to_end_ipc_harness() {
         json!({ "taskId": created_task["id"].as_str().unwrap() }),
     )
     .unwrap();
+
+    let analytics = invoke_ipc(&webview, "get_analytics_overview", json!({})).unwrap();
+    assert_eq!(analytics["heatmapDays"].as_array().unwrap().len(), 84);
 }

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  AnalyticsOverview,
   CalendarSourceRecord,
   MilestoneWithTopics,
   NextUpOneOffItem,
@@ -27,6 +28,7 @@ export const api = {
   getSettings: () => invoke<SettingsRecord>("get_settings"),
   getQuote: () => invoke<QuoteOutput | null>("get_quote"),
   getStats: () => invoke<OverallStats>("get_stats"),
+  getAnalyticsOverview: () => invoke<AnalyticsOverview>("get_analytics_overview"),
   getTodayOverview: () => invoke<TodayOverview>("get_today_overview"),
   listRoadmaps: (filter: "active" | "archived" | "all" = "active") =>
     invoke<RoadmapSummary[]>("list_roadmaps", { filter }),

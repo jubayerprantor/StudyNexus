@@ -680,3 +680,61 @@ END:VCALENDAR\r\n";
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn analytics_overview_builds_heatmap_and_roadmap_breakdown() {
+    let mut db = Database::open_in_memory().unwrap();
+    let patch: UpdateSettingsInput =
+        serde_json::from_value(json!({ "timezone": "UTC", "dailyGoalMinutes": 60 })).unwrap();
+    settings_repo::update_settings(db.conn(), patch).unwrap();
+
+    let now: DateTime<Utc> = "2026-12-05T18:00:00Z".parse().unwrap();
+    let rm = roadmap_repo::create_roadmap(
+        db.conn_mut(),
+        serde_json::from_value(json!({
+            "name": "Systems",
+            "color": "#3D6FB3",
+            "milestones": [{
+                "title": "Week 1",
+                "topics": [
+                    { "title": "Sockets", "done": true },
+                    { "title": "Epoll", "done": false }
+                ]
+            }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    session_repo::log_session(
+        db.conn_mut(),
+        LogSessionInput {
+            roadmap_id: Some(rm.roadmap.id.clone()),
+            subject_id: None,
+            topic_id: None,
+            title: "Sockets lab".into(),
+            mode: Some("focus".into()),
+            duration_minutes: 60,
+            interruptions: 0,
+            notes: None,
+            occurred_at: Some(now),
+        },
+    )
+    .unwrap();
+
+    let analytics = session_repo::get_analytics_overview(db.conn(), now).unwrap();
+    assert_eq!(analytics.heatmap_days.len(), 84);
+    assert_eq!(analytics.active_days_last_30, 1);
+    let today_cell = analytics
+        .heatmap_days
+        .iter()
+        .find(|d| d.date == "2026-12-05")
+        .unwrap();
+    assert_eq!(today_cell.minutes, 60);
+    assert_eq!(today_cell.level, 4);
+    assert_eq!(analytics.roadmap_breakdown.len(), 1);
+    assert_eq!(analytics.roadmap_breakdown[0].name, "Systems");
+    assert_eq!(analytics.roadmap_breakdown[0].total_minutes, 60);
+    assert_eq!(analytics.roadmap_breakdown[0].completed_topics, 1);
+    assert_eq!(analytics.roadmap_breakdown[0].total_topics, 2);
+}

@@ -3,6 +3,7 @@ import { api } from "./api";
 import { CommandPalette } from "./components/CommandPalette";
 import { ScreenPlaceholder } from "./components/ScreenPlaceholder";
 import { Sidebar } from "./components/Sidebar";
+import { AnalyticsScreen } from "./screens/AnalyticsScreen";
 import { RoadmapsScreen } from "./screens/RoadmapsScreen";
 import { TimetableScreen } from "./screens/TimetableScreen";
 import { TodayScreen } from "./screens/TodayScreen";
@@ -391,11 +392,13 @@ export function App() {
         )}
 
         {screen === "analytics" && (
-          <ScreenPlaceholder
-            title="Analytics"
-            subtitle="Study heatmap, per-roadmap time breakdown, and goal progress will be built here."
-            stepHint="Step 4d"
-            onBackToToday={() => setScreen("today")}
+          <AnalyticsScreen
+            refreshSignal={(stats?.totalMinutes ?? 0) + (stats?.allTimeCompletedTopics ?? 0)}
+            onOpenRoadmap={(id) => {
+              setSelectedRoadmapId(id);
+              setScreen("roadmaps");
+            }}
+            onError={setErrorBanner}
           />
         )}
 

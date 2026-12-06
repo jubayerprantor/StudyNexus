@@ -5,10 +5,19 @@
 
   /* Surfaces & Ink */
   --bg: #FAFAF8;
+  --bg-subtle: #F6F5F1;
   --bg-hover: #F3F2EE;
   --bg-active: #ECEBE5;
   --ink: #1A1A18;
   --muted: #5F5F5A;
+  --muted-soft: #8A8983;
+
+  /* Neutral Heatmap Steps */
+  --heat-0: #F1F0EB;
+  --heat-1: #D9D8D2;
+  --heat-2: #A9A8A1;
+  --heat-3: #6C6C66;
+  --heat-4: #1A1A18;
 
   /* Hairline Borders */
   --border: #E4E3DD;
@@ -729,6 +738,94 @@ dialog.sn-cmd-dialog::backdrop {
   }
 
   .sn-tt-col {
+    border-block-end: 1px solid var(--border);
+  }
+}
+
+/* Analytics */
+.sn-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--border);
+  background-color: var(--bg);
+}
+
+.sn-kpi-cell {
+  padding: 1rem 1.25rem;
+  border-inline-end: 1px solid var(--border);
+}
+
+.sn-kpi-cell:last-child {
+  border-inline-end: 0;
+}
+
+.sn-heatmap-grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(7, 14px);
+  gap: 3px;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  background-color: var(--bg);
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+
+.sn-heat-cell {
+  inline-size: 14px;
+  block-size: 14px;
+  background-color: var(--heat-0);
+}
+
+.sn-heat-cell[data-level="1"] { background-color: var(--heat-1); }
+.sn-heat-cell[data-level="2"] { background-color: var(--heat-2); }
+.sn-heat-cell[data-level="3"] { background-color: var(--heat-3); }
+.sn-heat-cell[data-level="4"] { background-color: var(--heat-4); }
+.sn-heat-cell[data-future="true"] {
+  background-color: transparent;
+  border: 1px dashed var(--border);
+}
+
+.sn-meter {
+  block-size: 8px;
+  inline-size: 100%;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-subtle);
+}
+
+.sn-meter-fill {
+  block-size: 100%;
+  background-color: var(--ink);
+}
+
+.sn-data-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+}
+
+.sn-data-table th,
+.sn-data-table td {
+  text-align: start;
+  padding: 0.75rem 0.625rem;
+  border-block-end: 1px solid var(--border);
+  font-size: 0.875rem;
+}
+
+.sn-data-table th {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+@media (max-width: 960px) {
+  .sn-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .sn-kpi-cell {
     border-block-end: 1px solid var(--border);
   }
 }

@@ -337,6 +337,42 @@ pub struct OverallStats {
     pub yearly_goal_hours: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeatmapDay {
+    pub date: String,
+    pub minutes: i64,
+    pub session_count: i64,
+    pub level: u8,
+    pub is_future: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoadmapAnalyticsRow {
+    pub roadmap_id: Option<String>,
+    pub name: String,
+    pub color: Option<String>,
+    pub status: String,
+    pub total_minutes: i64,
+    pub session_count: i64,
+    pub completed_topics: i64,
+    pub total_topics: i64,
+    pub target_days: i64,
+    pub pace_label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnalyticsOverview {
+    pub stats: OverallStats,
+    pub today_date: String,
+    pub consistency_percent: i64,
+    pub active_days_last_30: i64,
+    pub heatmap_days: Vec<HeatmapDay>,
+    pub roadmap_breakdown: Vec<RoadmapAnalyticsRow>,
+}
+
 // ---------------------------------------------------------------------------
 // Timer Checkpoints
 // ---------------------------------------------------------------------------

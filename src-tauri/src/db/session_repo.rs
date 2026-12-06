@@ -1,13 +1,18 @@
 //! Repository for study sessions, freeze-event recording, and derived stats.
 
-use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use std::collections::HashMap;
+
+use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use rusqlite::{params, types::Value, Connection, OptionalExtension, Row};
 use studynexus_core::streak::{
     derive_stats, local_date_in_tz, parse_timezone, plan_freeze_for_new_session, FreezeEventRecord,
     SessionDayRecord,
 };
 
-use super::models::{LogSessionInput, OverallStats, SessionFilter, SessionRecord};
+use super::models::{
+    AnalyticsOverview, HeatmapDay, LogSessionInput, OverallStats, RoadmapAnalyticsRow,
+    SessionFilter, SessionRecord,
+};
 use super::settings_repo::get_settings;
 use super::{
     new_id, now_utc_rfc3339, promote_roadmap_if_inactive, validate_timer_style, DbError,
@@ -345,6 +350,244 @@ pub fn get_stats(conn: &Connection, now_utc: DateTime<Utc>) -> Result<OverallSta
         daily_goal_minutes: settings.daily_goal_minutes,
         yearly_goal_hours: settings.yearly_goal_hours,
     })
+}
+
+/// Builds the 12-week activity heatmap, 30-day consistency, and per-roadmap breakdown
+/// resolved in `settings.timezone`.
+pub fn get_analytics_overview(
+    conn: &Connection,
+    now_utc: DateTime<Utc>,
+) -> Result<AnalyticsOverview, DbError> {
+    let settings = get_settings(conn)?;
+    let tz = parse_timezone(&settings.timezone)?;
+    let today = local_date_in_tz(now_utc, tz);
+    let stats = get_stats(conn, now_utc)?;
+
+    // Align the 12-week (84-day) Sun..Sat grid so the final column ends on the Saturday of `today`'s week.
+    let days_from_sun = i64::from(today.weekday().num_days_from_sunday());
+    let current_week_sun = today - Duration::days(days_from_sun);
+    let grid_start = current_week_sun - Duration::weeks(11);
+    let grid_end = current_week_sun + Duration::days(6);
+
+    let last_30_start = today - Duration::days(29);
+    let query_start = grid_start.min(last_30_start);
+    let query_start_str = query_start.format("%Y-%m-%d").to_string();
+    let today_str = today.format("%Y-%m-%d").to_string();
+
+    let mut day_stmt = conn.prepare(
+        "SELECT local_date, COALESCE(SUM(duration_minutes), 0), COUNT(*)
+         FROM session
+         WHERE local_date >= ?1 AND local_date <= ?2
+         GROUP BY local_date",
+    )?;
+    let day_rows = day_stmt
+        .query_map(params![query_start_str, today_str], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut totals_by_date: HashMap<String, (i64, i64)> = HashMap::new();
+    for (d, mins, cnt) in day_rows {
+        totals_by_date.insert(d, (mins, cnt));
+    }
+
+    let mut active_days_last_30 = 0_i64;
+    for offset in 0..30_i64 {
+        let d = (last_30_start + Duration::days(offset))
+            .format("%Y-%m-%d")
+            .to_string();
+        if totals_by_date.get(&d).is_some_and(|(m, _)| *m > 0) {
+            active_days_last_30 += 1;
+        }
+    }
+    let consistency_percent = ((active_days_last_30 * 100) + 15) / 30;
+
+    let goal = settings.daily_goal_minutes.max(15);
+    let mut heatmap_days = Vec::with_capacity(84);
+    let mut cursor = grid_start;
+    while cursor <= grid_end {
+        let date_str = cursor.format("%Y-%m-%d").to_string();
+        let is_future = cursor > today;
+        let (minutes, session_count) = if is_future {
+            (0, 0)
+        } else {
+            totals_by_date.get(&date_str).copied().unwrap_or((0, 0))
+        };
+        let level = heat_level(minutes, goal);
+        heatmap_days.push(HeatmapDay {
+            date: date_str,
+            minutes,
+            session_count,
+            level,
+            is_future,
+        });
+        cursor += Duration::days(1);
+    }
+
+    // Per-roadmap breakdown (non-archived roadmaps + unlinked personal bucket if sessions exist).
+    let mut rm_stmt = conn.prepare(
+        "SELECT r.id, r.name, r.color, r.status, r.target_days, r.created_at,
+                COALESCE(sess.total_mins, 0), COALESCE(sess.sess_cnt, 0),
+                COALESCE(top.done_cnt, 0), COALESCE(top.total_cnt, 0)
+         FROM roadmap r
+         LEFT JOIN (
+             SELECT roadmap_id, SUM(duration_minutes) AS total_mins, COUNT(*) AS sess_cnt
+             FROM session
+             GROUP BY roadmap_id
+         ) sess ON sess.roadmap_id = r.id
+         LEFT JOIN (
+             SELECT m.roadmap_id,
+                    SUM(CASE WHEN t.done = 1 THEN 1 ELSE 0 END) AS done_cnt,
+                    COUNT(t.id) AS total_cnt
+             FROM milestone m
+             LEFT JOIN topic t ON t.milestone_id = m.id
+             GROUP BY m.roadmap_id
+         ) top ON top.roadmap_id = r.id
+         WHERE r.archived_at IS NULL
+         ORDER BY COALESCE(sess.total_mins, 0) DESC, r.is_pinned DESC, r.updated_at DESC",
+    )?;
+
+    let mut roadmap_breakdown = rm_stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, i64>(6)?,
+                row.get::<_, i64>(7)?,
+                row.get::<_, i64>(8)?,
+                row.get::<_, i64>(9)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .map(
+            |(
+                id,
+                name,
+                color,
+                status,
+                target_days,
+                created_at,
+                total_minutes,
+                session_count,
+                completed_topics,
+                total_topics,
+            )| {
+                let pace_label = compute_pace_label(
+                    &status,
+                    &created_at,
+                    target_days,
+                    completed_topics,
+                    total_topics,
+                    today,
+                    tz,
+                );
+                RoadmapAnalyticsRow {
+                    roadmap_id: Some(id),
+                    name,
+                    color: Some(color),
+                    status,
+                    total_minutes,
+                    session_count,
+                    completed_topics,
+                    total_topics,
+                    target_days,
+                    pace_label,
+                }
+            },
+        )
+        .collect::<Vec<_>>();
+
+    let (unlinked_mins, unlinked_cnt): (i64, i64) = conn.query_row(
+        "SELECT COALESCE(SUM(duration_minutes), 0), COUNT(*)
+         FROM session
+         WHERE roadmap_id IS NULL",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if unlinked_cnt > 0 {
+        roadmap_breakdown.push(RoadmapAnalyticsRow {
+            roadmap_id: None,
+            name: "Personal / Unlinked".to_string(),
+            color: None,
+            status: "active".to_string(),
+            total_minutes: unlinked_mins,
+            session_count: unlinked_cnt,
+            completed_topics: 0,
+            total_topics: 0,
+            target_days: 0,
+            pace_label: "—".to_string(),
+        });
+    }
+
+    Ok(AnalyticsOverview {
+        stats,
+        today_date: today_str,
+        consistency_percent,
+        active_days_last_30,
+        heatmap_days,
+        roadmap_breakdown,
+    })
+}
+
+fn heat_level(minutes: i64, daily_goal_minutes: i64) -> u8 {
+    if minutes <= 0 {
+        0
+    } else if minutes < (daily_goal_minutes / 3).max(1) {
+        1
+    } else if minutes < ((daily_goal_minutes * 2) / 3).max(2) {
+        2
+    } else if minutes < daily_goal_minutes {
+        3
+    } else {
+        4
+    }
+}
+
+fn compute_pace_label(
+    status: &str,
+    created_at_rfc3339: &str,
+    target_days: i64,
+    completed_topics: i64,
+    total_topics: i64,
+    today: NaiveDate,
+    tz: chrono_tz::Tz,
+) -> String {
+    if total_topics > 0 && completed_topics >= total_topics {
+        return "Completed".to_string();
+    }
+    match status {
+        "completed" => return "Completed".to_string(),
+        "planned" => return "Planned".to_string(),
+        "paused" => return "Paused".to_string(),
+        _ => {}
+    }
+
+    let start_date = DateTime::parse_from_rfc3339(created_at_rfc3339)
+        .map(|dt| local_date_in_tz(dt.with_timezone(&Utc), tz))
+        .unwrap_or(today);
+    let elapsed_days = (today - start_date).num_days().max(0) + 1;
+    let target = target_days.max(1);
+    let expected_ratio = (elapsed_days as f64 / target as f64).min(1.0);
+    let actual_ratio = if total_topics > 0 {
+        completed_topics as f64 / total_topics as f64
+    } else {
+        1.0
+    };
+
+    if total_topics > 0 && actual_ratio + 0.1 < expected_ratio {
+        "Behind pace".to_string()
+    } else {
+        "On pace".to_string()
+    }
 }
 
 fn parse_iso_date(raw: &str) -> Result<NaiveDate, DbError> {

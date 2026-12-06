@@ -316,6 +316,36 @@ export interface TimetableWeekView {
   sources: CalendarSourceRecord[];
 }
 
+export interface HeatmapDay {
+  date: string;
+  minutes: number;
+  sessionCount: number;
+  level: 0 | 1 | 2 | 3 | 4;
+  isFuture: boolean;
+}
+
+export interface RoadmapAnalyticsRow {
+  roadmapId: string | null;
+  name: string;
+  color: string | null;
+  status: string;
+  totalMinutes: number;
+  sessionCount: number;
+  completedTopics: number;
+  totalTopics: number;
+  targetDays: number;
+  paceLabel: string;
+}
+
+export interface AnalyticsOverview {
+  stats: OverallStats;
+  todayDate: string;
+  consistencyPercent: number;
+  activeDaysLast30: number;
+  heatmapDays: HeatmapDay[];
+  roadmapBreakdown: RoadmapAnalyticsRow[];
+}
+
 export interface CommandError {
   code: string;
   message: string;

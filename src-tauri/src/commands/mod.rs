@@ -78,6 +78,7 @@ pub fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> 
         sessions::list_sessions,
         sessions::delete_session,
         sessions::get_stats,
+        sessions::get_analytics_overview,
         timer::timer_get_state,
         timer::timer_start,
         timer::timer_pause,

@@ -3,7 +3,9 @@
 use chrono::Utc;
 use tauri::State;
 
-use crate::db::models::{LogSessionInput, OverallStats, SessionFilter, SessionRecord};
+use crate::db::models::{
+    AnalyticsOverview, LogSessionInput, OverallStats, SessionFilter, SessionRecord,
+};
 use crate::db::session_repo;
 use crate::state::AppState;
 
@@ -40,4 +42,12 @@ pub fn delete_session(state: State<'_, AppState>, session_id: String) -> Result<
 pub fn get_stats(state: State<'_, AppState>) -> Result<OverallStats, CommandError> {
     let db = state.lock_db()?;
     Ok(session_repo::get_stats(db.conn(), Utc::now())?)
+}
+
+#[tauri::command]
+pub fn get_analytics_overview(
+    state: State<'_, AppState>,
+) -> Result<AnalyticsOverview, CommandError> {
+    let db = state.lock_db()?;
+    Ok(session_repo::get_analytics_overview(db.conn(), Utc::now())?)
 }
