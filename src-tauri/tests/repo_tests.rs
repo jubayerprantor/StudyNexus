@@ -1,0 +1,405 @@
+use chrono::{DateTime, Utc};
+use serde_json::json;
+use studynexus_desktop_lib::db::models::{
+    AddResourceInput, CreateMilestoneInput, CreateRoadmapInput, CreateSubjectInput,
+    CreateTopicInput, LogSessionInput, RoadmapListFilter, SessionFilter, UpdateRoadmapInput,
+    UpdateSettingsInput,
+};
+use studynexus_desktop_lib::db::{roadmap_repo, session_repo, settings_repo, topic_repo, Database, DbError};
+
+#[test]
+fn settings_update_and_quote_resolution() {
+    let db = Database::open_in_memory().unwrap();
+    let initial = settings_repo::get_settings(db.conn()).unwrap();
+    assert_eq!(initial.timezone, "UTC");
+    assert!(initial.show_quote);
+
+    let patch: UpdateSettingsInput = serde_json::from_value(json!({
+        "timezone": "America/Chicago",
+        "nickname": "Prantor",
+        "dailyGoalMinutes": 90,
+        "customQuoteText": "Ship small steps daily.",
+        "customQuoteAuthor": "Owner"
+    }))
+    .unwrap();
+    let updated = settings_repo::update_settings(db.conn(), patch).unwrap();
+    assert_eq!(updated.timezone, "America/Chicago");
+    assert_eq!(updated.nickname.as_deref(), Some("Prantor"));
+    assert_eq!(updated.daily_goal_minutes, 90);
+
+    let now: DateTime<Utc> = "2026-06-01T15:00:00Z".parse().unwrap();
+    let custom_q = settings_repo::get_daily_quote(db.conn(), now).unwrap().unwrap();
+    assert!(custom_q.is_custom);
+    assert_eq!(custom_q.text, "Ship small steps daily.");
+    assert_eq!(custom_q.author, "Owner");
+
+    // Clearing custom quote reverts to bundled 12-quote list.
+    let clear_patch: UpdateSettingsInput = serde_json::from_value(json!({
+        "customQuoteText": null,
+        "customQuoteAuthor": null
+    }))
+    .unwrap();
+    settings_repo::update_settings(db.conn(), clear_patch).unwrap();
+    let bundled_q = settings_repo::get_daily_quote(db.conn(), now).unwrap().unwrap();
+    assert!(!bundled_q.is_custom);
+    assert!(!bundled_q.text.is_empty());
+
+    // Invalid timezone fails cleanly.
+    let bad = settings_repo::update_settings(
+        db.conn(),
+        UpdateSettingsInput {
+            timezone: Some("Mars/Olympus".into()),
+            ..Default::default()
+        },
+    );
+    assert!(matches!(bad, Err(DbError::CoreStreak(_))));
+}
+
+#[test]
+fn roadmap_markdown_create_archive_restore_and_permanent_delete() {
+    let mut db = Database::open_in_memory().unwrap();
+    let subj = roadmap_repo::create_subject(
+        db.conn(),
+        CreateSubjectInput {
+            name: "Computer Science".into(),
+            color: Some("#2e8b84".into()),
+            icon: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(subj.color, "#2E8B84");
+
+    // Non-curated swatch is rejected.
+    let bad_color = roadmap_repo::create_roadmap(
+        db.conn_mut(),
+        CreateRoadmapInput {
+            subject_id: None,
+            name: "Invalid Swatch".into(),
+            description: None,
+            color: Some("#FF00FF".into()),
+            icon: None,
+            status: None,
+            target_days: None,
+            default_timer_style: None,
+            scratchpad: None,
+            is_pinned: false,
+            milestones: vec![],
+            markdown: None,
+        },
+    );
+    assert!(matches!(bad_color, Err(DbError::Validation(_))));
+
+    let detail = roadmap_repo::create_roadmap(
+        db.conn_mut(),
+        CreateRoadmapInput {
+            subject_id: Some(subj.id.clone()),
+            name: "Rust Systems".into(),
+            description: Some("Core systems track".into()),
+            color: Some("#3d6fb3".into()),
+            icon: None,
+            status: Some("active".into()),
+            target_days: Some(30),
+            default_timer_style: Some("pomodoro".into()),
+            scratchpad: Some("Notes".into()),
+            is_pinned: true,
+            milestones: vec![],
+            markdown: Some(
+                "| Day | Milestone | Objective | Topics | Duration |\n| --- | --- | --- | --- | --- |\n| 1 | Ownership | Memory safety | [x] Moves\\n[x] Borrows | 4 |\n| 2 | Async | Futures | [ ] Pinning\\n[ ] Tokio | 6 |".into(),
+            ),
+        },
+    )
+    .unwrap();
+
+    assert_eq!(detail.roadmap.color, "#3D6FB3");
+    assert_eq!(detail.milestones.len(), 2);
+    assert_eq!(detail.milestones[0].status, "completed");
+    assert_eq!(detail.milestones[1].status, "pending");
+    assert_eq!(detail.roadmap.completed_topics, 2);
+    assert_eq!(detail.roadmap.total_topics, 4);
+
+    // Log a session against this roadmap.
+    session_repo::log_session(
+        db.conn_mut(),
+        LogSessionInput {
+            roadmap_id: Some(detail.roadmap.id.clone()),
+            subject_id: None,
+            topic_id: Some(detail.milestones[1].topics[0].id.clone()),
+            title: "Async study".into(),
+            mode: None,
+            duration_minutes: 40,
+            interruptions: 0,
+            notes: None,
+            occurred_at: Some("2026-06-01T14:00:00Z".parse().unwrap()),
+        },
+    )
+    .unwrap();
+
+    // Archiving hides from Active, shows in Archived, and preserves all-time topic/milestone counts.
+    let archived = roadmap_repo::archive_roadmap(db.conn(), &detail.roadmap.id).unwrap();
+    assert!(archived.archived_at.is_some());
+    assert!(!archived.is_pinned);
+    assert!(roadmap_repo::list_roadmaps(db.conn(), RoadmapListFilter::Active)
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        roadmap_repo::list_roadmaps(db.conn(), RoadmapListFilter::Archived)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let stats_archived =
+        session_repo::get_stats(db.conn(), "2026-06-01T16:00:00Z".parse().unwrap()).unwrap();
+    assert_eq!(stats_archived.all_time_completed_topics, 2);
+    assert_eq!(stats_archived.all_time_completed_milestones, 1);
+    assert_eq!(stats_archived.total_minutes, 40);
+
+    // Restore brings it back to Active.
+    roadmap_repo::restore_roadmap(db.conn(), &detail.roadmap.id).unwrap();
+    assert_eq!(
+        roadmap_repo::list_roadmaps(db.conn(), RoadmapListFilter::Active)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Permanent delete removes roadmap/milestones/topics while keeping session minutes intact.
+    roadmap_repo::delete_roadmap_permanently(db.conn(), &detail.roadmap.id).unwrap();
+    let stats_deleted =
+        session_repo::get_stats(db.conn(), "2026-06-01T16:00:00Z".parse().unwrap()).unwrap();
+    assert_eq!(stats_deleted.all_time_completed_topics, 0);
+    assert_eq!(stats_deleted.all_time_completed_milestones, 0);
+    assert_eq!(stats_deleted.total_minutes, 40);
+
+    let sessions = session_repo::list_sessions(db.conn(), SessionFilter::default()).unwrap();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].roadmap_id, None);
+    assert_eq!(sessions[0].topic_id, None);
+}
+
+#[test]
+fn topic_toggles_roll_up_milestone_status_and_promote_planned_roadmap() {
+    let mut db = Database::open_in_memory().unwrap();
+    let detail = roadmap_repo::create_roadmap(
+        db.conn_mut(),
+        CreateRoadmapInput {
+            subject_id: None,
+            name: "Algorithms".into(),
+            description: None,
+            color: None,
+            icon: None,
+            status: Some("planned".into()),
+            target_days: None,
+            default_timer_style: None,
+            scratchpad: None,
+            is_pinned: false,
+            milestones: vec![CreateMilestoneInput {
+                day_number: Some(1),
+                title: "Graphs".into(),
+                objective: None,
+                duration_days: Some(5),
+                topics: vec![
+                    CreateTopicInput { title: "BFS".into(), done: false },
+                    CreateTopicInput { title: "DFS".into(), done: false },
+                ],
+            }],
+            markdown: None,
+        },
+    )
+    .unwrap();
+
+    let ms_id = &detail.milestones[0].id;
+    let t1 = &detail.milestones[0].topics[0].id;
+    let t2 = &detail.milestones[0].topics[1].id;
+
+    let res1 = topic_repo::toggle_topic(db.conn_mut(), t1, true).unwrap();
+    assert_eq!(res1.milestone_status, "partial");
+    assert!(res1.milestone_completed_at.is_none());
+    assert_eq!(
+        roadmap_repo::get_roadmap(db.conn(), &detail.roadmap.id)
+            .unwrap()
+            .roadmap
+            .status,
+        "active"
+    );
+
+    let res2 = topic_repo::toggle_topic(db.conn_mut(), t2, true).unwrap();
+    assert_eq!(res2.milestone_status, "completed");
+    assert!(res2.milestone_completed_at.is_some());
+
+    // Adding an unchecked topic reopens milestone to partial.
+    let t3 = topic_repo::add_topic(db.conn_mut(), ms_id, "Dijkstra").unwrap();
+    assert_eq!(
+        roadmap_repo::get_roadmap(db.conn(), &detail.roadmap.id)
+            .unwrap()
+            .milestones[0]
+            .status,
+        "partial"
+    );
+
+    // Reorder topics cleanly.
+    let reordered = topic_repo::reorder_topics(
+        db.conn_mut(),
+        ms_id,
+        &[t3.id.clone(), t1.clone(), t2.clone()],
+    )
+    .unwrap();
+    assert_eq!(reordered.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), vec!["Dijkstra", "BFS", "DFS"]);
+
+    topic_repo::delete_topic(db.conn_mut(), &t3.id).unwrap();
+    assert_eq!(
+        roadmap_repo::get_roadmap(db.conn(), &detail.roadmap.id)
+            .unwrap()
+            .milestones[0]
+            .status,
+        "completed"
+    );
+}
+
+#[test]
+fn milestone_reordering_resources_and_roadmap_updates() {
+    let mut db = Database::open_in_memory().unwrap();
+    let detail = roadmap_repo::create_roadmap(
+        db.conn_mut(),
+        CreateRoadmapInput {
+            subject_id: None,
+            name: "Linear Algebra".into(),
+            description: None,
+            color: Some("#7A5BB0".into()),
+            icon: None,
+            status: None,
+            target_days: None,
+            default_timer_style: None,
+            scratchpad: None,
+            is_pinned: false,
+            milestones: vec![
+                CreateMilestoneInput {
+                    day_number: Some(1),
+                    title: "Vectors".into(),
+                    objective: None,
+                    duration_days: None,
+                    topics: vec![],
+                },
+                CreateMilestoneInput {
+                    day_number: Some(2),
+                    title: "Eigenvalues".into(),
+                    objective: None,
+                    duration_days: None,
+                    topics: vec![],
+                },
+            ],
+            markdown: None,
+        },
+    )
+    .unwrap();
+
+    let reversed = roadmap_repo::reorder_milestones(
+        db.conn_mut(),
+        &detail.roadmap.id,
+        &[detail.milestones[1].id.clone(), detail.milestones[0].id.clone()],
+    )
+    .unwrap();
+    assert_eq!(reversed[0].title, "Eigenvalues");
+    assert_eq!(reversed[0].day_number, 1);
+    assert_eq!(reversed[1].title, "Vectors");
+    assert_eq!(reversed[1].day_number, 2);
+
+    let res = roadmap_repo::add_resource(
+        db.conn(),
+        AddResourceInput {
+            roadmap_id: detail.roadmap.id.clone(),
+            title: "3Blue1Brown".into(),
+            url: "https://example.com".into(),
+            resource_type: "video".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        roadmap_repo::get_roadmap(db.conn(), &detail.roadmap.id)
+            .unwrap()
+            .resources
+            .len(),
+        1
+    );
+    roadmap_repo::delete_resource(db.conn(), &res.id).unwrap();
+
+    let updated = roadmap_repo::update_roadmap(
+        db.conn(),
+        &detail.roadmap.id,
+        UpdateRoadmapInput {
+            is_pinned: Some(true),
+            scratchpad: Some(Some("Review basis changes".into())),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(updated.roadmap.is_pinned);
+    assert_eq!(updated.roadmap.scratchpad.as_deref(), Some("Review basis changes"));
+}
+
+#[test]
+fn session_logging_consumes_freezes_and_deletion_refunds_orphaned_freeze() {
+    let mut db = Database::open_in_memory().unwrap();
+    settings_repo::update_settings(
+        db.conn(),
+        UpdateSettingsInput {
+            timezone: Some("America/Chicago".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    // 2026-01-01 18:00 UTC = 2026-01-01 12:00 CST
+    session_repo::log_session(
+        db.conn_mut(),
+        LogSessionInput {
+            roadmap_id: None,
+            subject_id: None,
+            topic_id: None,
+            title: "Day 1".into(),
+            mode: Some("focus".into()),
+            duration_minutes: 30,
+            interruptions: 0,
+            notes: None,
+            occurred_at: Some("2026-01-01T18:00:00Z".parse().unwrap()),
+        },
+    )
+    .unwrap();
+
+    // 2026-01-03 18:00 UTC (gap 2) -> consumes 1 freeze
+    let s2 = session_repo::log_session(
+        db.conn_mut(),
+        LogSessionInput {
+            roadmap_id: None,
+            subject_id: None,
+            topic_id: None,
+            title: "Day 3".into(),
+            mode: Some("focus".into()),
+            duration_minutes: 45,
+            interruptions: 1,
+            notes: None,
+            occurred_at: Some("2026-01-03T18:00:00Z".parse().unwrap()),
+        },
+    )
+    .unwrap();
+    assert_eq!(s2.local_date, "2026-01-03");
+
+    let stats = session_repo::get_stats(db.conn(), "2026-01-03T20:00:00Z".parse().unwrap()).unwrap();
+    assert_eq!(stats.total_minutes, 75);
+    assert_eq!(stats.active_streak, 2);
+    assert_eq!(stats.freezes_remaining_in_month, 2);
+
+    // Deleting the sole session on 2026-01-03 refunds that day's freeze and recomputes totals.
+    session_repo::delete_session(db.conn_mut(), &s2.id).unwrap();
+    let after_del =
+        session_repo::get_stats(db.conn(), "2026-01-02T20:00:00Z".parse().unwrap()).unwrap();
+    assert_eq!(after_del.total_minutes, 30);
+    assert_eq!(after_del.active_streak, 1);
+    assert_eq!(after_del.display_streak, 1);
+    assert_eq!(after_del.freezes_remaining_in_month, 3);
+
+    // After 5+ days gap, display streak drops to 0.
+    let expired =
+        session_repo::get_stats(db.conn(), "2026-01-08T18:00:00Z".parse().unwrap()).unwrap();
+    assert_eq!(expired.display_streak, 0);
+}

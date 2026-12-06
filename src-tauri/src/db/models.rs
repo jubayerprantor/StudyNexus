@@ -1,0 +1,338 @@
+//! Serialized DTOs and repository inputs for StudyNexus persistence.
+//!
+//! Kept free of any Tauri runtime dependency so repositories remain unit-testable
+//! against in-memory SQLite databases.
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Deserializer, Serialize};
+
+/// Deserializes an omitted JSON key as `None`, `null` as `Some(None)`, and a value as `Some(Some(v))`.
+pub fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: Deserializer<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+// ---------------------------------------------------------------------------
+// Settings & Quotes
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsRecord {
+    pub id: String,
+    pub name: Option<String>,
+    pub nickname: Option<String>,
+    pub avatar_path: Option<String>,
+    pub timezone: String,
+    pub time_format: String,
+    pub default_timer_style: String,
+    pub focus_duration_mins: i64,
+    pub break_duration_mins: i64,
+    pub strict_focus: bool,
+    pub timer_increment_mins: i64,
+    pub auto_consume_freeze: bool,
+    pub auto_start_pomodoro: bool,
+    pub show_quote: bool,
+    pub custom_quote_text: Option<String>,
+    pub custom_quote_author: Option<String>,
+    pub dashboard_metric: String,
+    pub daily_goal_minutes: i64,
+    pub yearly_goal_hours: i64,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateSettingsInput {
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub nickname: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub avatar_path: Option<Option<String>>,
+    pub timezone: Option<String>,
+    pub time_format: Option<String>,
+    pub default_timer_style: Option<String>,
+    pub focus_duration_mins: Option<i64>,
+    pub break_duration_mins: Option<i64>,
+    pub strict_focus: Option<bool>,
+    pub timer_increment_mins: Option<i64>,
+    pub auto_consume_freeze: Option<bool>,
+    pub auto_start_pomodoro: Option<bool>,
+    pub show_quote: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub custom_quote_text: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub custom_quote_author: Option<Option<String>>,
+    pub dashboard_metric: Option<String>,
+    pub daily_goal_minutes: Option<i64>,
+    pub yearly_goal_hours: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuoteOutput {
+    pub text: String,
+    pub author: String,
+    pub is_custom: bool,
+}
+
+// ---------------------------------------------------------------------------
+// Subjects, Roadmaps, Milestones, Topics, Resources
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubjectRecord {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+    pub icon: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateSubjectInput {
+    pub name: String,
+    pub color: Option<String>,
+    pub icon: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopicRecord {
+    pub id: String,
+    pub milestone_id: String,
+    pub title: String,
+    pub done: bool,
+    pub position: i64,
+    pub completed_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToggleTopicResult {
+    pub topic: TopicRecord,
+    pub milestone_status: String,
+    pub milestone_completed_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MilestoneWithTopics {
+    pub id: String,
+    pub roadmap_id: String,
+    pub day_number: i64,
+    pub title: String,
+    pub objective: Option<String>,
+    pub status: String,
+    pub completed_at: Option<String>,
+    pub duration_days: i64,
+    pub created_at: String,
+    pub updated_at: String,
+    pub topics: Vec<TopicRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResourceRecord {
+    pub id: String,
+    pub roadmap_id: String,
+    pub title: String,
+    pub url: String,
+    #[serde(rename = "type")]
+    pub resource_type: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoadmapSummary {
+    pub id: String,
+    pub subject_id: Option<String>,
+    pub name: String,
+    pub description: Option<String>,
+    pub color: String,
+    pub icon: Option<String>,
+    pub status: String,
+    pub target_days: i64,
+    pub default_timer_style: String,
+    pub scratchpad: Option<String>,
+    pub is_pinned: bool,
+    pub archived_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub total_milestones: i64,
+    pub completed_milestones: i64,
+    pub total_topics: i64,
+    pub completed_topics: i64,
+    pub total_minutes: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoadmapDetail {
+    pub roadmap: RoadmapSummary,
+    pub milestones: Vec<MilestoneWithTopics>,
+    pub resources: Vec<ResourceRecord>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RoadmapListFilter {
+    #[default]
+    Active,
+    Archived,
+    All,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateTopicInput {
+    pub title: String,
+    #[serde(default)]
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateMilestoneInput {
+    pub day_number: Option<i64>,
+    pub title: String,
+    pub objective: Option<String>,
+    pub duration_days: Option<i64>,
+    #[serde(default)]
+    pub topics: Vec<CreateTopicInput>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateRoadmapInput {
+    pub subject_id: Option<String>,
+    pub name: String,
+    pub description: Option<String>,
+    pub color: Option<String>,
+    pub icon: Option<String>,
+    pub status: Option<String>,
+    pub target_days: Option<i64>,
+    pub default_timer_style: Option<String>,
+    pub scratchpad: Option<String>,
+    #[serde(default)]
+    pub is_pinned: bool,
+    #[serde(default)]
+    pub milestones: Vec<CreateMilestoneInput>,
+    pub markdown: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateRoadmapInput {
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub subject_id: Option<Option<String>>,
+    pub name: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub description: Option<Option<String>>,
+    pub color: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub icon: Option<Option<String>>,
+    pub status: Option<String>,
+    pub target_days: Option<i64>,
+    pub default_timer_style: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub scratchpad: Option<Option<String>>,
+    pub is_pinned: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateMilestoneInput {
+    pub day_number: Option<i64>,
+    pub title: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub objective: Option<Option<String>>,
+    pub status: Option<String>,
+    pub duration_days: Option<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddResourceInput {
+    pub roadmap_id: String,
+    pub title: String,
+    pub url: String,
+    #[serde(rename = "type")]
+    pub resource_type: String,
+}
+
+// ---------------------------------------------------------------------------
+// Sessions & Stats
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionRecord {
+    pub id: String,
+    pub roadmap_id: Option<String>,
+    pub subject_id: Option<String>,
+    pub topic_id: Option<String>,
+    pub title: String,
+    pub mode: String,
+    pub duration_minutes: i64,
+    pub interruptions: i64,
+    pub notes: Option<String>,
+    pub local_date: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogSessionInput {
+    pub roadmap_id: Option<String>,
+    pub subject_id: Option<String>,
+    pub topic_id: Option<String>,
+    pub title: String,
+    pub mode: Option<String>,
+    pub duration_minutes: i64,
+    #[serde(default)]
+    pub interruptions: i64,
+    pub notes: Option<String>,
+    /// Optional explicit UTC timestamp (used by tests and importers; defaults to now).
+    pub occurred_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionFilter {
+    pub roadmap_id: Option<String>,
+    pub from_date: Option<String>,
+    pub to_date: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverallStats {
+    pub total_minutes: u64,
+    pub today_minutes: u64,
+    pub year_minutes: u64,
+    pub active_streak: u32,
+    pub display_streak: u32,
+    pub longest_streak: u32,
+    pub freezes_remaining_in_month: u32,
+    pub last_session_date: Option<String>,
+    pub all_time_completed_topics: i64,
+    pub all_time_completed_milestones: i64,
+    pub daily_goal_minutes: i64,
+    pub yearly_goal_hours: i64,
+}

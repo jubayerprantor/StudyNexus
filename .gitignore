@@ -1,9 +1,10 @@
 # Legacy Next.js repo (READ-ONLY reference, never commit)
 legacy/
 
-# Rust / Cargo
+# Rust / Cargo / Tauri generated schemas
 /target/
 **/*.rs.bk
+src-tauri/gen/schemas/
 
 # Frontend (added in Step 4)
 ui/node_modules/
@@ -20,3 +21,4 @@ ui/dist/
 .DS_Store
 Thumbs.db
 *.log
+docs/reference/

@@ -8,13 +8,20 @@ description = "StudyNexus Desktop application backend"
 name = "studynexus_desktop_lib"
 path = "src/lib.rs"
 
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
 [dependencies]
 studynexus-core = { path = "../crates/core" }
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
 rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
 thiserror = "2"
 ulid = "1"
 
 [dev-dependencies]
+tauri = { version = "2", features = ["test"] }
 tempfile = "3"

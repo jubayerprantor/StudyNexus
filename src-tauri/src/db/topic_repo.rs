@@ -1,0 +1,228 @@
+//! Repository for milestone topics and automatic milestone status rollup.
+
+use rusqlite::{params, Connection, OptionalExtension, Row};
+
+use super::models::{ToggleTopicResult, TopicRecord};
+use super::{
+    from_sqlite_bool, new_id, now_utc_rfc3339, promote_roadmap_if_inactive,
+    recalculate_milestone_status, to_sqlite_bool, validate_exact_id_set, DbError,
+};
+
+pub(crate) fn map_topic_row(row: &Row<'_>) -> Result<TopicRecord, rusqlite::Error> {
+    Ok(TopicRecord {
+        id: row.get(0)?,
+        milestone_id: row.get(1)?,
+        title: row.get(2)?,
+        done: from_sqlite_bool(row.get(3)?),
+        position: row.get(4)?,
+        completed_at: row.get(5)?,
+        created_at: row.get(6)?,
+        updated_at: row.get(7)?,
+    })
+}
+
+fn fetch_topic(conn: &Connection, topic_id: &str) -> Result<TopicRecord, DbError> {
+    conn.query_row(
+        "SELECT id, milestone_id, title, done, position, completed_at, created_at, updated_at
+         FROM topic WHERE id = ?1",
+        params![topic_id],
+        map_topic_row,
+    )
+    .optional()?
+    .ok_or_else(|| DbError::NotFound(format!("topic '{topic_id}'")))
+}
+
+/// Toggles a topic's completion state and recalculates its parent milestone status.
+///
+/// Checking a topic also promotes a `planned` or `paused` parent roadmap to `active`.
+pub fn toggle_topic(
+    conn: &mut Connection,
+    topic_id: &str,
+    done: bool,
+) -> Result<ToggleTopicResult, DbError> {
+    let now = now_utc_rfc3339();
+    let tx = conn.transaction()?;
+
+    let (milestone_id, roadmap_id): (String, String) = tx
+        .query_row(
+            "SELECT t.milestone_id, m.roadmap_id
+             FROM topic t
+             JOIN milestone m ON m.id = t.milestone_id
+             WHERE t.id = ?1",
+            params![topic_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .ok_or_else(|| DbError::NotFound(format!("topic '{topic_id}'")))?;
+
+    let completed_at = if done { Some(now.clone()) } else { None };
+    tx.execute(
+        "UPDATE topic SET done = ?2, completed_at = ?3, updated_at = ?4 WHERE id = ?1",
+        params![topic_id, to_sqlite_bool(done), completed_at, now],
+    )?;
+
+    if done {
+        promote_roadmap_if_inactive(&tx, &roadmap_id, &now)?;
+    }
+
+    let (milestone_status, milestone_completed_at) =
+        recalculate_milestone_status(&tx, &milestone_id, &now, false)?;
+    let topic = fetch_topic(&tx, topic_id)?;
+    tx.commit()?;
+
+    Ok(ToggleTopicResult {
+        topic,
+        milestone_status,
+        milestone_completed_at,
+    })
+}
+
+/// Appends a new unchecked topic to `milestone_id` and updates parent milestone status.
+pub fn add_topic(
+    conn: &mut Connection,
+    milestone_id: &str,
+    title: &str,
+) -> Result<TopicRecord, DbError> {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return Err(DbError::Validation("topic title cannot be empty".into()));
+    }
+
+    let now = now_utc_rfc3339();
+    let tx = conn.transaction()?;
+
+    let exists: Option<String> = tx
+        .query_row(
+            "SELECT id FROM milestone WHERE id = ?1",
+            params![milestone_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if exists.is_none() {
+        return Err(DbError::NotFound(format!("milestone '{milestone_id}'")));
+    }
+
+    let next_pos: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(position) + 1, 0) FROM topic WHERE milestone_id = ?1",
+        params![milestone_id],
+        |r| r.get(0),
+    )?;
+
+    let id = new_id();
+    tx.execute(
+        "INSERT INTO topic (id, milestone_id, title, done, position, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 0, ?4, ?5, ?5)",
+        params![id, milestone_id, trimmed, next_pos, now],
+    )?;
+
+    recalculate_milestone_status(&tx, milestone_id, &now, false)?;
+    let topic = fetch_topic(&tx, &id)?;
+    tx.commit()?;
+    Ok(topic)
+}
+
+/// Renames an existing topic.
+pub fn update_topic_title(
+    conn: &Connection,
+    topic_id: &str,
+    title: &str,
+) -> Result<TopicRecord, DbError> {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return Err(DbError::Validation("topic title cannot be empty".into()));
+    }
+    let now = now_utc_rfc3339();
+    let changed = conn.execute(
+        "UPDATE topic SET title = ?2, updated_at = ?3 WHERE id = ?1",
+        params![topic_id, trimmed, now],
+    )?;
+    if changed == 0 {
+        return Err(DbError::NotFound(format!("topic '{topic_id}'")));
+    }
+    fetch_topic(conn, topic_id)
+}
+
+/// Deletes a topic, compacts sibling positions, and recalculates parent milestone status.
+pub fn delete_topic(conn: &mut Connection, topic_id: &str) -> Result<(), DbError> {
+    let now = now_utc_rfc3339();
+    let tx = conn.transaction()?;
+
+    let milestone_id: String = tx
+        .query_row(
+            "SELECT milestone_id FROM topic WHERE id = ?1",
+            params![topic_id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| DbError::NotFound(format!("topic '{topic_id}'")))?;
+
+    tx.execute("DELETE FROM topic WHERE id = ?1", params![topic_id])?;
+
+    let mut stmt = tx.prepare(
+        "SELECT id FROM topic WHERE milestone_id = ?1 ORDER BY position ASC, created_at ASC",
+    )?;
+    let sibling_ids: Vec<String> = stmt
+        .query_map(params![milestone_id], |r| r.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(stmt);
+
+    for (pos, id) in sibling_ids.iter().enumerate() {
+        tx.execute(
+            "UPDATE topic SET position = ?2, updated_at = ?3 WHERE id = ?1",
+            params![id, pos as i64, now],
+        )?;
+    }
+
+    recalculate_milestone_status(&tx, &milestone_id, &now, true)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Reorders all topics within `milestone_id` transactionally according to `ordered_ids`.
+pub fn reorder_topics(
+    conn: &mut Connection,
+    milestone_id: &str,
+    ordered_ids: &[String],
+) -> Result<Vec<TopicRecord>, DbError> {
+    let now = now_utc_rfc3339();
+    let tx = conn.transaction()?;
+
+    let mut stmt = tx.prepare("SELECT id FROM topic WHERE milestone_id = ?1")?;
+    let existing_ids: Vec<String> = stmt
+        .query_map(params![milestone_id], |r| r.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(stmt);
+
+    if existing_ids.is_empty() {
+        let milestone_exists: Option<String> = tx
+            .query_row(
+                "SELECT id FROM milestone WHERE id = ?1",
+                params![milestone_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if milestone_exists.is_none() {
+            return Err(DbError::NotFound(format!("milestone '{milestone_id}'")));
+        }
+    }
+
+    validate_exact_id_set(ordered_ids, &existing_ids, "topic")?;
+
+    for (pos, id) in ordered_ids.iter().enumerate() {
+        tx.execute(
+            "UPDATE topic SET position = ?2, updated_at = ?3 WHERE id = ?1",
+            params![id, pos as i64, now],
+        )?;
+    }
+
+    let mut out_stmt = tx.prepare(
+        "SELECT id, milestone_id, title, done, position, completed_at, created_at, updated_at
+         FROM topic WHERE milestone_id = ?1 ORDER BY position ASC",
+    )?;
+    let updated = out_stmt
+        .query_map(params![milestone_id], map_topic_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(out_stmt);
+    tx.commit()?;
+    Ok(updated)
+}

@@ -1,0 +1,78 @@
+//! Tauri IPC command handlers for StudyNexus Desktop.
+
+pub mod roadmaps;
+pub mod sessions;
+pub mod settings;
+pub mod topics;
+
+use serde::Serialize;
+
+use crate::db::DbError;
+
+/// Structured IPC error serialized back to the frontend.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandError {
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl From<DbError> for CommandError {
+    fn from(err: DbError) -> Self {
+        let code = match &err {
+            DbError::NotFound(_) => "not_found",
+            DbError::Validation(_) | DbError::CoreStreak(_) | DbError::CoreParse(_) => {
+                "validation"
+            }
+            DbError::Sqlite(_) | DbError::Io(_) => "internal",
+        };
+        Self {
+            code,
+            message: err.to_string(),
+        }
+    }
+}
+
+impl From<String> for CommandError {
+    fn from(message: String) -> Self {
+        Self {
+            code: "internal",
+            message,
+        }
+    }
+}
+
+/// Builds the Tauri invoke handler for both the desktop app and the IPC test harness.
+pub fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static
+{
+    tauri::generate_handler![
+        settings::get_settings,
+        settings::update_settings,
+        settings::get_quote,
+        roadmaps::list_subjects,
+        roadmaps::create_subject,
+        roadmaps::list_roadmaps,
+        roadmaps::get_roadmap,
+        roadmaps::parse_roadmap_markdown,
+        roadmaps::create_roadmap,
+        roadmaps::update_roadmap,
+        roadmaps::archive_roadmap,
+        roadmaps::restore_roadmap,
+        roadmaps::delete_roadmap_permanently,
+        roadmaps::add_milestone,
+        roadmaps::update_milestone,
+        roadmaps::delete_milestone,
+        roadmaps::reorder_milestones,
+        roadmaps::add_resource,
+        roadmaps::delete_resource,
+        topics::toggle_topic,
+        topics::add_topic,
+        topics::update_topic_title,
+        topics::delete_topic,
+        topics::reorder_topics,
+        sessions::log_session,
+        sessions::list_sessions,
+        sessions::delete_session,
+        sessions::get_stats,
+    ]
+}

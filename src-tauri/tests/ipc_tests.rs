@@ -1,0 +1,169 @@
+use serde_json::{json, Value};
+use studynexus_desktop_lib::commands;
+use studynexus_desktop_lib::db::models::{
+    OverallStats, RoadmapDetail, RoadmapSummary, SessionRecord, SettingsRecord, ToggleTopicResult,
+};
+use studynexus_desktop_lib::db::Database;
+use studynexus_desktop_lib::state::AppState;
+use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
+use tauri::webview::InvokeRequest;
+use tauri::ipc::{CallbackFn, InvokeBody};
+use tauri::WebviewWindow;
+
+fn setup_test_webview() -> (tauri::App<tauri::test::MockRuntime>, WebviewWindow<tauri::test::MockRuntime>) {
+    let db = Database::open_in_memory().expect("in-memory db");
+    let app = mock_builder()
+        .manage(AppState::new(db))
+        .invoke_handler(commands::invoke_handler())
+        .build(mock_context(noop_assets()))
+        .expect("build mock app");
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .expect("build mock webview");
+    (app, webview)
+}
+
+fn invoke_ipc(webview: &WebviewWindow<tauri::test::MockRuntime>, cmd: &str, args: Value) -> Result<Value, Value> {
+    let req = InvokeRequest {
+        cmd: cmd.to_string(),
+        callback: CallbackFn(0),
+        error: CallbackFn(1),
+        url: "http://tauri.localhost".parse().unwrap(),
+        body: InvokeBody::Json(args),
+        headers: Default::default(),
+        invoke_key: INVOKE_KEY.to_string(),
+    };
+    get_ipc_response(webview, req).map(|body| body.deserialize::<Value>().unwrap())
+}
+
+#[test]
+fn tauri_commands_end_to_end_ipc_harness() {
+    let (_app, webview) = setup_test_webview();
+
+    // 1. Settings commands
+    let settings_val = invoke_ipc(&webview, "get_settings", json!({})).unwrap();
+    let settings: SettingsRecord = serde_json::from_value(settings_val).unwrap();
+    assert_eq!(settings.timezone, "UTC");
+
+    let updated_val = invoke_ipc(
+        &webview,
+        "update_settings",
+        json!({ "input": { "timezone": "America/Chicago", "dailyGoalMinutes": 75 } }),
+    )
+    .unwrap();
+    let updated: SettingsRecord = serde_json::from_value(updated_val).unwrap();
+    assert_eq!(updated.timezone, "America/Chicago");
+    assert_eq!(updated.daily_goal_minutes, 75);
+
+    let quote_val = invoke_ipc(&webview, "get_quote", json!({})).unwrap();
+    assert!(quote_val.get("text").is_some());
+
+    // 2. Roadmap & markdown parse commands
+    let parsed = invoke_ipc(
+        &webview,
+        "parse_roadmap_markdown",
+        json!({
+            "markdown": "| Day | Milestone | Objective | Topics | Duration |\n| --- | --- | --- | --- | --- |\n| 1 | Intro | Basics | [ ] Read ch 1\\n[ ] Exercises | 5 |"
+        }),
+    )
+    .unwrap();
+    assert_eq!(parsed.as_array().unwrap().len(), 1);
+
+    let created_val = invoke_ipc(
+        &webview,
+        "create_roadmap",
+        json!({
+            "input": {
+                "name": "Operating Systems",
+                "color": "#2E8B84",
+                "markdown": "| Day | Milestone | Objective | Topics | Duration |\n| --- | --- | --- | --- | --- |\n| 1 | Processes | Scheduling | [ ] Fork\\n[ ] Pipes | 5 |"
+            }
+        }),
+    )
+    .unwrap();
+    let created: RoadmapDetail = serde_json::from_value(created_val).unwrap();
+    assert_eq!(created.roadmap.name, "Operating Systems");
+    assert_eq!(created.milestones[0].topics.len(), 2);
+
+    // 3. Topic commands
+    let topic_id = created.milestones[0].topics[0].id.clone();
+    let toggle_val = invoke_ipc(
+        &webview,
+        "toggle_topic",
+        json!({ "topicId": topic_id, "done": true }),
+    )
+    .unwrap();
+    let toggled: ToggleTopicResult = serde_json::from_value(toggle_val).unwrap();
+    assert!(toggled.topic.done);
+    assert_eq!(toggled.milestone_status, "partial");
+
+    // 4. Session & derived stats commands
+    let sess_val = invoke_ipc(
+        &webview,
+        "log_session",
+        json!({
+            "input": {
+                "roadmapId": created.roadmap.id,
+                "topicId": toggled.topic.id,
+                "title": "Studied fork()",
+                "durationMinutes": 35
+            }
+        }),
+    )
+    .unwrap();
+    let sess: SessionRecord = serde_json::from_value(sess_val).unwrap();
+    assert_eq!(sess.duration_minutes, 35);
+
+    let listed = invoke_ipc(&webview, "list_sessions", json!({ "filter": null })).unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+
+    let stats_val = invoke_ipc(&webview, "get_stats", json!({})).unwrap();
+    let stats: OverallStats = serde_json::from_value(stats_val).unwrap();
+    assert_eq!(stats.total_minutes, 35);
+    assert_eq!(stats.display_streak, 1);
+    assert_eq!(stats.all_time_completed_topics, 1);
+
+    // 5. Archive & delete commands + error mapping checks
+    let archived_val = invoke_ipc(
+        &webview,
+        "archive_roadmap",
+        json!({ "roadmapId": created.roadmap.id }),
+    )
+    .unwrap();
+    let archived: RoadmapSummary = serde_json::from_value(archived_val).unwrap();
+    assert!(archived.archived_at.is_some());
+
+    invoke_ipc(
+        &webview,
+        "restore_roadmap",
+        json!({ "roadmapId": created.roadmap.id }),
+    )
+    .unwrap();
+
+    invoke_ipc(
+        &webview,
+        "delete_session",
+        json!({ "sessionId": sess.id }),
+    )
+    .unwrap();
+
+    let after_del: OverallStats =
+        serde_json::from_value(invoke_ipc(&webview, "get_stats", json!({})).unwrap()).unwrap();
+    assert_eq!(after_del.total_minutes, 0);
+
+    let missing_err = invoke_ipc(
+        &webview,
+        "get_roadmap",
+        json!({ "roadmapId": "missing-id" }),
+    )
+    .unwrap_err();
+    assert_eq!(missing_err["code"], "not_found");
+
+    let bad_color_err = invoke_ipc(
+        &webview,
+        "create_roadmap",
+        json!({ "input": { "name": "Bad", "color": "#123456" } }),
+    )
+    .unwrap_err();
+    assert_eq!(bad_color_err["code"], "validation");
+}
