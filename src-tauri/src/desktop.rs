@@ -12,8 +12,12 @@ use crate::timer::{TimerActionResult, TimerSyncPayload};
 
 pub const TRAY_ID: &str = "main-tray";
 
-/// Shows and focuses the main StudyNexus window.
+/// Closes the Companion Widget (if open) and shows/focuses the main StudyNexus window.
 pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(float_win) = app.get_webview_window("float") {
+        let _ = float_win.close();
+        let _ = app.emit("float:state", false);
+    }
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.show();
         let _ = win.unminimize();
@@ -21,13 +25,19 @@ pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Opens or focuses the always-on-top compact Float Timer window.
+/// Hides the main window (preserving state/scroll) and opens or focuses the
+/// frameless always-on-top Floating Companion Widget.
 pub fn open_float_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.hide();
+    }
+
     if let Some(win) = app.get_webview_window("float") {
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_always_on_top(true);
         let _ = win.set_focus();
+        let _ = app.emit("float:state", true);
         return Ok(());
     }
 
@@ -36,19 +46,53 @@ pub fn open_float_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         "float",
         WebviewUrl::App("index.html?window=float".into()),
     )
-    .title("StudyNexus Timer")
-    .inner_size(320.0, 160.0)
+    .title("StudyNexus Companion")
+    .inner_size(364.0, 118.0)
+    .decorations(false)
     .resizable(false)
+    .maximizable(false)
+    .minimizable(false)
+    .skip_taskbar(true)
     .always_on_top(true)
     .build()?;
+    let _ = app.emit("float:state", true);
     Ok(())
 }
 
-/// Closes the Float Timer window if open.
+/// Resizes the Floating Companion Widget between compact and expanded checklist modes.
+pub fn set_float_expanded<R: Runtime>(app: &AppHandle<R>, expanded: bool) -> Result<(), String> {
+    let Some(win) = app.get_webview_window("float") else {
+        return Ok(());
+    };
+    let height = if expanded { 408.0 } else { 118.0 };
+    win.set_size(tauri::LogicalSize::new(364.0, height))
+        .map_err(|e| e.to_string())
+}
+
+/// Returns whether the Floating Companion Widget window is currently open and visible.
+pub fn is_float_window_open<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.get_webview_window("float")
+        .is_some_and(|w| w.is_visible().unwrap_or(false))
+}
+
+/// Closes the Companion Widget and returns to the main StudyNexus window.
 pub fn close_float_window<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(win) = app.get_webview_window("float") {
-        let _ = win.close();
-    }
+    show_main_window(app);
+}
+
+/// Returns true when neither the main window nor float window is actively
+/// visible and focused, so native OS notifications only fire in the background.
+pub fn should_notify_completion<R: Runtime>(app: &AppHandle<R>) -> bool {
+    let is_active = |label: &str| -> bool {
+        let Some(win) = app.get_webview_window(label) else {
+            return false;
+        };
+        let visible = win.is_visible().unwrap_or(false);
+        let minimized = win.is_minimized().unwrap_or(false);
+        let focused = win.is_focused().unwrap_or(false);
+        visible && !minimized && focused
+    };
+    !is_active("main") && !is_active("float")
 }
 
 /// Sends a native OS notification for timer phase transitions or completed sessions.
@@ -85,7 +129,7 @@ pub fn setup_tray<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
         MenuItem::with_id(app, "tray_toggle", "Start / Pause Timer", true, None::<&str>)?;
     let stop_item = MenuItem::with_id(app, "tray_stop", "Stop & Log", true, None::<&str>)?;
     let float_item =
-        MenuItem::with_id(app, "tray_float", "Float Timer Window", true, None::<&str>)?;
+        MenuItem::with_id(app, "tray_float", "Toggle Companion Widget", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "tray_quit", "Quit", true, None::<&str>)?;
 
     let menu = Menu::with_items(
@@ -108,7 +152,10 @@ pub fn setup_tray<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
             "tray_toggle" => toggle_timer_from_shell(app),
             "tray_stop" => stop_timer_from_shell(app),
             "tray_float" => {
-                let _ = open_float_window(app);
+                let handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = toggle_float_window(&handle);
+                });
             }
             "tray_quit" => {
                 if let Some(state) = app.try_state::<AppState>() {
@@ -138,22 +185,580 @@ pub fn setup_tray<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Registers a global start/pause shortcut (`Ctrl+Shift+Space` / `Super+Shift+Space`).
-/// Fails softly if the OS shortcut is already claimed by another application.
-pub fn setup_global_shortcut<R: Runtime>(app: &App<R>) {
-    #[cfg(target_os = "macos")]
-    let mods = Modifiers::SUPER | Modifiers::SHIFT;
-    #[cfg(not(target_os = "macos"))]
-    let mods = Modifiers::CONTROL | Modifiers::SHIFT;
+static LOGS_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
-    let shortcut = Shortcut::new(Some(mods), Code::Space);
-    let _ = app
-        .global_shortcut()
+/// Registers the local logs directory for panic crash dumps.
+pub fn set_logs_dir(dir: std::path::PathBuf) {
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = LOGS_DIR.set(dir);
+}
+
+/// Installs a panic hook that writes sanitized local crash reports (OS, app version,
+/// timestamp, panic location, message, and backtrace — zero personal study data).
+pub fn install_panic_hook() {
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let dir = LOGS_DIR
+            .get()
+            .cloned()
+            .unwrap_or_else(|| std::env::temp_dir().join("studynexus-logs"));
+        let _ = std::fs::create_dir_all(&dir);
+        let now = chrono::Utc::now();
+        let filename = format!("crash-{}.log", now.format("%Y%m%dT%H%M%SZ"));
+        let path = dir.join(filename);
+
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown".to_string());
+        let message = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            (*s).to_string()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "non-string panic payload".to_string()
+        };
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        let report = format!(
+            "StudyNexus Crash Report\nTimestamp (UTC): {}\nVersion: {}\nOS: {} ({})\nLocation: {}\nMessage: {}\n\nBacktrace:\n{}\n",
+            now.to_rfc3339(),
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            location,
+            message,
+            backtrace
+        );
+        let _ = std::fs::write(&path, report);
+        prev(info);
+    }));
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredDesktopPrefs {
+    #[serde(default)]
+    pub start_minimized_to_tray: bool,
+    #[serde(default = "default_widget_shortcut")]
+    pub widget_shortcut: String,
+    #[serde(default = "default_zoom_factor")]
+    pub zoom_factor: f64,
+    #[serde(default = "default_active_theme")]
+    pub active_theme: String,
+}
+
+impl Default for StoredDesktopPrefs {
+    fn default() -> Self {
+        Self {
+            start_minimized_to_tray: false,
+            widget_shortcut: default_widget_shortcut(),
+            zoom_factor: default_zoom_factor(),
+            active_theme: default_active_theme(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopPrefs {
+    pub launch_at_startup: bool,
+    pub start_minimized_to_tray: bool,
+    pub widget_shortcut: String,
+    pub zoom_factor: f64,
+    pub active_theme: String,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateDesktopPrefsInput {
+    pub launch_at_startup: Option<bool>,
+    pub start_minimized_to_tray: Option<bool>,
+    pub widget_shortcut: Option<String>,
+    pub zoom_factor: Option<f64>,
+    pub active_theme: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnosticsInfo {
+    pub logs_dir: String,
+    pub latest_crash_file: Option<String>,
+    pub latest_crash_preview: Option<String>,
+    pub crash_count: usize,
+}
+
+pub fn default_widget_shortcut() -> String {
+    #[cfg(target_os = "macos")]
+    return "Super+Shift+Space".to_string();
+    #[cfg(not(target_os = "macos"))]
+    return "Ctrl+Shift+Space".to_string();
+}
+
+pub fn default_zoom_factor() -> f64 {
+    1.0
+}
+
+pub fn default_active_theme() -> String {
+    "dark".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomThemeSchema {
+    pub name: String,
+    #[serde(default)]
+    pub author: Option<String>,
+    pub base: String,
+    #[serde(default)]
+    pub colors: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub swatches: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledTheme {
+    pub id: String,
+    pub file_name: String,
+    pub name: String,
+    pub author: Option<String>,
+    pub base: String,
+    pub colors: std::collections::BTreeMap<String, String>,
+    pub swatches: std::collections::BTreeMap<String, String>,
+}
+
+pub fn themes_dir(app_config_dir: &std::path::Path) -> std::path::PathBuf {
+    app_config_dir.join("themes")
+}
+
+fn normalize_core_token(key: &str) -> Option<&'static str> {
+    match key.trim() {
+        "--topbar-bg" | "topbar-bg" | "topbarBg" => Some("--topbar-bg"),
+        "--canvas-bg" | "canvas-bg" | "canvasBg" => Some("--canvas-bg"),
+        "--sidebar-bg" | "sidebar-bg" | "sidebarBg" => Some("--sidebar-bg"),
+        "--sidebar-active" | "sidebar-active" | "sidebarActive" => Some("--sidebar-active"),
+        "--surface" | "surface" => Some("--surface"),
+        "--surface-hover" | "surface-hover" | "surfaceHover" => Some("--surface-hover"),
+        "--border-subtle" | "border-subtle" | "borderSubtle" => Some("--border-subtle"),
+        "--border-strong" | "border-strong" | "borderStrong" => Some("--border-strong"),
+        "--text-primary" | "text-primary" | "textPrimary" => Some("--text-primary"),
+        "--text-secondary" | "text-secondary" | "textSecondary" => Some("--text-secondary"),
+        "--text-muted" | "text-muted" | "textMuted" => Some("--text-muted"),
+        "--accent" | "accent" => Some("--accent"),
+        _ => None,
+    }
+}
+
+fn normalize_swatch_token(key: &str) -> Option<&'static str> {
+    match key.trim() {
+        "--swatch-1" | "swatch-1" | "swatch1" | "1" => Some("--swatch-1"),
+        "--swatch-2" | "swatch-2" | "swatch2" | "2" => Some("--swatch-2"),
+        "--swatch-3" | "swatch-3" | "swatch3" | "3" => Some("--swatch-3"),
+        "--swatch-4" | "swatch-4" | "swatch4" | "4" => Some("--swatch-4"),
+        "--swatch-5" | "swatch-5" | "swatch5" | "5" => Some("--swatch-5"),
+        "--swatch-6" | "swatch-6" | "swatch6" | "6" => Some("--swatch-6"),
+        "--swatch-7" | "swatch-7" | "swatch7" | "7" => Some("--swatch-7"),
+        "--swatch-8" | "swatch-8" | "swatch8" | "8" => Some("--swatch-8"),
+        _ => None,
+    }
+}
+
+fn is_valid_css_color(raw: &str) -> bool {
+    let val = raw.trim();
+    if val.is_empty() || val.len() > 64 || !val.is_ascii() {
+        return false;
+    }
+    if val.contains(';') || val.contains('{') || val.contains('}') || val.contains('<') || val.contains('>') {
+        return false;
+    }
+    if let Some(hex) = val.strip_prefix('#') {
+        return matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    let lower = val.to_ascii_lowercase();
+    for prefix in ["rgb(", "rgba(", "hsl(", "hsla("] {
+        if let Some(rest) = lower.strip_prefix(prefix) {
+            if let Some(inner) = rest.strip_suffix(')') {
+                return !inner.is_empty()
+                    && inner.bytes().all(|b| {
+                        b.is_ascii_digit()
+                            || matches!(b, b'.' | b',' | b'%' | b'/' | b' ' | b'+' | b'-')
+                    });
+            }
+        }
+    }
+    false
+}
+
+/// Validates and normalizes a `.sntheme` JSON string strictly to whitelisted tokens and color values.
+pub fn parse_and_validate_sntheme(raw: &str) -> Result<CustomThemeSchema, String> {
+    let parsed: CustomThemeSchema =
+        serde_json::from_str(raw).map_err(|e| format!("Invalid .sntheme JSON: {e}"))?;
+    let name = parsed.name.trim().to_string();
+    if name.is_empty() || name.len() > 64 {
+        return Err("Theme name must be between 1 and 64 characters".to_string());
+    }
+    let base = parsed.base.trim().to_ascii_lowercase();
+    if base != "dark" && base != "light" {
+        return Err("Theme 'base' must be \"dark\" or \"light\"".to_string());
+    }
+    let author = parsed
+        .author
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(64).collect::<String>());
+
+    let mut colors = std::collections::BTreeMap::new();
+    for (k, v) in &parsed.colors {
+        let norm_key = normalize_core_token(k)
+            .ok_or_else(|| format!("Unsupported color token '{k}' (only the 12 core tokens are allowed)"))?;
+        let trimmed = v.trim();
+        if !is_valid_css_color(trimmed) {
+            return Err(format!("Invalid CSS color value for '{norm_key}': '{trimmed}'"));
+        }
+        colors.insert(norm_key.to_string(), trimmed.to_string());
+    }
+
+    let mut swatches = std::collections::BTreeMap::new();
+    for (k, v) in &parsed.swatches {
+        let norm_key = normalize_swatch_token(k)
+            .ok_or_else(|| format!("Unsupported swatch key '{k}' (expected --swatch-1..--swatch-8)"))?;
+        let trimmed = v.trim();
+        if !is_valid_css_color(trimmed) {
+            return Err(format!("Invalid CSS color value for '{norm_key}': '{trimmed}'"));
+        }
+        swatches.insert(norm_key.to_string(), trimmed.to_string());
+    }
+
+    Ok(CustomThemeSchema {
+        name,
+        author,
+        base,
+        colors,
+        swatches,
+    })
+}
+
+pub fn list_installed_themes(app_config_dir: &std::path::Path) -> Vec<InstalledTheme> {
+    let dir = themes_dir(app_config_dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+            continue;
+        };
+        if !ext.eq_ignore_ascii_case("sntheme") {
+            continue;
+        }
+        let file_name = entry.file_name().to_string_lossy().to_string();
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(schema) = parse_and_validate_sntheme(&raw) else {
+            continue;
+        };
+        out.push(InstalledTheme {
+            id: format!("custom:{file_name}"),
+            file_name,
+            name: schema.name,
+            author: schema.author,
+            base: schema.base,
+            colors: schema.colors,
+            swatches: schema.swatches,
+        });
+    }
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out
+}
+
+pub fn install_custom_theme(
+    app_config_dir: &std::path::Path,
+    file_name: &str,
+    raw_json: &str,
+) -> Result<InstalledTheme, String> {
+    let schema = parse_and_validate_sntheme(raw_json)?;
+    let dir = themes_dir(app_config_dir);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+
+    let stem_source = std::path::Path::new(file_name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(&schema.name);
+    let mut slug: String = stem_source
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    while slug.contains("--") {
+        slug = slug.replace("--", "-");
+    }
+    let slug = slug.trim_matches('-');
+    let safe_stem = if slug.is_empty() { "custom-theme" } else { slug };
+    let safe_file_name = format!("{safe_stem}.sntheme");
+
+    let normalized_json = serde_json::to_string_pretty(&schema).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join(&safe_file_name), normalized_json).map_err(|e| e.to_string())?;
+
+    Ok(InstalledTheme {
+        id: format!("custom:{safe_file_name}"),
+        file_name: safe_file_name,
+        name: schema.name,
+        author: schema.author,
+        base: schema.base,
+        colors: schema.colors,
+        swatches: schema.swatches,
+    })
+}
+
+pub fn starter_theme_template_json() -> String {
+    let mut colors = std::collections::BTreeMap::new();
+    colors.insert("--topbar-bg".to_string(), "#060607".to_string());
+    colors.insert("--canvas-bg".to_string(), "#161615".to_string());
+    colors.insert("--sidebar-bg".to_string(), "#1F1F1D".to_string());
+    colors.insert("--sidebar-active".to_string(), "#2A2A27".to_string());
+    colors.insert("--surface".to_string(), "#1C1C1A".to_string());
+    colors.insert("--surface-hover".to_string(), "#252522".to_string());
+    colors.insert("--border-subtle".to_string(), "#282825".to_string());
+    colors.insert("--border-strong".to_string(), "#383834".to_string());
+    colors.insert("--text-primary".to_string(), "#ECEAE4".to_string());
+    colors.insert("--text-secondary".to_string(), "#B5B2A8".to_string());
+    colors.insert("--text-muted".to_string(), "#85827A".to_string());
+    colors.insert("--accent".to_string(), "#DF7443".to_string());
+
+    let mut swatches = std::collections::BTreeMap::new();
+    swatches.insert("--swatch-1".to_string(), "#3D6FB3".to_string());
+    swatches.insert("--swatch-2".to_string(), "#2E8B84".to_string());
+    swatches.insert("--swatch-3".to_string(), "#7A5BB0".to_string());
+    swatches.insert("--swatch-4".to_string(), "#B8613B".to_string());
+    swatches.insert("--swatch-5".to_string(), "#4A7C59".to_string());
+    swatches.insert("--swatch-6".to_string(), "#A85475".to_string());
+    swatches.insert("--swatch-7".to_string(), "#8C6D2E".to_string());
+    swatches.insert("--swatch-8".to_string(), "#526A82".to_string());
+
+    let template = CustomThemeSchema {
+        name: "Custom StudyNexus Theme".to_string(),
+        author: Some("StudyNexus".to_string()),
+        base: "dark".to_string(),
+        colors,
+        swatches,
+    };
+    serde_json::to_string_pretty(&template).unwrap_or_else(|_| "{}".to_string())
+}
+
+pub fn clamp_zoom_factor(factor: f64) -> f64 {
+    if !factor.is_finite() {
+        return 1.0;
+    }
+    ((factor.clamp(0.8, 1.5)) * 10.0).round() / 10.0
+}
+
+/// Applies native WebView zoom factor (clamped to `0.8..=1.5` in `0.1` steps) to `main`.
+pub fn apply_main_zoom<R: Runtime>(app: &AppHandle<R>, factor: f64) -> Result<f64, String> {
+    let clamped = clamp_zoom_factor(factor);
+    if let Some(win) = app.get_webview_window("main") {
+        win.set_zoom(clamped).map_err(|e| e.to_string())?;
+    }
+    Ok(clamped)
+}
+
+pub fn load_stored_prefs(app_data_dir: &std::path::Path) -> StoredDesktopPrefs {
+    let path = app_data_dir.join("desktop_prefs.json");
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return StoredDesktopPrefs::default();
+    };
+    serde_json::from_str::<StoredDesktopPrefs>(&raw).unwrap_or_default()
+}
+
+pub fn save_stored_prefs(
+    app_data_dir: &std::path::Path,
+    prefs: &StoredDesktopPrefs,
+) -> Result<(), String> {
+    std::fs::create_dir_all(app_data_dir).map_err(|e| e.to_string())?;
+    let path = app_data_dir.join("desktop_prefs.json");
+    let json = serde_json::to_string_pretty(prefs).map_err(|e| e.to_string())?;
+    std::fs::write(&path, json).map_err(|e| e.to_string())
+}
+
+pub fn collect_diagnostics(app_data_dir: &std::path::Path) -> DiagnosticsInfo {
+    let logs_dir = app_data_dir.join("logs");
+    let _ = std::fs::create_dir_all(&logs_dir);
+    let mut crash_files: Vec<(String, std::path::PathBuf)> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&logs_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with("crash-") && name.ends_with(".log") {
+                crash_files.push((name, entry.path()));
+            }
+        }
+    }
+    crash_files.sort_by(|a, b| b.0.cmp(&a.0));
+    let crash_count = crash_files.len();
+    let (latest_crash_file, latest_crash_preview) = match crash_files.first() {
+        Some((name, path)) => {
+            let content = std::fs::read_to_string(path).ok().map(|s| {
+                if s.len() > 16_384 {
+                    s.chars().take(16_384).collect()
+                } else {
+                    s
+                }
+            });
+            (Some(name.clone()), content)
+        }
+        None => (None, None),
+    };
+    DiagnosticsInfo {
+        logs_dir: logs_dir.to_string_lossy().to_string(),
+        latest_crash_file,
+        latest_crash_preview,
+        crash_count,
+    }
+}
+
+pub fn open_folder_in_os(path: &std::path::Path) -> Result<(), String> {
+    std::fs::create_dir_all(path).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "windows")]
+    let status = std::process::Command::new("explorer").arg(path).spawn();
+    #[cfg(target_os = "macos")]
+    let status = std::process::Command::new("open").arg(path).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let status = std::process::Command::new("xdg-open").arg(path).spawn();
+    status.map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Toggles the floating companion window open or closed. Returns true if opened.
+pub fn toggle_float_window<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
+    if let Some(win) = app.get_webview_window("float") {
+        if win.is_visible().unwrap_or(false) {
+            close_float_window(app);
+            return Ok(false);
+        }
+    }
+    open_float_window(app).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+fn parse_shortcut(raw: &str) -> Result<Shortcut, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Shortcut cannot be empty".to_string());
+    }
+    let parts: Vec<&str> = trimmed.split('+').map(|p| p.trim()).collect();
+    if parts.is_empty() {
+        return Err("Invalid shortcut".to_string());
+    }
+    let key_part = parts[parts.len() - 1];
+    let mut mods = Modifiers::empty();
+    for m in &parts[..parts.len() - 1] {
+        match m.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => mods |= Modifiers::CONTROL,
+            "shift" => mods |= Modifiers::SHIFT,
+            "alt" | "option" => mods |= Modifiers::ALT,
+            "super" | "meta" | "cmd" | "command" | "win" => mods |= Modifiers::SUPER,
+            other => return Err(format!("Unsupported modifier: {other}")),
+        }
+    }
+    let code = match key_part.to_ascii_lowercase().as_str() {
+        "space" => Code::Space,
+        "enter" | "return" => Code::Enter,
+        "tab" => Code::Tab,
+        "escape" | "esc" => Code::Escape,
+        "a" => Code::KeyA,
+        "b" => Code::KeyB,
+        "c" => Code::KeyC,
+        "d" => Code::KeyD,
+        "e" => Code::KeyE,
+        "f" => Code::KeyF,
+        "g" => Code::KeyG,
+        "h" => Code::KeyH,
+        "i" => Code::KeyI,
+        "j" => Code::KeyJ,
+        "k" => Code::KeyK,
+        "l" => Code::KeyL,
+        "m" => Code::KeyM,
+        "n" => Code::KeyN,
+        "o" => Code::KeyO,
+        "p" => Code::KeyP,
+        "q" => Code::KeyQ,
+        "r" => Code::KeyR,
+        "s" => Code::KeyS,
+        "t" => Code::KeyT,
+        "u" => Code::KeyU,
+        "v" => Code::KeyV,
+        "w" => Code::KeyW,
+        "x" => Code::KeyX,
+        "y" => Code::KeyY,
+        "z" => Code::KeyZ,
+        "0" => Code::Digit0,
+        "1" => Code::Digit1,
+        "2" => Code::Digit2,
+        "3" => Code::Digit3,
+        "4" => Code::Digit4,
+        "5" => Code::Digit5,
+        "6" => Code::Digit6,
+        "7" => Code::Digit7,
+        "8" => Code::Digit8,
+        "9" => Code::Digit9,
+        "f1" => Code::F1,
+        "f2" => Code::F2,
+        "f3" => Code::F3,
+        "f4" => Code::F4,
+        "f5" => Code::F5,
+        "f6" => Code::F6,
+        "f7" => Code::F7,
+        "f8" => Code::F8,
+        "f9" => Code::F9,
+        "f10" => Code::F10,
+        "f11" => Code::F11,
+        "f12" => Code::F12,
+        _ => key_part
+            .parse::<Code>()
+            .map_err(|_| format!("Unsupported shortcut key: {key_part}"))?,
+    };
+    Ok(Shortcut::new(
+        if mods.is_empty() { None } else { Some(mods) },
+        code,
+    ))
+}
+
+/// Applies the configured global shortcut to toggle the Floating Companion Widget.
+pub fn apply_global_shortcut<R: Runtime>(
+    app: &AppHandle<R>,
+    shortcut_str: &str,
+) -> Result<(), String> {
+    let _ = app.global_shortcut().unregister_all();
+    let trimmed = shortcut_str.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let shortcut = parse_shortcut(trimmed)?;
+    app.global_shortcut()
         .on_shortcut(shortcut, |app, _shortcut, event| {
             if event.state() == ShortcutState::Pressed {
-                toggle_timer_from_shell(app);
+                let handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = toggle_float_window(&handle);
+                });
             }
-        });
+        })
+        .map_err(|e| e.to_string())
+}
+
+/// Registers the default global widget shortcut (`Ctrl+Shift+Space` / `Super+Shift+Space`).
+/// Fails softly if the OS shortcut is already claimed by another application.
+pub fn setup_global_shortcut<R: Runtime>(app: &App<R>) {
+    let _ = apply_global_shortcut(app.handle(), &default_widget_shortcut());
 }
 
 fn toggle_timer_from_shell<R: Runtime>(app: &AppHandle<R>) {

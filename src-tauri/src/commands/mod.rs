@@ -1,6 +1,7 @@
 //! Tauri IPC command handlers for StudyNexus Desktop.
 
 pub mod backup;
+pub mod desktop;
 pub mod roadmaps;
 pub mod sessions;
 pub mod settings;
@@ -75,6 +76,8 @@ pub fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> 
         topics::update_topic_title,
         topics::delete_topic,
         topics::reorder_topics,
+        topics::update_topic_notes,
+        topics::update_topic_resources,
         sessions::log_session,
         sessions::list_sessions,
         sessions::delete_session,
@@ -88,13 +91,28 @@ pub fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> 
         timer::timer_add_time,
         timer::timer_set_mode,
         timer::timer_configure_session,
+        timer::timer_record_interruption,
+        timer::timer_skip_break,
         timer::open_float_window,
         timer::close_float_window,
         timer::focus_main_window,
+        desktop::get_desktop_prefs,
+        desktop::update_desktop_prefs,
+        desktop::list_custom_themes,
+        desktop::install_custom_theme,
+        desktop::open_themes_folder,
+        desktop::get_starter_theme_template,
+        desktop::get_diagnostics_info,
+        desktop::open_logs_folder,
+        desktop::toggle_float_window,
+        desktop::set_float_expanded,
+        desktop::is_float_window_open,
+        desktop::open_external_url,
         today::get_today_overview,
         today::create_one_off_task,
         today::toggle_one_off_task,
         today::toggle_schedule_completion,
+        today::clear_completed_one_off_tasks,
         timetable::get_timetable_week,
         timetable::list_schedules,
         timetable::create_schedule,
@@ -109,5 +127,14 @@ pub fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> 
         backup::export_backup_json,
         backup::import_backup_json,
         backup::export_roadmap_markdown,
+        backup::get_backup_sync_status,
+        backup::pick_local_sync_folder,
+        backup::configure_local_sync,
+        backup::open_local_sync_folder,
+        backup::sync_backups_now,
+        backup::restore_latest_local_backup,
+        backup::connect_google_drive,
+        backup::disconnect_google_drive,
+        backup::restore_latest_gdrive_backup,
     ]
 }

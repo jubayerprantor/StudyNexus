@@ -1,5 +1,6 @@
 export type TimerMode = "focus" | "pomodoro" | "continuous";
 export type TimerPhase = "idle" | "focus" | "break";
+export type CompletedTaskRetention = "next_day" | "after_7_days" | "never";
 export type AppScreen =
   | "today"
   | "roadmaps"
@@ -78,6 +79,7 @@ export interface SettingsRecord {
   dashboardMetric: "topics" | "milestones";
   dailyGoalMinutes: number;
   yearlyGoalHours: number;
+  completedTaskRetention: CompletedTaskRetention;
 }
 
 export interface QuoteOutput {
@@ -196,6 +198,11 @@ export interface ToggleTopicResult {
   milestoneStatus: string;
 }
 
+export interface TopicResource {
+  title: string;
+  url: string;
+}
+
 export interface TopicRecord {
   id: string;
   milestoneId: string;
@@ -203,6 +210,8 @@ export interface TopicRecord {
   done: boolean;
   position: number;
   completedAt: string | null;
+  notesMarkdown: string | null;
+  resources: TopicResource[];
   createdAt: string;
   updatedAt: string;
 }
@@ -245,7 +254,7 @@ export interface ParsedMilestone {
   duration_days: number;
 }
 
-export type ScheduleKind = "class" | "study" | "task" | "event";
+export type ScheduleKind = "class" | "study" | "task" | "event" | "work";
 
 export interface ScheduleRecord {
   id: string;
@@ -362,4 +371,59 @@ export interface BackupImportSummary {
 export interface CommandError {
   code: string;
   message: string;
+}
+
+export interface DesktopPrefs {
+  launchAtStartup: boolean;
+  startMinimizedToTray: boolean;
+  widgetShortcut: string;
+  zoomFactor: number;
+  activeTheme: string;
+}
+
+export interface InstalledTheme {
+  id: string;
+  fileName: string;
+  name: string;
+  author: string | null;
+  base: "dark" | "light";
+  colors: Record<string, string>;
+  swatches: Record<string, string>;
+}
+
+export interface ActiveThemeState {
+  id: string;
+  base: "dark" | "light";
+  colors?: Record<string, string>;
+  swatches?: Record<string, string>;
+}
+
+export interface DiagnosticsInfo {
+  logsDir: string;
+  latestCrashFile: string | null;
+  latestCrashPreview: string | null;
+  crashCount: number;
+}
+
+export interface SuggestedSyncFolder {
+  label: string;
+  path: string;
+}
+
+export interface BackupSyncStatus {
+  localSyncEnabled: boolean;
+  localSyncDir: string | null;
+  lastLocalSyncedAt: string | null;
+  localSnapshotCount: number;
+  suggestedFolders: SuggestedSyncFolder[];
+  gdriveCredentialsConfigured: boolean;
+  gdriveConnected: boolean;
+  gdriveAccountEmail: string | null;
+  lastGdriveSyncedAt: string | null;
+}
+
+export interface SyncExecutionResult {
+  localWritten: boolean;
+  gdriveUploaded: boolean;
+  status: BackupSyncStatus;
 }

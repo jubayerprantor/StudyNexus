@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use chrono::{DateTime, Datelike, Duration, Timelike, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, Timelike, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use studynexus_core::streak::parse_timezone;
 
@@ -326,4 +326,80 @@ pub fn toggle_schedule_completion(
     }
 
     Ok(done)
+}
+
+/// Deletes all completed one-off tasks (`completed_at IS NOT NULL`) and returns the deleted count.
+/// Strictly scoped to `one_off_task`; never touches Roadmap topics or Timetable schedules.
+pub fn clear_completed_one_off_tasks(conn: &Connection) -> Result<usize, DbError> {
+    let deleted = conn.execute("DELETE FROM one_off_task WHERE completed_at IS NOT NULL", [])?;
+    Ok(deleted)
+}
+
+/// Returns today's calendar date in the user's configured timezone.
+pub fn current_local_date(
+    conn: &Connection,
+    now_utc: DateTime<Utc>,
+) -> Result<NaiveDate, DbError> {
+    let settings = get_settings(conn)?;
+    let tz = parse_timezone(&settings.timezone)?;
+    Ok(now_utc.with_timezone(&tz).date_naive())
+}
+
+/// Deletes expired completed one-off tasks according to `settings.completed_task_retention`
+/// (`next_day`, `after_7_days`, or `never`) in the user's configured timezone.
+/// Strictly scoped to `one_off_task`; never touches Roadmap topics or Timetable schedules.
+pub fn cleanup_completed_one_off_tasks(
+    conn: &Connection,
+    now_utc: DateTime<Utc>,
+) -> Result<usize, DbError> {
+    let settings = get_settings(conn)?;
+    let retention = settings.completed_task_retention.as_str();
+    if retention == "never" {
+        return Ok(0);
+    }
+    let tz = parse_timezone(&settings.timezone)?;
+    let today = now_utc.with_timezone(&tz).date_naive();
+
+    let mut stmt = conn.prepare(
+        "SELECT id, date, completed_at
+         FROM one_off_task
+         WHERE completed_at IS NOT NULL",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut to_delete = Vec::new();
+    for (id, task_date, completed_at) in rows {
+        let completed_local_date = completed_at
+            .as_deref()
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|dt| dt.with_timezone(&tz).date_naive())
+            .or_else(|| NaiveDate::parse_from_str(&task_date, "%Y-%m-%d").ok());
+
+        let Some(done_date) = completed_local_date else {
+            continue;
+        };
+        let age_days = (today - done_date).num_days();
+        let expired = match retention {
+            "next_day" => age_days >= 1,
+            "after_7_days" => age_days >= 7,
+            _ => false,
+        };
+        if expired {
+            to_delete.push(id);
+        }
+    }
+
+    let mut deleted = 0_usize;
+    for id in to_delete {
+        deleted += conn.execute("DELETE FROM one_off_task WHERE id = ?1", params![id])?;
+    }
+    Ok(deleted)
 }

@@ -12,6 +12,8 @@
     "@fontsource/dm-serif-display": "^5.2.5",
     "@fontsource/inter": "^5.2.5",
     "@tauri-apps/api": "^2.9.0",
+    "@types/katex": "^0.16.8",
+    "katex": "^0.19.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

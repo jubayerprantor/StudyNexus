@@ -1,3 +1,4 @@
+import { api } from "../api";
 import type { AppScreen, RoadmapSummary } from "../types";
 
 const PRIMARY_NAV: { id: AppScreen; label: string }[] = [
@@ -58,10 +59,11 @@ interface SidebarProps {
   onOpenCommandPalette: () => void;
   pinnedRoadmaps: RoadmapSummary[];
   dashboardMetric: "topics" | "milestones";
-  displayStreak: number;
-  theme: "light" | "dark";
-  onToggleTheme: () => void;
-  onCollapse?: () => void;
+  navCounts: {
+    today: number;
+    roadmaps: number;
+    logs: number;
+  };
   onOpenRoadmap: (roadmapId: string) => void;
 }
 
@@ -71,57 +73,13 @@ export function Sidebar({
   onOpenCommandPalette,
   pinnedRoadmaps,
   dashboardMetric,
-  displayStreak,
-  theme,
-  onToggleTheme,
-  onCollapse,
+  navCounts,
   onOpenRoadmap,
 }: SidebarProps) {
   const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform);
 
   return (
     <nav className="sn-sidebar" aria-label="Primary">
-      <div className="sn-sidebar-brand">
-        <svg
-          className="w-5 h-5 shrink-0 text-[var(--sidebar-ink)]"
-          viewBox="0 0 24 24"
-          fill="none"
-          aria-hidden="true"
-        >
-          <rect x="2" y="2" width="20" height="20" rx="4" fill="currentColor" />
-          <path
-            d="M7.5 9.5h9M7.5 14.5h6"
-            stroke="var(--sidebar-bg)"
-            strokeWidth="2"
-            strokeLinecap="round"
-          />
-        </svg>
-        <span className="sn-wordmark">StudyNexus</span>
-        {onCollapse && (
-          <button
-            type="button"
-            className="sn-sidebar-collapse-btn"
-            aria-label="Collapse sidebar"
-            title="Collapse sidebar ([)"
-            onClick={onCollapse}
-          >
-            <svg
-              className="w-4 h-4"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <rect x="3" y="4" width="18" height="16" rx="2" />
-              <path d="M9 4v16" />
-              <path d="M15 10l-2 2 2 2" />
-            </svg>
-          </button>
-        )}
-      </div>
 
       <button
         type="button"
@@ -143,22 +101,38 @@ export function Sidebar({
           </svg>
           <span>Search</span>
         </span>
-        <kbd className="sn-kbd tabular">{isMac ? "Cmd K" : "Ctrl K"}</kbd>
+        <span className="sn-kbd-group" aria-hidden="true">
+          <kbd className="sn-kbd">{isMac ? "Cmd" : "Ctrl"}</kbd>
+          <kbd className="sn-kbd">K</kbd>
+        </span>
       </button>
 
       <div className="sn-sidebar-nav-group space-y-0.5">
-        {PRIMARY_NAV.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className="sn-nav-link"
-            aria-current={activeScreen === item.id ? "page" : undefined}
-            onClick={() => onSelectScreen(item.id)}
-          >
-            <NavIcon id={item.id} />
-            <span>{item.label}</span>
-          </button>
-        ))}
+        {PRIMARY_NAV.map((item) => {
+          const badge =
+            item.id === "today"
+              ? navCounts.today
+              : item.id === "roadmaps"
+                ? navCounts.roadmaps
+                : item.id === "logs"
+                  ? navCounts.logs
+                  : null;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className="sn-nav-link"
+              aria-current={activeScreen === item.id ? "page" : undefined}
+              onClick={() => onSelectScreen(item.id)}
+            >
+              <span className="sn-nav-left">
+                <NavIcon id={item.id} />
+                <span>{item.label}</span>
+              </span>
+              {badge !== null && <span className="sn-nav-badge">{badge}</span>}
+            </button>
+          );
+        })}
       </div>
 
       <div className="sn-pin-scroll">
@@ -201,27 +175,15 @@ export function Sidebar({
       </div>
 
       <div className="sn-sidebar-footer">
-        <button
-          type="button"
-          className="sn-nav-link"
-          aria-current={activeScreen === "settings" ? "page" : undefined}
-          onClick={() => onSelectScreen("settings")}
-        >
-          <NavIcon id="settings" />
-          <span>Settings</span>
-        </button>
-
-        <div className="flex items-center justify-between px-2.5 pt-1">
-          <span className="tabular text-xs text-[var(--sidebar-muted)]">
-            {displayStreak} day streak
-          </span>
+        <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-mono text-[var(--sidebar-muted)]">
+          <span>Local SQLite</span>
           <button
             type="button"
-            className="sn-btn-quiet px-2"
-            aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
-            onClick={onToggleTheme}
+            className="hover:text-[var(--sidebar-text)] hover:underline cursor-pointer transition-colors"
+            title="View releases on GitHub"
+            onClick={() => void api.openExternalUrl("https://github.com/jubayerprantor/StudyNexus/releases")}
           >
-            {theme === "light" ? "Dark" : "Light"}
+            v0.1.0
           </button>
         </div>
       </div>

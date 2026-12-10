@@ -141,7 +141,9 @@ impl TimerState {
         }
         if self.phase == TimerPhase::Idle {
             self.phase = TimerPhase::Focus;
-            self.phase_target_secs = self.config.focus_duration_secs;
+            if self.phase_target_secs == 0 {
+                self.phase_target_secs = self.config.focus_duration_secs;
+            }
             self.phase_elapsed_ms = 0;
             self.session_focus_ms = 0;
             self.interruptions = 0;
@@ -173,6 +175,24 @@ impl TimerState {
         let events = self.advance_to(now_ms);
         if self.config.mode != TimerMode::Continuous {
             self.phase_target_secs = self.phase_target_secs.saturating_add(minutes.saturating_mul(60));
+        }
+        events
+    }
+
+    /// Skips an active or paused Pomodoro break and immediately starts the next Focus phase.
+    pub fn skip_break(&mut self, now_ms: u64) -> Vec<TimerEvent> {
+        let mut events = self.advance_to(now_ms);
+        if self.config.mode == TimerMode::Pomodoro && self.phase == TimerPhase::Break {
+            self.phase = TimerPhase::Focus;
+            self.phase_target_secs = self.config.focus_duration_secs;
+            self.phase_elapsed_ms = 0;
+            self.is_running = true;
+            self.last_started_ms = Some(now_ms);
+            events.push(TimerEvent::PhaseChanged {
+                from: TimerPhase::Break,
+                to: TimerPhase::Focus,
+                auto_started: true,
+            });
         }
         events
     }

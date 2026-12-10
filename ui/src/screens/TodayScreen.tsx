@@ -24,21 +24,6 @@ function formatClock(totalSeconds: number): string {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
-function formatHours(minutes: number): string {
-  return (minutes / 60).toFixed(1);
-}
-
-function formatGoalLabel(minutes: number): string {
-  if (minutes % 60 === 0) {
-    const hrs = minutes / 60;
-    return `${hrs} ${hrs === 1 ? "hr" : "hrs"}`;
-  }
-  if (minutes > 60) {
-    return `${(minutes / 60).toFixed(1)} hrs`;
-  }
-  return `${minutes} min`;
-}
-
 interface TodayScreenProps {
   settings: SettingsRecord | null;
   stats: OverallStats | null;
@@ -53,7 +38,8 @@ interface TodayScreenProps {
   onStopTimer: () => void;
   onResetTimer: () => void;
   onAddTime: (minutes: number) => void;
-  onOpenFloat: () => void;
+  onSkipBreak: () => void;
+  onEnterFullscreen: () => void;
   onConfigureSession: (input: {
     title?: string;
     roadmapId?: string | null;
@@ -64,6 +50,8 @@ interface TodayScreenProps {
   onToggleOneOff: (taskId: string, done: boolean, label: string) => void;
   onToggleSchedule: (scheduleId: string, date: string, done: boolean, label: string) => void;
   onCreateOneOff: (title: string) => Promise<void>;
+  onDeleteOneOff: (taskId: string, label: string) => void;
+  onClearCompletedOneOffs: () => void;
   onCreateFirstRoadmap: (input: {
     name: string;
     color: string;
@@ -85,13 +73,16 @@ export function TodayScreen({
   onStopTimer,
   onResetTimer,
   onAddTime,
-  onOpenFloat,
+  onSkipBreak,
+  onEnterFullscreen,
   onConfigureSession,
   onFocusTopic,
   onToggleTopic,
   onToggleOneOff,
   onToggleSchedule,
   onCreateOneOff,
+  onDeleteOneOff,
+  onClearCompletedOneOffs,
   onCreateFirstRoadmap,
 }: TodayScreenProps) {
   const [showCreateRm, setShowCreateRm] = useState(false);
@@ -196,41 +187,28 @@ export function TodayScreen({
     setShowAddTask(false);
   };
 
-  // Week bar scale: fit daily goal at ~83% height unless a day exceeds 1.2x goal.
-  const dailyGoalMins = overview?.dailyGoalMinutes ?? settings?.dailyGoalMinutes ?? 60;
-  const maxDayMins = Math.max(
-    ...(overview?.weekDays.map((d) => d.totalMinutes) ?? [0]),
-    0,
+  const [planFilter, setPlanFilter] = useState<"all" | "classes" | "tasks" | "goals">("all");
+  const [showCompletedTasks, setShowCompletedTasks] = useState(false);
+
+  const scheduleItems = useMemo(
+    () => (overview?.nextUp ?? []).filter((e) => e.itemType === "schedule"),
+    [overview?.nextUp],
   );
-  const scaleMaxMins = Math.max(dailyGoalMins * 1.2, maxDayMins, 60);
-  const goalBottomPx =
-    dailyGoalMins > 0 ? Math.min(92, Math.round((dailyGoalMins / scaleMaxMins) * 96)) : null;
+  const oneOffItems = useMemo(
+    () => (overview?.nextUp ?? []).filter((e) => e.itemType === "oneOff"),
+    [overview?.nextUp],
+  );
+  const activeTasks = useMemo(() => oneOffItems.filter((e) => !e.done), [oneOffItems]);
+  const completedTasks = useMemo(() => oneOffItems.filter((e) => e.done), [oneOffItems]);
+  const topicGoalItems = useMemo(
+    () => (overview?.nextUp ?? []).filter((e) => e.itemType !== "schedule" && e.itemType !== "oneOff"),
+    [overview?.nextUp],
+  );
 
   return (
-    <section aria-labelledby={headingId}>
-      <header className="sn-today-header">
-        <div>
-          <h1 id={headingId} className="sn-today-greeting page-greeting">
-            Good {greetingPeriod}
-            {displayName ? (
-              <>
-                , <em>{displayName}.</em>
-              </>
-            ) : (
-              "."
-            )}
-          </h1>
-          {quote && (
-            <p className="sn-quote-line">
-              &ldquo;{quote.text}&rdquo;{quote.author ? ` — ${quote.author}` : ""}
-            </p>
-          )}
-        </div>
-        <span className="section-lbl">{overview?.dateLabel ?? ""}</span>
-      </header>
-
+    <section className="sn-today-shell" aria-labelledby={headingId}>
       {overview?.isEmpty && (
-        <div className="sn-empty-block">
+        <div className="sn-empty-block mb-8">
           <h2 className="mb-1.5 text-base font-semibold">
             Ready for your first study session.
           </h2>
@@ -385,13 +363,21 @@ export function TodayScreen({
       )}
 
       <div className="sn-today-grid">
-        {/* LEFT COLUMN: TIMER + THIS WEEK */}
-        <div className="min-w-0 space-y-6">
-          <div
-            className="sn-card sn-timer-card p-6"
-            data-running={timer?.isRunning ? "true" : "false"}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)]">
+        {/* LEFT COLUMN: UNBOXED FOCUS TIMER */}
+        <div className="min-w-0">
+          <div className="sn-eyebrow mb-2.5">{overview?.dateLabel ?? ""}</div>
+          <h1 id={headingId} className="sn-today-greeting mb-2">
+            Good {greetingPeriod}
+            {displayName ? `, ${displayName}.` : "."}
+          </h1>
+          {quote && (
+            <p className="sn-quote-line mb-7">
+              &ldquo;{quote.text}&rdquo;{quote.author ? ` — ${quote.author}` : ""}
+            </p>
+          )}
+          {!quote && <div className="mb-7" />}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] mb-4">
             <div role="tablist" aria-label="Timer mode" className="sn-mode-bar border-b-0">
               {MODE_OPTIONS.map((opt) => {
                 const selected = timer?.mode === opt.id;
@@ -411,13 +397,28 @@ export function TodayScreen({
                 );
               })}
             </div>
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--muted)]">
+            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--muted)]">
               {timer?.isRunning && <span className="sn-live-dot" aria-hidden="true" />}
               <span>{statusText}</span>
             </span>
           </div>
 
-          <div className="mt-4 flex flex-wrap items-center gap-3">
+          {timer?.mode === "pomodoro" && (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] uppercase tracking-[0.06em] text-[var(--muted)]">
+              <span>
+                Cycle: {settings?.focusDurationMins ?? 25}m focus ·{" "}
+                {settings?.breakDurationMins ?? 5}m break
+                {timer.phase === "break" ? " (Break active)" : ""}
+              </span>
+              {timer.phase === "break" && (
+                <button type="button" className="sn-btn-quiet" onClick={onSkipBreak}>
+                  Skip break
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2.5 mb-4">
             <label htmlFor={topicPickerId} className="visually-hidden">
               Link session to topic
             </label>
@@ -601,148 +602,130 @@ export function TodayScreen({
               )
             )}
 
-            <button type="button" className="sn-btn ml-auto" onClick={onOpenFloat}>
-              Float window
-            </button>
+            <div className="ml-auto flex items-center gap-2">
+              <button type="button" className="sn-btn" onClick={onEnterFullscreen}>
+                Fullscreen
+              </button>
+            </div>
           </div>
 
-          {timer && (timer.interruptions > 0 || timer.sessionFocusMs > 0) ? (
-            <p className="mt-3 text-xs text-[var(--muted)] tabular">
-              Interruptions: {timer.interruptions}
-              {timer.sessionFocusMs > 0
-                ? ` · Accumulated focus: ${Math.floor(timer.sessionFocusMs / 60000)}m`
-                : ""}{" "}
-              · Strict focus: {settings?.strictFocus ? "On" : "Off"} · Sessions under 60s are discarded on stop.
-            </p>
-          ) : (
-            <p className="mt-3 text-xs text-[var(--muted)]">
-              Strict focus: {settings?.strictFocus ? "On" : "Off"} · Sessions 60s or longer log automatically.
-            </p>
-          )}
+            {timer && (timer.interruptions > 0 || timer.sessionFocusMs > 0) ? (
+              <p className="mt-5 text-xs text-[var(--muted)] tabular">
+                Interruptions: {timer.interruptions}
+                {timer.sessionFocusMs > 0
+                  ? ` · Accumulated focus: ${Math.floor(timer.sessionFocusMs / 60000)}m`
+                  : ""}{" "}
+                · Strict focus: {settings?.strictFocus ? "On" : "Off"} · Sessions under 60s are discarded on stop.
+              </p>
+            ) : (
+              <p className="mt-5 text-xs text-[var(--muted)]">
+                Strict focus: {settings?.strictFocus ? "On" : "Off"} · Sessions 60s or longer log automatically.
+              </p>
+            )}
           </div>
 
-          {/* THIS WEEK STACKED BAR STRIP */}
-          <div className="pt-6 border-t border-[var(--border)]">
-            <div className="mb-4 flex items-baseline justify-between">
-              <span className="section-lbl">This week</span>
-              <span className="tabular text-[0.8125rem] text-[var(--muted)]">
-                {formatHours(overview?.weekTotalMinutes ?? 0)} of{" "}
-                {formatHours(dailyGoalMins * 7)} hrs
-              </span>
-            </div>
+        {/* 1PX VERTICAL HAIRLINE */}
+        <div className="sn-vertical-rule" aria-hidden="true" />
 
-            <div className="sn-week-bars">
-              {goalBottomPx !== null && (
-                <div
-                  className="sn-week-goal-line"
-                  style={{ bottom: `${goalBottomPx}px` }}
-                  aria-hidden="true"
-                />
-              )}
-              {(overview?.weekDays ?? []).map((day) => (
-                <div key={day.date} className="sn-week-col">
-                  {day.segments.map((seg, idx) => {
-                    const h = Math.max(4, Math.round((seg.minutes / scaleMaxMins) * 96));
-                    return (
-                      <i
-                        key={`${day.date}-${seg.roadmapId ?? "personal"}-${idx}`}
-                        className="sn-week-seg"
-                        style={{
-                          height: `${h}px`,
-                          backgroundColor: seg.color ?? "var(--border-strong)",
-                        }}
-                        title={`${seg.roadmapName}: ${seg.minutes}m`}
-                      />
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
-
-            <div className="sn-week-days">
-              {(overview?.weekDays ?? []).map((day) => (
-                <span
-                  key={day.date}
-                  className={day.isToday ? "font-semibold text-[var(--ink)]" : undefined}
+        {/* RIGHT COLUMN: TODAY'S PLAN */}
+        <section className="sn-plan-rail" aria-label="Today's plan">
+          <div className="sn-plan-header">
+            <span>Today&apos;s Plan</span>
+            <div className="sn-plan-filter" role="group" aria-label="Filter plan">
+              {(
+                [
+                  { id: "all", label: "All" },
+                  { id: "classes", label: "Classes" },
+                  { id: "tasks", label: "Tasks" },
+                  { id: "goals", label: "Goals" },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  className="sn-plan-filter-btn"
+                  aria-pressed={planFilter === f.id}
+                  onClick={() => setPlanFilter(f.id)}
                 >
-                  {day.weekdayLabel}
-                </span>
+                  {f.label}
+                </button>
               ))}
             </div>
-            <ul className="visually-hidden" aria-label="Weekly study minutes by day">
-              {(overview?.weekDays ?? []).map((day) => (
-                <li key={`sr-${day.date}`}>
-                  {day.weekdayLabel} ({day.date}): {day.totalMinutes} minutes
-                </li>
-              ))}
-            </ul>
-
-            <p className="mt-2.5 text-xs text-[var(--muted)]">
-              {dailyGoalMins > 0
-                ? `Dashed line is your daily goal, ${formatGoalLabel(dailyGoalMins)}.`
-                : "Set a daily study goal in Settings to see a target line."}
-            </p>
           </div>
-        </div>
 
-        {/* RIGHT COLUMN: NEXT UP */}
-        <section className="sn-today-rail" aria-label="Next up">
-          <div className="section-lbl mb-3">Next up</div>
-
-          {!overview || overview.nextUp.length === 0 ? (
-            <p className="border-t border-[var(--border)] py-4 text-sm text-[var(--muted)]">
-              Nothing pending for today. Add a task below or start a session.
-            </p>
-          ) : (
-            <ul>
-              {overview.nextUp.map((entry) => {
-                if (entry.itemType === "schedule") {
-                  const isCheckable = entry.kind === "task" || entry.kind === "study";
-                  const date = overview.todayDate;
-                  return (
-                    <li key={`sched-${entry.id}`} className="sn-nextup-row">
-                      {isCheckable ? (
-                        <button
-                          type="button"
-                          className="sn-chk-btn"
-                          aria-label={`Mark ${entry.title} done`}
-                          aria-pressed={entry.done}
-                          onClick={() =>
-                            onToggleSchedule(entry.id, date, !entry.done, entry.title)
-                          }
-                        >
-                          <span className="sn-chk-box" />
-                        </button>
-                      ) : (
-                        <span className="w-11 flex-none text-xs text-[var(--muted)] tabular">
-                          {entry.startTime}
-                        </span>
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <div className={entry.done ? "line-through text-[var(--muted)]" : undefined}>
-                          {entry.title}
-                        </div>
-                        <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--muted)]">
-                          {entry.color && (
+          {/* Classes & Events */}
+          {(planFilter === "all" || planFilter === "classes") && (
+            <div className={scheduleItems.length === 0 ? "pb-3 mb-3 border-b border-[var(--border)]" : "sn-plan-section"}>
+              {scheduleItems.length === 0 ? (
+                <p className="text-[12px] text-[var(--muted)]">
+                  No classes or events today.
+                </p>
+              ) : (
+                <>
+                  <div className="sn-plan-section-title">Classes &amp; Events</div>
+                  <ul className="space-y-1.5">
+                    {scheduleItems.map((entry) => {
+                      const isCheckable = entry.kind === "task" || entry.kind === "study";
+                      const date = overview?.todayDate ?? "";
+                      return (
+                        <li key={`sched-${entry.id}`} className="sn-plan-row items-start">
+                          {isCheckable ? (
+                            <button
+                              type="button"
+                              className="sn-chk-btn -mt-1.5"
+                              aria-label={`Mark ${entry.title} done`}
+                              aria-pressed={entry.done}
+                              onClick={() =>
+                                onToggleSchedule(entry.id, date, !entry.done, entry.title)
+                              }
+                            >
+                              <span className="sn-chk-box" />
+                            </button>
+                          ) : (
                             <span
-                              className="sn-swatch-dot"
-                              style={{ backgroundColor: entry.color }}
+                              className="sn-event-square"
+                              style={entry.color ? { backgroundColor: entry.color } : undefined}
                               aria-hidden="true"
                             />
                           )}
-                          <span className="tabular">
-                            {entry.startTime}–{entry.endTime}
-                            {entry.roadmapName ? ` · ${entry.roadmapName}` : ""}
-                          </span>
-                        </div>
-                      </div>
-                    </li>
-                  );
-                }
+                          <div className="min-w-0 flex-1">
+                            <div
+                              className={`text-[13px] font-medium leading-snug ${
+                                entry.done ? "line-through text-[var(--muted)]" : "text-[var(--ink)]"
+                              }`}
+                            >
+                              {entry.title}
+                            </div>
+                            <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
+                              {entry.startTime}–{entry.endTime}
+                              {entry.roadmapName ? ` · ${entry.roadmapName}` : ""}
+                            </div>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
+              )}
+            </div>
+          )}
 
-                if (entry.itemType === "oneOff") {
-                  return (
-                    <li key={`oneoff-${entry.id}`} className="sn-nextup-row">
+          {/* Tasks */}
+          {(planFilter === "all" || planFilter === "tasks") && (
+            <div className="sn-plan-section">
+              <div className="sn-plan-section-title">Tasks</div>
+              {activeTasks.length === 0 && completedTasks.length === 0 ? (
+                <p className="text-[12px] text-[var(--muted)] mb-1">
+                  A blank slate for today.
+                </p>
+              ) : activeTasks.length === 0 ? (
+                <p className="text-[12px] text-[var(--muted)] mb-1">
+                  All tasks completed.
+                </p>
+              ) : (
+                <ul className="mb-1">
+                  {activeTasks.map((entry) => (
+                    <li key={`oneoff-${entry.id}`} className="sn-plan-row group">
                       <button
                         type="button"
                         className="sn-chk-btn"
@@ -753,85 +736,174 @@ export function TodayScreen({
                         <span className="sn-chk-box" />
                       </button>
                       <div className="min-w-0 flex-1">
-                        <div className={entry.done ? "line-through text-[var(--muted)]" : undefined}>
+                        <div className="text-[13px] text-[var(--ink)] leading-snug">
                           {entry.title}
                         </div>
-                        <div className="mt-0.5 text-xs text-[var(--muted)] tabular">
-                          {entry.time ? `${entry.time} · One-off task` : "One-off task"}
-                        </div>
+                        {entry.time && (
+                          <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
+                            {entry.time}
+                          </div>
+                        )}
                       </div>
+                      <button
+                        type="button"
+                        className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity inline-flex items-center justify-center min-w-[28px] min-h-[28px] rounded-[var(--radius-sm)] text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer shrink-0"
+                        aria-label={`Delete ${entry.title}`}
+                        title="Delete task"
+                        onClick={() => onDeleteOneOff(entry.id, entry.title)}
+                      >
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                          <line x1="6" y1="6" x2="18" y2="18" />
+                          <line x1="18" y1="6" x2="6" y2="18" />
+                        </svg>
+                      </button>
                     </li>
-                  );
-                }
+                  ))}
+                </ul>
+              )}
 
-                return (
-                  <li key={`topic-${entry.topicId}`} className="sn-nextup-row">
+              <button
+                type="button"
+                className="flex min-h-[38px] w-full items-center text-left text-[12.5px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                onClick={() => setShowAddTask((v) => !v)}
+              >
+                + Add a task
+              </button>
+
+              {showAddTask && (
+                <form
+                  onSubmit={(e) => void handleAddTaskSubmit(e)}
+                  className="mt-2 border-t border-[var(--border)] pt-2.5"
+                >
+                  <label htmlFor={taskInputId} className="section-lbl mb-1.5 block">
+                    New one-off task
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      id={taskInputId}
+                      type="text"
+                      className="sn-input"
+                      placeholder="e.g., Review lecture slides"
+                      value={newTaskTitle}
+                      onChange={(e) => setNewTaskTitle(e.target.value)}
+                      required
+                    />
+                    <button type="submit" className="sn-btn sn-btn-primary">
+                      Add
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {completedTasks.length > 0 && (
+                <div className="mt-2 pt-2 border-t border-[var(--border-subtle)]">
+                  <div className="flex items-center justify-between gap-2">
                     <button
                       type="button"
-                      className="sn-chk-btn"
-                      aria-label={`Mark ${entry.title} done`}
-                      aria-pressed={entry.done}
-                      onClick={() => onToggleTopic(entry.topicId, !entry.done, entry.title)}
+                      className="flex items-center gap-1.5 text-[11.5px] font-mono text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer py-1"
+                      aria-expanded={showCompletedTasks}
+                      onClick={() => setShowCompletedTasks((v) => !v)}
                     >
-                      <span className="sn-chk-box" />
+                      <span>{showCompletedTasks ? "▾" : "▸"}</span>
+                      <span>Completed ({completedTasks.length})</span>
                     </button>
-                    <div className="min-w-0 flex-1">
-                      <div>{entry.title}</div>
-                      <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--muted)]">
-                        <span
-                          className="sn-swatch-dot"
-                          style={{ backgroundColor: entry.color }}
-                          aria-hidden="true"
-                        />
-                        <span>
-                          {entry.roadmapName} · {entry.milestoneTitle}
-                        </span>
-                      </div>
-                    </div>
                     <button
                       type="button"
-                      className="sn-btn-quiet"
-                      onClick={() => onFocusTopic(entry)}
+                      className="text-[11px] font-mono text-[var(--muted)] hover:text-[var(--danger)] cursor-pointer px-1.5 py-0.5 rounded-[var(--radius-sm)] transition-colors"
+                      title="Delete all completed one-off tasks"
+                      onClick={onClearCompletedOneOffs}
                     >
-                      Focus
+                      Clear
                     </button>
-                  </li>
-                );
-              })}
-            </ul>
+                  </div>
+
+                  {showCompletedTasks && (
+                    <ul className="mt-1">
+                      {completedTasks.map((entry) => (
+                        <li key={`oneoff-done-${entry.id}`} className="sn-plan-row group opacity-70">
+                          <button
+                            type="button"
+                            className="sn-chk-btn"
+                            aria-label={`Mark ${entry.title} incomplete`}
+                            aria-pressed={entry.done}
+                            onClick={() => onToggleOneOff(entry.id, !entry.done, entry.title)}
+                          >
+                            <span className="sn-chk-box" />
+                          </button>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[12.5px] line-through text-[var(--muted)] leading-snug">
+                              {entry.title}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity inline-flex items-center justify-center min-w-[28px] min-h-[28px] rounded-[var(--radius-sm)] text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer shrink-0"
+                            aria-label={`Delete ${entry.title}`}
+                            title="Delete task"
+                            onClick={() => onDeleteOneOff(entry.id, entry.title)}
+                          >
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                              <line x1="6" y1="6" x2="18" y2="18" />
+                              <line x1="18" y1="6" x2="6" y2="18" />
+                            </svg>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
           )}
 
-          <button
-            type="button"
-            className="flex min-h-[48px] w-full items-center border-t border-[var(--border)] text-left text-sm text-[var(--muted)] hover:text-[var(--ink)]"
-            onClick={() => setShowAddTask((v) => !v)}
-          >
-            + Add a task
-          </button>
-
-          {showAddTask && (
-            <form
-              onSubmit={(e) => void handleAddTaskSubmit(e)}
-              className="border-t border-[var(--border)] pt-3"
-            >
-              <label htmlFor={taskInputId} className="section-lbl mb-1.5 block">
-                New one-off task
-              </label>
-              <div className="flex gap-2">
-                <input
-                  id={taskInputId}
-                  type="text"
-                  className="sn-input"
-                  placeholder="e.g., Review lecture slides"
-                  value={newTaskTitle}
-                  onChange={(e) => setNewTaskTitle(e.target.value)}
-                  required
-                />
-                <button type="submit" className="sn-btn sn-btn-primary">
-                  Add
-                </button>
-              </div>
-            </form>
+          {/* Roadmap Goals */}
+          {(planFilter === "all" || planFilter === "goals") && (
+            <div className="sn-plan-section">
+              <div className="sn-plan-section-title">Roadmap Goals</div>
+              {topicGoalItems.length === 0 ? (
+                <p className="text-[12px] text-[var(--muted)]">
+                  No active roadmap topics queued.
+                </p>
+              ) : (
+                <ul>
+                  {topicGoalItems.map((entry) => (
+                    <li key={`topic-${entry.topicId}`} className="sn-plan-row">
+                      <button
+                        type="button"
+                        className="sn-chk-btn"
+                        aria-label={`Mark ${entry.title} done`}
+                        aria-pressed={entry.done}
+                        onClick={() => onToggleTopic(entry.topicId, !entry.done, entry.title)}
+                      >
+                        <span className="sn-chk-box" />
+                      </button>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] text-[var(--ink)] leading-snug">
+                          {entry.title}
+                        </div>
+                        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--muted)]">
+                          <span
+                            className="sn-swatch-dot"
+                            style={{ backgroundColor: entry.color }}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">
+                            {entry.roadmapName} · {entry.milestoneTitle}
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="sn-btn-quiet shrink-0"
+                        onClick={() => onFocusTopic(entry)}
+                      >
+                        Focus
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           )}
         </section>
       </div>

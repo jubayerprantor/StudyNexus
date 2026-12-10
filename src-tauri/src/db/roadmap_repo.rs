@@ -190,7 +190,8 @@ pub fn get_roadmap(conn: &Connection, roadmap_id: &str) -> Result<RoadmapDetail,
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut topic_stmt = conn.prepare(
-        "SELECT t.id, t.milestone_id, t.title, t.done, t.position, t.completed_at, t.created_at, t.updated_at
+        "SELECT t.id, t.milestone_id, t.title, t.done, t.position, t.completed_at,
+                t.notes_markdown, t.resources_json, t.created_at, t.updated_at
          FROM topic t
          JOIN milestone m ON m.id = t.milestone_id
          WHERE m.roadmap_id = ?1
@@ -633,6 +634,8 @@ pub fn add_milestone(
             done: topic.done,
             position: pos as i64,
             completed_at: t_completed,
+            notes_markdown: None,
+            resources: Vec::new(),
             created_at: now.clone(),
             updated_at: now.clone(),
         });

@@ -6,6 +6,10 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 
+fn default_completed_task_retention() -> String {
+    "next_day".to_string()
+}
+
 /// Deserializes an omitted JSON key as `None`, `null` as `Some(None)`, and a value as `Some(Some(v))`.
 pub fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
@@ -41,6 +45,8 @@ pub struct SettingsRecord {
     pub dashboard_metric: String,
     pub daily_goal_minutes: i64,
     pub yearly_goal_hours: i64,
+    #[serde(default = "default_completed_task_retention")]
+    pub completed_task_retention: String,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -71,6 +77,7 @@ pub struct UpdateSettingsInput {
     pub dashboard_metric: Option<String>,
     pub daily_goal_minutes: Option<i64>,
     pub yearly_goal_hours: Option<i64>,
+    pub completed_task_retention: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,6 +113,13 @@ pub struct CreateSubjectInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct TopicResource {
+    pub title: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TopicRecord {
     pub id: String,
     pub milestone_id: String,
@@ -113,6 +127,10 @@ pub struct TopicRecord {
     pub done: bool,
     pub position: i64,
     pub completed_at: Option<String>,
+    #[serde(default)]
+    pub notes_markdown: Option<String>,
+    #[serde(default)]
+    pub resources: Vec<TopicResource>,
     pub created_at: String,
     pub updated_at: String,
 }

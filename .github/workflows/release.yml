@@ -58,10 +58,12 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STUDYNEXUS_GDRIVE_CLIENT_ID: ${{ secrets.STUDYNEXUS_GDRIVE_CLIENT_ID }}
+          STUDYNEXUS_GDRIVE_CLIENT_SECRET: ${{ secrets.STUDYNEXUS_GDRIVE_CLIENT_SECRET }}
         with:
           tagName: v__VERSION__
           releaseName: "StudyNexus v__VERSION__"
           releaseBody: "Cross-platform desktop installers for Windows, macOS, and Linux."
           releaseDraft: true
-          prerelease: false
+          prerelease: ${{ contains(github.ref_name, '-beta') || contains(github.ref_name, '-alpha') || contains(github.ref_name, '-rc') }}
           args: ${{ matrix.args }}

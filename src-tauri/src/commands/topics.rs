@@ -1,21 +1,26 @@
 //! Tauri commands for milestone topics.
 
-use tauri::State;
+use tauri::{AppHandle, Emitter, Runtime, State};
 
-use crate::db::models::{ToggleTopicResult, TopicRecord};
+use crate::db::models::{ToggleTopicResult, TopicRecord, TopicResource};
 use crate::db::topic_repo;
 use crate::state::AppState;
 
 use super::CommandError;
 
 #[tauri::command]
-pub fn toggle_topic(
+pub fn toggle_topic<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     topic_id: String,
     done: bool,
 ) -> Result<ToggleTopicResult, CommandError> {
-    let mut db = state.lock_db()?;
-    Ok(topic_repo::toggle_topic(db.conn_mut(), &topic_id, done)?)
+    let res = {
+        let mut db = state.lock_db()?;
+        topic_repo::toggle_topic(db.conn_mut(), &topic_id, done)?
+    };
+    let _ = app.emit("data:changed", ());
+    Ok(res)
 }
 
 #[tauri::command]
@@ -60,4 +65,34 @@ pub fn reorder_topics(
         &milestone_id,
         &ordered_ids,
     )?)
+}
+
+#[tauri::command]
+pub fn update_topic_notes<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    topic_id: String,
+    notes_markdown: Option<String>,
+) -> Result<TopicRecord, CommandError> {
+    let topic = {
+        let db = state.lock_db()?;
+        topic_repo::update_topic_notes(db.conn(), &topic_id, notes_markdown)?
+    };
+    let _ = app.emit("data:changed", ());
+    Ok(topic)
+}
+
+#[tauri::command]
+pub fn update_topic_resources<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    topic_id: String,
+    resources: Vec<TopicResource>,
+) -> Result<TopicRecord, CommandError> {
+    let topic = {
+        let db = state.lock_db()?;
+        topic_repo::update_topic_resources(db.conn(), &topic_id, resources)?
+    };
+    let _ = app.emit("data:changed", ());
+    Ok(topic)
 }

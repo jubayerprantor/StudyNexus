@@ -1,12 +1,24 @@
-//! Tauri commands for JSON backup export/import and Markdown roadmap export.
+//! Tauri commands for JSON backup export/import, Markdown roadmap export,
+//! and Phase D dual automatic snapshot backups (Local Sync Folder + Google Drive appData).
+
+use std::path::Path;
 
 use chrono::Utc;
-use tauri::State;
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
+use crate::backup_sync::{self, BackupSyncStatus, SyncExecutionResult};
 use crate::db::backup_repo::{self, BackupImportSummary, ImportMode};
+use crate::desktop;
 use crate::state::AppState;
 
 use super::CommandError;
+
+fn err_internal(msg: impl ToString) -> CommandError {
+    CommandError {
+        code: "internal",
+        message: msg.to_string(),
+    }
+}
 
 #[tauri::command]
 pub fn export_backup_json(state: State<'_, AppState>) -> Result<String, CommandError> {
@@ -15,18 +27,18 @@ pub fn export_backup_json(state: State<'_, AppState>) -> Result<String, CommandE
 }
 
 #[tauri::command]
-pub fn import_backup_json(
+pub fn import_backup_json<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     raw_json: String,
     mode: ImportMode,
 ) -> Result<BackupImportSummary, CommandError> {
-    let mut db = state.lock_db()?;
-    Ok(backup_repo::import_backup_json(
-        db.conn_mut(),
-        &raw_json,
-        mode,
-        Utc::now(),
-    )?)
+    let summary = {
+        let mut db = state.lock_db()?;
+        backup_repo::import_backup_json(db.conn_mut(), &raw_json, mode, Utc::now())?
+    };
+    let _ = app.emit("data:changed", ());
+    Ok(summary)
 }
 
 #[tauri::command]
@@ -36,4 +48,173 @@ pub fn export_roadmap_markdown(
 ) -> Result<String, CommandError> {
     let db = state.lock_db()?;
     Ok(backup_repo::export_roadmap_markdown(db.conn(), &roadmap_id)?)
+}
+
+#[tauri::command]
+pub fn get_backup_sync_status<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<BackupSyncStatus, CommandError> {
+    let app_data_dir = app.path().app_data_dir().map_err(err_internal)?;
+    Ok(backup_sync::build_sync_status(&app_data_dir))
+}
+
+#[tauri::command]
+pub async fn pick_local_sync_folder() -> Result<Option<String>, CommandError> {
+    let picked = rfd::AsyncFileDialog::new()
+        .set_title("Choose StudyNexus Snapshot Folder")
+        .pick_folder()
+        .await;
+    Ok(picked.map(|h| h.path().to_string_lossy().to_string()))
+}
+
+#[tauri::command]
+pub fn configure_local_sync<R: Runtime>(
+    app: AppHandle<R>,
+    enabled: bool,
+    dir: Option<String>,
+) -> Result<BackupSyncStatus, CommandError> {
+    let app_data_dir = app.path().app_data_dir().map_err(err_internal)?;
+    let mut cfg = backup_sync::load_sync_config(&app_data_dir);
+    cfg.local_sync_enabled = enabled;
+    if let Some(d) = dir {
+        let trimmed = d.trim();
+        cfg.local_sync_dir = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        };
+    }
+    if cfg.local_sync_enabled && cfg.local_sync_dir.is_none() {
+        return Err(err_internal(
+            "Select a local sync folder before enabling automatic local snapshots.",
+        ));
+    }
+    if cfg.local_sync_enabled {
+        if let Some(ref d) = cfg.local_sync_dir {
+            std::fs::create_dir_all(d).map_err(err_internal)?;
+        }
+    }
+    backup_sync::save_sync_config(&app_data_dir, &cfg).map_err(err_internal)?;
+    let _ = app.emit("backup-sync:changed", ());
+    Ok(backup_sync::build_sync_status(&app_data_dir))
+}
+
+#[tauri::command]
+pub fn open_local_sync_folder<R: Runtime>(app: AppHandle<R>) -> Result<(), CommandError> {
+    let app_data_dir = app.path().app_data_dir().map_err(err_internal)?;
+    let cfg = backup_sync::load_sync_config(&app_data_dir);
+    let dir = cfg
+        .local_sync_dir
+        .ok_or_else(|| err_internal("No local sync folder configured."))?;
+    desktop::open_folder_in_os(Path::new(&dir)).map_err(err_internal)
+}
+
+#[tauri::command]
+pub async fn sync_backups_now<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    target: Option<String>,
+) -> Result<SyncExecutionResult, CommandError> {
+    let app_data_dir = app.path().app_data_dir().map_err(err_internal)?;
+    let mut cfg = backup_sync::load_sync_config(&app_data_dir);
+    let (filename, gz_bytes) = {
+        let db = state.lock_db()?;
+        backup_sync::build_compressed_snapshot(db.conn(), Utc::now())?
+    };
+
+    let want_local = matches!(target.as_deref(), None | Some("all") | Some("local"));
+    let want_gdrive = matches!(target.as_deref(), None | Some("all") | Some("gdrive"));
+
+    let mut local_written = false;
+    if want_local && (target.as_deref() == Some("local") || cfg.local_sync_enabled) {
+        if let Some(ref dir) = cfg.local_sync_dir {
+            backup_sync::write_local_snapshot_and_rotate(Path::new(dir), &filename, &gz_bytes)
+                .map_err(err_internal)?;
+            cfg.last_local_synced_at = Some(Utc::now().to_rfc3339());
+            backup_sync::save_sync_config(&app_data_dir, &cfg).map_err(err_internal)?;
+            local_written = true;
+        } else if target.as_deref() == Some("local") {
+            return Err(err_internal("No local sync folder configured."));
+        }
+    }
+
+    let mut gdrive_uploaded = false;
+    if want_gdrive && cfg.gdrive_connected {
+        backup_sync::upload_snapshot_to_gdrive(&app_data_dir, &filename, &gz_bytes)
+            .await
+            .map_err(err_internal)?;
+        gdrive_uploaded = true;
+    } else if target.as_deref() == Some("gdrive") && !cfg.gdrive_connected {
+        return Err(err_internal("Google Drive is not connected."));
+    }
+
+    let _ = app.emit("backup-sync:changed", ());
+    Ok(SyncExecutionResult {
+        local_written,
+        gdrive_uploaded,
+        status: backup_sync::build_sync_status(&app_data_dir),
+    })
+}
+
+#[tauri::command]
+pub fn restore_latest_local_backup<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    mode: ImportMode,
+) -> Result<BackupImportSummary, CommandError> {
+    let app_data_dir = app.path().app_data_dir().map_err(err_internal)?;
+    let cfg = backup_sync::load_sync_config(&app_data_dir);
+    let dir = cfg
+        .local_sync_dir
+        .ok_or_else(|| err_internal("No local sync folder configured."))?;
+    let summary = {
+        let mut db = state.lock_db()?;
+        backup_sync::restore_latest_local_snapshot(db.conn_mut(), Path::new(&dir), mode)
+            .map_err(err_internal)?
+    };
+    let _ = app.emit("data:changed", ());
+    Ok(summary)
+}
+
+#[tauri::command]
+pub async fn connect_google_drive<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<BackupSyncStatus, CommandError> {
+    let app_data_dir = app.path().app_data_dir().map_err(err_internal)?;
+    let status = backup_sync::connect_google_drive(&app_data_dir)
+        .await
+        .map_err(err_internal)?;
+    let _ = app.emit("backup-sync:changed", ());
+    Ok(status)
+}
+
+#[tauri::command]
+pub fn disconnect_google_drive<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<BackupSyncStatus, CommandError> {
+    let app_data_dir = app.path().app_data_dir().map_err(err_internal)?;
+    backup_sync::clear_refresh_token();
+    let mut cfg = backup_sync::load_sync_config(&app_data_dir);
+    cfg.gdrive_connected = false;
+    cfg.gdrive_account_email = None;
+    backup_sync::save_sync_config(&app_data_dir, &cfg).map_err(err_internal)?;
+    let _ = app.emit("backup-sync:changed", ());
+    Ok(backup_sync::build_sync_status(&app_data_dir))
+}
+
+#[tauri::command]
+pub async fn restore_latest_gdrive_backup<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    mode: ImportMode,
+) -> Result<BackupImportSummary, CommandError> {
+    let raw_json = backup_sync::download_latest_gdrive_snapshot_json()
+        .await
+        .map_err(err_internal)?;
+    let summary = {
+        let mut db = state.lock_db()?;
+        backup_repo::import_backup_json(db.conn_mut(), &raw_json, mode, Utc::now())?
+    };
+    let _ = app.emit("data:changed", ());
+    Ok(summary)
 }

@@ -15,7 +15,7 @@ const SETTINGS_SELECT_COLS: &str = "
     focus_duration_mins, break_duration_mins, strict_focus, timer_increment_mins,
     auto_consume_freeze, auto_start_pomodoro, show_quote, custom_quote_text,
     custom_quote_author, dashboard_metric, daily_goal_minutes, yearly_goal_hours,
-    created_at, updated_at
+    completed_task_retention, created_at, updated_at
 ";
 
 fn map_settings_row(row: &Row<'_>) -> Result<SettingsRecord, rusqlite::Error> {
@@ -39,8 +39,9 @@ fn map_settings_row(row: &Row<'_>) -> Result<SettingsRecord, rusqlite::Error> {
         dashboard_metric: row.get(16)?,
         daily_goal_minutes: row.get(17)?,
         yearly_goal_hours: row.get(18)?,
-        created_at: row.get(19)?,
-        updated_at: row.get(20)?,
+        completed_task_retention: row.get(19)?,
+        created_at: row.get(20)?,
+        updated_at: row.get(21)?,
     })
 }
 
@@ -142,6 +143,18 @@ pub fn update_settings(
         }
         current.yearly_goal_hours = goal;
     }
+    if let Some(retention) = input.completed_task_retention {
+        match retention.as_str() {
+            "next_day" | "after_7_days" | "never" => {
+                current.completed_task_retention = retention;
+            }
+            _ => {
+                return Err(DbError::Validation(format!(
+                    "invalid completed_task_retention '{retention}'"
+                )));
+            }
+        }
+    }
 
     let now = now_utc_rfc3339();
     conn.execute(
@@ -164,7 +177,8 @@ pub fn update_settings(
             dashboard_metric = ?17,
             daily_goal_minutes = ?18,
             yearly_goal_hours = ?19,
-            updated_at = ?20
+            completed_task_retention = ?20,
+            updated_at = ?21
          WHERE id = ?1",
         params![
             current.id,
@@ -186,6 +200,7 @@ pub fn update_settings(
             current.dashboard_metric,
             current.daily_goal_minutes,
             current.yearly_goal_hours,
+            current.completed_task_retention,
             now,
         ],
     )?;

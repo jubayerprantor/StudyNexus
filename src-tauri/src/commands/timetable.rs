@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use chrono::Utc;
-use tauri::State;
+use tauri::{AppHandle, Emitter, Runtime, State};
 
 use crate::db::models::{
     AddIcsFileInput, AddIcsUrlInput, CalendarSourceRecord, CreateScheduleInput, ScheduleRecord,
@@ -55,12 +55,17 @@ pub fn delete_schedule(
 }
 
 #[tauri::command]
-pub fn delete_one_off_task(
+pub fn delete_one_off_task<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     task_id: String,
 ) -> Result<(), CommandError> {
-    let db = state.lock_db()?;
-    Ok(today_repo::delete_one_off_task(db.conn(), &task_id)?)
+    {
+        let db = state.lock_db()?;
+        today_repo::delete_one_off_task(db.conn(), &task_id)?;
+    }
+    let _ = app.emit("data:changed", ());
+    Ok(())
 }
 
 #[tauri::command]

@@ -19,6 +19,9 @@ interface CommandPaletteProps {
   timer: TimerSyncPayload | null;
   onStartOrPauseTimer: () => void;
   onStopTimer: () => void;
+  onOpenFloat?: () => void;
+  theme?: "light" | "dark";
+  onToggleTheme?: () => void;
   onFocusTopic: (topic: NextUpTopicItem) => void;
   onAddQuickTask: (title: string) => Promise<void>;
 }
@@ -33,6 +36,9 @@ export function CommandPalette({
   timer,
   onStartOrPauseTimer,
   onStopTimer,
+  onOpenFloat,
+  theme,
+  onToggleTheme,
   onFocusTopic,
   onAddQuickTask,
 }: CommandPaletteProps) {
@@ -133,6 +139,26 @@ export function CommandPalette({
       });
     }
 
+    if (onOpenFloat) {
+      staticActions.push({
+        id: "timer-float",
+        group: "Timer",
+        label: "Toggle Companion Widget",
+        hint: "Widget",
+        run: onOpenFloat,
+      });
+    }
+
+    if (onToggleTheme) {
+      staticActions.push({
+        id: "toggle-theme",
+        group: "Screens",
+        label: `Switch to ${theme === "dark" ? "Warm Alabaster Light" : "Matte Charcoal Dark"} theme`,
+        hint: "Theme",
+        run: onToggleTheme,
+      });
+    }
+
     for (const rm of roadmaps) {
       staticActions.push({
         id: `rm-${rm.id}`,
@@ -168,12 +194,15 @@ export function CommandPalette({
     availableTopics,
     onAddQuickTask,
     onFocusTopic,
+    onOpenFloat,
     onOpenRoadmap,
     onSelectScreen,
     onStartOrPauseTimer,
     onStopTimer,
+    onToggleTheme,
     query,
     roadmaps,
+    theme,
     timer,
   ]);
 

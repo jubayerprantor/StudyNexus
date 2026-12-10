@@ -2,13 +2,18 @@
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
-use super::models::{ToggleTopicResult, TopicRecord};
+use super::models::{ToggleTopicResult, TopicRecord, TopicResource};
 use super::{
     from_sqlite_bool, new_id, now_utc_rfc3339, promote_roadmap_if_inactive,
     recalculate_milestone_status, to_sqlite_bool, validate_exact_id_set, DbError,
 };
 
 pub(crate) fn map_topic_row(row: &Row<'_>) -> Result<TopicRecord, rusqlite::Error> {
+    let raw_resources: Option<String> = row.get(7)?;
+    let resources = raw_resources
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<Vec<TopicResource>>(s).ok())
+        .unwrap_or_default();
     Ok(TopicRecord {
         id: row.get(0)?,
         milestone_id: row.get(1)?,
@@ -16,14 +21,17 @@ pub(crate) fn map_topic_row(row: &Row<'_>) -> Result<TopicRecord, rusqlite::Erro
         done: from_sqlite_bool(row.get(3)?),
         position: row.get(4)?,
         completed_at: row.get(5)?,
-        created_at: row.get(6)?,
-        updated_at: row.get(7)?,
+        notes_markdown: row.get(6)?,
+        resources,
+        created_at: row.get(8)?,
+        updated_at: row.get(9)?,
     })
 }
 
 fn fetch_topic(conn: &Connection, topic_id: &str) -> Result<TopicRecord, DbError> {
     conn.query_row(
-        "SELECT id, milestone_id, title, done, position, completed_at, created_at, updated_at
+        "SELECT id, milestone_id, title, done, position, completed_at,
+                notes_markdown, resources_json, created_at, updated_at
          FROM topic WHERE id = ?1",
         params![topic_id],
         map_topic_row,
@@ -142,6 +150,66 @@ pub fn update_topic_title(
     fetch_topic(conn, topic_id)
 }
 
+/// Updates a topic's Markdown notes (`None` when blank).
+pub fn update_topic_notes(
+    conn: &Connection,
+    topic_id: &str,
+    notes_markdown: Option<String>,
+) -> Result<TopicRecord, DbError> {
+    let normalized = notes_markdown.and_then(|s| {
+        if s.trim().is_empty() {
+            None
+        } else {
+            Some(s)
+        }
+    });
+    let now = now_utc_rfc3339();
+    let changed = conn.execute(
+        "UPDATE topic SET notes_markdown = ?2, updated_at = ?3 WHERE id = ?1",
+        params![topic_id, normalized, now],
+    )?;
+    if changed == 0 {
+        return Err(DbError::NotFound(format!("topic '{topic_id}'")));
+    }
+    fetch_topic(conn, topic_id)
+}
+
+/// Validates and updates a topic's resource links (`resources_json`).
+pub fn update_topic_resources(
+    conn: &Connection,
+    topic_id: &str,
+    resources: Vec<TopicResource>,
+) -> Result<TopicRecord, DbError> {
+    let mut sanitized = Vec::with_capacity(resources.len());
+    for res in resources {
+        let title = res.title.trim();
+        let url = res.url.trim();
+        if title.is_empty() {
+            return Err(DbError::Validation("resource title cannot be empty".into()));
+        }
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return Err(DbError::Validation(
+                "resource URL must start with http:// or https://".into(),
+            ));
+        }
+        sanitized.push(TopicResource {
+            title: title.to_string(),
+            url: url.to_string(),
+        });
+    }
+    let json = serde_json::to_string(&sanitized)
+        .map_err(|e| DbError::Validation(format!("failed to serialize resources: {e}")))?;
+    let now = now_utc_rfc3339();
+    let changed = conn.execute(
+        "UPDATE topic SET resources_json = ?2, updated_at = ?3 WHERE id = ?1",
+        params![topic_id, json, now],
+    )?;
+    if changed == 0 {
+        return Err(DbError::NotFound(format!("topic '{topic_id}'")));
+    }
+    fetch_topic(conn, topic_id)
+}
+
 /// Deletes a topic, compacts sibling positions, and recalculates parent milestone status.
 pub fn delete_topic(conn: &mut Connection, topic_id: &str) -> Result<(), DbError> {
     let now = now_utc_rfc3339();
@@ -216,7 +284,8 @@ pub fn reorder_topics(
     }
 
     let mut out_stmt = tx.prepare(
-        "SELECT id, milestone_id, title, done, position, completed_at, created_at, updated_at
+        "SELECT id, milestone_id, title, done, position, completed_at,
+                notes_markdown, resources_json, created_at, updated_at
          FROM topic WHERE milestone_id = ?1 ORDER BY position ASC",
     )?;
     let updated = out_stmt

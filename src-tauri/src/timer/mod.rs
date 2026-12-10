@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use studynexus_core::timer::{
     TimerConfig, TimerEvent, TimerMode, TimerPhase, TimerState,
 };
-use tauri::{AppHandle, Emitter, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::db::models::{LogSessionInput, SessionRecord};
 use crate::db::timer_repo::{
@@ -64,6 +64,7 @@ struct TimerRuntime {
     state: TimerState,
     recovered: bool,
     last_checkpoint_ms: u64,
+    last_local_date: Option<chrono::NaiveDate>,
     shutdown: bool,
 }
 
@@ -97,12 +98,16 @@ impl TimerService {
             None => (TimerState::new(default_config), false),
         };
 
+        let last_local_date =
+            crate::db::today_repo::current_local_date(guard.conn(), chrono::Utc::now()).ok();
+
         Ok(Self {
             origin: Instant::now(),
             inner: Arc::new(Mutex::new(TimerRuntime {
                 state,
                 recovered,
                 last_checkpoint_ms: 0,
+                last_local_date,
                 shutdown: false,
             })),
             notify: Arc::new(Condvar::new()),
@@ -131,13 +136,16 @@ impl TimerService {
                     return;
                 }
                 if !guard.state.is_running {
-                    guard = match service.notify.wait(guard) {
-                        Ok(g) => g,
+                    let (g, _) = match service.notify.wait_timeout(guard, Duration::from_secs(60)) {
+                        Ok(res) => res,
                         Err(_) => return,
                     };
+                    guard = g;
                     if guard.shutdown {
                         return;
                     }
+                    drop(guard);
+                    service.check_day_rollover(&app, &db);
                     continue;
                 }
 
@@ -178,7 +186,39 @@ impl TimerService {
             if let Err(err) = service.tick_background(&app, &db) {
                 eprintln!("timer background tick error: {err}");
             }
+            service.check_day_rollover(&app, &db);
         })
+    }
+
+    fn check_day_rollover<R: Runtime>(&self, app: &AppHandle<R>, db: &Arc<Mutex<Database>>) {
+        let now = chrono::Utc::now();
+        let today = {
+            let Ok(guard) = db.lock() else {
+                return;
+            };
+            crate::db::today_repo::current_local_date(guard.conn(), now).ok()
+        };
+        let Some(today) = today else {
+            return;
+        };
+        let rolled_over = {
+            let Ok(mut rt) = self.inner.lock() else {
+                return;
+            };
+            if rt.last_local_date != Some(today) {
+                let was_set = rt.last_local_date.is_some();
+                rt.last_local_date = Some(today);
+                was_set
+            } else {
+                false
+            }
+        };
+        if rolled_over {
+            if let Ok(guard) = db.lock() {
+                let _ = crate::db::today_repo::cleanup_completed_one_off_tasks(guard.conn(), now);
+            }
+            let _ = app.emit("data:changed", ());
+        }
     }
 
     fn tick_background<R: Runtime>(
@@ -219,32 +259,91 @@ impl TimerService {
 
         let (logged, _) = apply_events_and_checkpoint(db, &state_snapshot, &events)?;
 
+        let notify = crate::desktop::should_notify_completion(app);
         if let Some(ref session) = logged {
             let _ = app.emit("timer:session-logged", session);
-            crate::desktop::send_native_notification(
-                app,
-                "Session logged",
-                &format!("{} ({} min)", session.title, session.duration_minutes),
-            );
+            if notify {
+                crate::desktop::send_native_notification(
+                    app,
+                    "Session logged",
+                    &format!("{} ({} min)", session.title, session.duration_minutes),
+                );
+            }
+            // Daily automatic snapshot backup after a completed session (if configured).
+            if let Ok(app_data_dir) = app.path().app_data_dir() {
+                let mut cfg = crate::backup_sync::load_sync_config(&app_data_dir);
+                let run_local = cfg.local_sync_enabled && cfg.local_sync_dir.is_some();
+                let run_gdrive = cfg.gdrive_connected
+                    && crate::backup_sync::gdrive_client_credentials().is_some();
+                if (run_local || run_gdrive)
+                    && cfg.last_daily_auto_sync_date.as_deref() != Some(session.local_date.as_str())
+                {
+                    let snap = db.lock().ok().and_then(|guard| {
+                        crate::backup_sync::build_compressed_snapshot(
+                            guard.conn(),
+                            chrono::Utc::now(),
+                        )
+                        .ok()
+                    });
+                    if let Some((filename, gz_bytes)) = snap {
+                        cfg.last_daily_auto_sync_date = Some(session.local_date.clone());
+                        let _ = crate::backup_sync::save_sync_config(&app_data_dir, &cfg);
+                        let app_handle = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let mut latest_cfg =
+                                crate::backup_sync::load_sync_config(&app_data_dir);
+                            if run_local {
+                                if let Some(ref dir) = latest_cfg.local_sync_dir {
+                                    if crate::backup_sync::write_local_snapshot_and_rotate(
+                                        std::path::Path::new(dir),
+                                        &filename,
+                                        &gz_bytes,
+                                    )
+                                    .is_ok()
+                                    {
+                                        latest_cfg.last_local_synced_at =
+                                            Some(chrono::Utc::now().to_rfc3339());
+                                        let _ = crate::backup_sync::save_sync_config(
+                                            &app_data_dir,
+                                            &latest_cfg,
+                                        );
+                                    }
+                                }
+                            }
+                            if run_gdrive {
+                                let _ = crate::backup_sync::upload_snapshot_to_gdrive(
+                                    &app_data_dir,
+                                    &filename,
+                                    &gz_bytes,
+                                )
+                                .await;
+                            }
+                            let _ = app_handle.emit("backup-sync:changed", ());
+                        });
+                    }
+                }
+            }
         }
         for ev in &events {
             if let TimerEvent::PhaseChanged { from, to, .. } = ev {
-                match (from, to) {
-                    (TimerPhase::Focus, TimerPhase::Break) => {
-                        crate::desktop::send_native_notification(
-                            app,
-                            "Focus complete",
-                            "Time for a break.",
-                        );
+                if notify {
+                    match (from, to) {
+                        (TimerPhase::Focus, TimerPhase::Break) => {
+                            crate::desktop::send_native_notification(
+                                app,
+                                "Focus complete",
+                                "Time for a break.",
+                            );
+                        }
+                        (TimerPhase::Break, TimerPhase::Focus) => {
+                            crate::desktop::send_native_notification(
+                                app,
+                                "Break complete",
+                                "Ready for the next focus block.",
+                            );
+                        }
+                        _ => {}
                     }
-                    (TimerPhase::Break, TimerPhase::Focus) => {
-                        crate::desktop::send_native_notification(
-                            app,
-                            "Break complete",
-                            "Ready for the next focus block.",
-                        );
-                    }
-                    _ => {}
                 }
             }
         }
@@ -534,6 +633,60 @@ impl TimerService {
             timer: payload,
             logged_session: None,
             discarded_short_secs: None,
+        })
+    }
+
+    /// Records a strict-focus interruption when the user leaves the active window.
+    pub fn record_interruption(&self, db: &Arc<Mutex<Database>>) -> Result<TimerActionResult, DbError> {
+        let now_ms = self.now_ms();
+        let (state_snapshot, payload) = {
+            let mut rt = self
+                .inner
+                .lock()
+                .map_err(|_| DbError::Validation("timer mutex poisoned".into()))?;
+            rt.state.record_interruption();
+            let payload = payload_from_runtime(&rt, now_ms);
+            self.notify.notify_all();
+            (rt.state.clone(), payload)
+        };
+
+        if state_snapshot.phase != TimerPhase::Idle {
+            let guard = db
+                .lock()
+                .map_err(|_| DbError::Validation("database mutex poisoned".into()))?;
+            save_checkpoint(guard.conn(), &state_snapshot)?;
+        }
+
+        Ok(TimerActionResult {
+            timer: payload,
+            logged_session: None,
+            discarded_short_secs: None,
+        })
+    }
+
+    /// Skips an active Pomodoro break and starts the next focus phase.
+    pub fn skip_break(&self, db: &Arc<Mutex<Database>>) -> Result<TimerActionResult, DbError> {
+        let now_ms = self.now_ms();
+        let (events, state_snapshot, payload) = {
+            let mut rt = self
+                .inner
+                .lock()
+                .map_err(|_| DbError::Validation("timer mutex poisoned".into()))?;
+            let events = rt.state.skip_break(now_ms);
+            rt.recovered = false;
+            rt.last_checkpoint_ms = now_ms;
+            let payload = payload_from_runtime(&rt, now_ms);
+            self.notify.notify_all();
+            (events, rt.state.clone(), payload)
+        };
+
+        let (logged_session, discarded_short_secs) =
+            apply_events_and_checkpoint(db, &state_snapshot, &events)?;
+
+        Ok(TimerActionResult {
+            timer: payload,
+            logged_session,
+            discarded_short_secs,
         })
     }
 

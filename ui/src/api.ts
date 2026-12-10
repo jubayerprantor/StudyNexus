@@ -1,9 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  ActiveThemeState,
   AnalyticsOverview,
   BackupImportSummary,
+  BackupSyncStatus,
   CalendarSourceRecord,
+  CompletedTaskRetention,
+  DesktopPrefs,
+  DiagnosticsInfo,
+  InstalledTheme,
   MilestoneWithTopics,
   NextUpOneOffItem,
   OverallStats,
@@ -16,6 +22,7 @@ import type {
   ScheduleRecord,
   SessionRecord,
   SettingsRecord,
+  SyncExecutionResult,
   TimerActionResult,
   TimerMode,
   TimerSyncPayload,
@@ -23,6 +30,7 @@ import type {
   TodayOverview,
   ToggleTopicResult,
   TopicRecord,
+  TopicResource,
 } from "./types";
 
 export const api = {
@@ -46,6 +54,7 @@ export const api = {
     dashboardMetric?: "topics" | "milestones";
     dailyGoalMinutes?: number;
     yearlyGoalHours?: number;
+    completedTaskRetention?: CompletedTaskRetention;
   }) => invoke<SettingsRecord>("update_settings", { input }),
   getQuote: () => invoke<QuoteOutput | null>("get_quote"),
   getStats: () => invoke<OverallStats>("get_stats"),
@@ -138,6 +147,11 @@ export const api = {
     invoke<void>("delete_topic", { topicId }),
   reorderTopics: (milestoneId: string, orderedIds: string[]) =>
     invoke<TopicRecord[]>("reorder_topics", { milestoneId, orderedIds }),
+  updateTopicNotes: (topicId: string, notesMarkdown: string | null) =>
+    invoke<TopicRecord>("update_topic_notes", { topicId, notesMarkdown }),
+  updateTopicResources: (topicId: string, resources: TopicResource[]) =>
+    invoke<TopicRecord>("update_topic_resources", { topicId, resources }),
+  openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
 
   listSessions: (
     filter:
@@ -164,6 +178,8 @@ export const api = {
     invoke<NextUpOneOffItem>("toggle_one_off_task", { taskId, done }),
   deleteOneOffTask: (taskId: string) =>
     invoke<void>("delete_one_off_task", { taskId }),
+  clearCompletedOneOffTasks: () =>
+    invoke<number>("clear_completed_one_off_tasks"),
   toggleScheduleCompletion: (scheduleId: string, date: string, done: boolean) =>
     invoke<boolean>("toggle_schedule_completion", { scheduleId, date, done }),
 
@@ -207,18 +223,60 @@ export const api = {
     roadmapId?: string | null;
     topicId?: string | null;
   }) => invoke<TimerActionResult>("timer_configure_session", { input }),
+  timerRecordInterruption: () => invoke<TimerActionResult>("timer_record_interruption"),
+  timerSkipBreak: () => invoke<TimerActionResult>("timer_skip_break"),
   openFloatWindow: () => invoke<void>("open_float_window"),
   closeFloatWindow: () => invoke<void>("close_float_window"),
   focusMainWindow: () => invoke<void>("focus_main_window"),
+  toggleFloatWindow: () => invoke<boolean>("toggle_float_window"),
+  setFloatExpanded: (expanded: boolean) => invoke<void>("set_float_expanded", { expanded }),
+  isFloatWindowOpen: () => invoke<boolean>("is_float_window_open"),
+  getDesktopPrefs: () => invoke<DesktopPrefs>("get_desktop_prefs"),
+  updateDesktopPrefs: (input: Partial<DesktopPrefs>) =>
+    invoke<DesktopPrefs>("update_desktop_prefs", { input }),
+  listCustomThemes: () => invoke<InstalledTheme[]>("list_custom_themes"),
+  installCustomTheme: (fileName: string, rawJson: string) =>
+    invoke<InstalledTheme>("install_custom_theme", { fileName, rawJson }),
+  openThemesFolder: () => invoke<void>("open_themes_folder"),
+  getStarterThemeTemplate: () => invoke<string>("get_starter_theme_template"),
+  getDiagnosticsInfo: () => invoke<DiagnosticsInfo>("get_diagnostics_info"),
+  openLogsFolder: () => invoke<void>("open_logs_folder"),
 
   exportBackupJson: () => invoke<string>("export_backup_json"),
   importBackupJson: (rawJson: string, mode: "merge" | "replace") =>
     invoke<BackupImportSummary>("import_backup_json", { rawJson, mode }),
   exportRoadmapMarkdown: (roadmapId: string) =>
     invoke<string>("export_roadmap_markdown", { roadmapId }),
+  getBackupSyncStatus: () => invoke<BackupSyncStatus>("get_backup_sync_status"),
+  pickLocalSyncFolder: () => invoke<string | null>("pick_local_sync_folder"),
+  configureLocalSync: (enabled: boolean, dir?: string | null) =>
+    invoke<BackupSyncStatus>("configure_local_sync", { enabled, dir: dir ?? null }),
+  openLocalSyncFolder: () => invoke<void>("open_local_sync_folder"),
+  syncBackupsNow: (target?: "all" | "local" | "gdrive") =>
+    invoke<SyncExecutionResult>("sync_backups_now", { target: target ?? "all" }),
+  restoreLatestLocalBackup: (mode: "merge" | "replace") =>
+    invoke<BackupImportSummary>("restore_latest_local_backup", { mode }),
+  connectGoogleDrive: () => invoke<BackupSyncStatus>("connect_google_drive"),
+  disconnectGoogleDrive: () => invoke<BackupSyncStatus>("disconnect_google_drive"),
+  restoreLatestGdriveBackup: (mode: "merge" | "replace") =>
+    invoke<BackupImportSummary>("restore_latest_gdrive_backup", { mode }),
+  onBackupSyncChanged: (cb: () => void): Promise<UnlistenFn> =>
+    listen("backup-sync:changed", () => cb()),
 
   onTimerState: (cb: (payload: TimerSyncPayload) => void): Promise<UnlistenFn> =>
     listen<TimerSyncPayload>("timer:state", (e) => cb(e.payload)),
   onSessionLogged: (cb: (session: SessionRecord) => void): Promise<UnlistenFn> =>
     listen<SessionRecord>("timer:session-logged", (e) => cb(e.payload)),
+  onDataChanged: (cb: () => void): Promise<UnlistenFn> =>
+    listen("data:changed", () => cb()),
+  onFloatState: (cb: (open: boolean) => void): Promise<UnlistenFn> =>
+    listen<boolean>("float:state", (e) => cb(e.payload)),
+  emitThemeChanged: (theme: ActiveThemeState): Promise<void> =>
+    emit("theme:changed", theme),
+  onThemeChanged: (cb: (theme: ActiveThemeState) => void): Promise<UnlistenFn> =>
+    listen<ActiveThemeState>("theme:changed", (e) => cb(e.payload)),
+  onThemesChanged: (cb: () => void): Promise<UnlistenFn> =>
+    listen("themes:changed", () => cb()),
+  onDesktopPrefsChanged: (cb: (prefs: DesktopPrefs) => void): Promise<UnlistenFn> =>
+    listen<DesktopPrefs>("desktop-prefs:changed", (e) => cb(e.payload)),
 };

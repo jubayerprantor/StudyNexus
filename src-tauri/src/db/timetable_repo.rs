@@ -611,8 +611,9 @@ fn validate_kind(raw: &str) -> Result<&'static str, DbError> {
         "study" => Ok("study"),
         "task" => Ok("task"),
         "event" => Ok("event"),
+        "work" => Ok("work"),
         other => Err(DbError::Validation(format!(
-            "invalid schedule kind '{other}' (expected class, study, task, or event)"
+            "invalid schedule kind '{other}' (expected class, study, task, event, or work)"
         ))),
     }
 }

@@ -25,6 +25,7 @@ import { formatClockTime, formatError } from "../utils/format";
 interface TimetableScreenProps {
   settings: SettingsRecord | null;
   roadmaps: RoadmapSummary[];
+  refreshSignal?: number;
   onDataChanged: () => Promise<void>;
   onNotify: (message: string, undo?: () => void | Promise<void>) => void;
   onError: (message: string) => void;
@@ -45,6 +46,7 @@ const KIND_LABELS: Record<ScheduleKind, string> = {
   study: "Study",
   task: "Task",
   event: "Event",
+  work: "Work",
 };
 
 interface SelectedTimetableItem {
@@ -55,14 +57,17 @@ interface SelectedTimetableItem {
 export function TimetableScreen({
   settings,
   roadmaps,
+  refreshSignal = 0,
   onDataChanged,
   onNotify,
   onError,
 }: TimetableScreenProps) {
+  const [ttTab, setTtTab] = useState<"schedule" | "add" | "feeds">("schedule");
+  const [dayRange, setDayRange] = useState<"7" | "5">("7");
+  const [addKind, setAddKind] = useState<"routine" | "task">("routine");
   const [weekOffset, setWeekOffset] = useState(0);
   const [weekView, setWeekView] = useState<TimetableWeekView | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeComposer, setActiveComposer] = useState<"none" | "routine" | "task">("none");
   const [selectedItem, setSelectedItem] = useState<SelectedTimetableItem | null>(null);
   const [confirmDeleteSelected, setConfirmDeleteSelected] = useState(false);
 
@@ -91,7 +96,7 @@ export function TimetableScreen({
 
   useEffect(() => {
     void loadWeek(weekOffset);
-  }, [loadWeek, weekOffset]);
+  }, [loadWeek, refreshSignal, weekOffset]);
 
   const reloadAll = useCallback(async () => {
     await Promise.all([loadWeek(weekOffset), onDataChanged()]);
@@ -166,10 +171,20 @@ export function TimetableScreen({
   );
 
   const headingId = useId();
+  const visibleDays =
+    weekView?.days.filter((col) =>
+      dayRange === "7" ? true : col.weekdayLabel !== "Sat" && col.weekdayLabel !== "Sun",
+    ) ?? [];
+  const gridTemplateColumns =
+    visibleDays.length > 0
+      ? visibleDays
+          .map((col) => (col.entries.length === 0 ? "minmax(96px, 0.55fr)" : "minmax(0, 1fr)"))
+          .join(" ")
+      : undefined;
 
   return (
-    <section aria-labelledby={headingId}>
-      <header className="flex flex-wrap items-end justify-between gap-4 mb-6 pb-4 border-b border-[var(--border)]">
+    <section className="sn-screen-fit" aria-labelledby={headingId}>
+      <header className="flex flex-wrap items-end justify-between gap-4 pb-3">
         <div>
           <p className="sn-kicker">Timetable</p>
           <h1 id={headingId} className="sn-page-title mt-1">
@@ -182,127 +197,190 @@ export function TimetableScreen({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Week navigation">
-          <button
-            type="button"
-            className="sn-btn"
-            onClick={() => setWeekOffset((prev) => prev - 1)}
-          >
-            &larr; Prev
-          </button>
-          <button
-            type="button"
-            className="sn-btn"
-            disabled={weekOffset === 0}
-            onClick={() => setWeekOffset(0)}
-          >
-            Today
-          </button>
-          <button
-            type="button"
-            className="sn-btn"
-            onClick={() => setWeekOffset((prev) => prev + 1)}
-          >
-            Next &rarr;
-          </button>
-        </div>
+        {ttTab === "schedule" && (
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Week navigation">
+            <div className="inline-flex items-center border border-[var(--border)] rounded-[var(--radius-md)] overflow-hidden mr-1">
+              <button
+                type="button"
+                className={`px-2.5 min-h-[40px] text-xs font-medium cursor-pointer ${
+                  dayRange === "7"
+                    ? "bg-[var(--surface-active)] text-[var(--text-main)]"
+                    : "text-[var(--muted)] hover:text-[var(--text-main)]"
+                }`}
+                onClick={() => setDayRange("7")}
+              >
+                7-Day
+              </button>
+              <button
+                type="button"
+                className={`px-2.5 min-h-[40px] text-xs font-medium cursor-pointer border-l border-[var(--border)] ${
+                  dayRange === "5"
+                    ? "bg-[var(--surface-active)] text-[var(--text-main)]"
+                    : "text-[var(--muted)] hover:text-[var(--text-main)]"
+                }`}
+                onClick={() => setDayRange("5")}
+              >
+                5-Day
+              </button>
+            </div>
+
+            <button
+              type="button"
+              className="sn-btn"
+              onClick={() => setWeekOffset((prev) => prev - 1)}
+            >
+              &larr; Prev
+            </button>
+            <button
+              type="button"
+              className="sn-btn"
+              disabled={weekOffset === 0}
+              onClick={() => setWeekOffset(0)}
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              className="sn-btn"
+              onClick={() => setWeekOffset((prev) => prev + 1)}
+            >
+              Next &rarr;
+            </button>
+          </div>
+        )}
       </header>
 
-      {loading && !weekView ? (
-        <div className="sn-empty-block text-[0.875rem] text-[var(--muted)]">
-          Loading timetable…
-        </div>
-      ) : weekView ? (
-        <div className="sn-tt-grid mb-6">
-          {weekView.days.map((col) => (
-            <div
-              key={col.date}
-              className="sn-tt-col"
-              data-today={col.isToday}
-            >
-              <div className="sn-tt-head">
-                <span>
-                  {col.weekdayLabel} {col.dayNumberLabel} {col.monthLabel}
-                </span>
-                {col.isToday && (
-                  <span className="text-[0.6875rem] uppercase tracking-[0.06em] font-semibold text-[var(--accent)]">
-                    Today
-                  </span>
-                )}
-              </div>
+      <div role="tablist" aria-label="Timetable views" className="sn-mode-bar mb-4">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={ttTab === "schedule"}
+          className="sn-mode-tab"
+          onClick={() => setTtTab("schedule")}
+        >
+          Schedule
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={ttTab === "add"}
+          className="sn-mode-tab"
+          onClick={() => setTtTab("add")}
+        >
+          Add
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={ttTab === "feeds"}
+          className="sn-mode-tab"
+          onClick={() => setTtTab("feeds")}
+        >
+          Feeds (.ics)
+        </button>
+      </div>
 
-              <div className="sn-tt-body">
-                {col.entries.length === 0 ? (
-                  <p className="text-[0.75rem] text-[var(--muted)] py-2">
-                    Open day
-                  </p>
-                ) : (
-                  col.entries.map((entry) => {
-                    const isSelected =
-                      selectedItem?.date === col.date &&
-                      selectedItem.entry.itemType === entry.itemType &&
-                      selectedItem.entry.id === entry.id;
-                    const entryColor =
-                      entry.itemType === "ics"
-                        ? entry.color
-                        : entry.itemType === "schedule" && entry.color
-                          ? entry.color
-                          : undefined;
-                    const isDone = entry.itemType !== "ics" && entry.done;
-                    const timeLabel =
-                      entry.itemType === "ics"
-                        ? entry.isAllDay
-                          ? "All day"
-                          : `${formatClockTime(entry.startTime, timeFormat)}–${formatClockTime(entry.endTime, timeFormat)}`
-                        : entry.itemType === "schedule"
-                          ? `${formatClockTime(entry.startTime, timeFormat)}–${formatClockTime(entry.endTime, timeFormat)}`
-                          : entry.time
-                            ? formatClockTime(entry.time, timeFormat)
-                            : "Task";
-                    const metaTag =
-                      entry.itemType === "ics"
-                        ? entry.sourceName
-                        : entry.itemType === "schedule"
-                          ? entry.roadmapName ??
-                            KIND_LABELS[(entry.kind as ScheduleKind) ?? "class"] ??
-                            entry.kind
-                          : "One-off";
-
-                    return (
-                      <button
-                        key={`${entry.itemType}:${entry.id}:${col.date}`}
-                        type="button"
-                        className="sn-tt-entry"
-                        data-done={isDone}
-                        data-selected={isSelected}
-                        style={
-                          entryColor
-                            ? ({ "--entry-color": entryColor } as CSSProperties)
-                            : undefined
-                        }
-                        onClick={() => {
-                          setConfirmDeleteSelected(false);
-                          setSelectedItem(
-                            isSelected ? null : { entry, date: col.date },
-                          );
-                        }}
-                      >
-                        <span className="sn-tt-entry-title">{entry.title}</span>
-                        <span className="flex flex-wrap items-center justify-between gap-1 text-[0.6875rem] text-[var(--muted)] tabular-nums">
-                          <span>{timeLabel}</span>
-                          <span>{metaTag}</span>
-                        </span>
-                      </button>
-                    );
-                  })
-                )}
-              </div>
+      {ttTab === "schedule" && (
+        <>
+          {loading && !weekView ? (
+            <div className="sn-empty-block text-[0.875rem] text-[var(--muted)]">
+              Loading timetable…
             </div>
-          ))}
-        </div>
-      ) : null}
+          ) : weekView ? (
+            <div
+              className="sn-tt-grid mb-4"
+              style={gridTemplateColumns ? { gridTemplateColumns } : undefined}
+            >
+              {visibleDays.map((col) => (
+                <div
+                  key={col.date}
+                  className="sn-tt-col"
+                  data-today={col.isToday}
+                >
+                  <div className="sn-tt-head">
+                    <span>
+                      {col.weekdayLabel} {col.dayNumberLabel} {col.monthLabel}
+                    </span>
+                    {col.isToday && (
+                      <span className="text-[0.6875rem] uppercase tracking-[0.06em] font-semibold text-[var(--accent)]">
+                        Today
+                      </span>
+                    )}
+                  </div>
 
-      {/* Bottom Event Inspector */}
+                  <div className="sn-tt-body">
+                    {col.entries.length === 0 ? (
+                      <p className="text-[0.75rem] text-[var(--muted)] py-2">
+                        Open day
+                      </p>
+                    ) : (
+                      col.entries.map((entry) => {
+                        const isSelected =
+                          selectedItem?.date === col.date &&
+                          selectedItem.entry.itemType === entry.itemType &&
+                          selectedItem.entry.id === entry.id;
+                        const entryColor =
+                          entry.itemType === "ics"
+                            ? entry.color
+                            : entry.itemType === "schedule" && entry.color
+                              ? entry.color
+                              : undefined;
+                        const isDone = entry.itemType !== "ics" && entry.done;
+                        const timeLabel =
+                          entry.itemType === "ics"
+                            ? entry.isAllDay
+                              ? "All day"
+                              : `${formatClockTime(entry.startTime, timeFormat)}–${formatClockTime(entry.endTime, timeFormat)}`
+                            : entry.itemType === "schedule"
+                              ? `${formatClockTime(entry.startTime, timeFormat)}–${formatClockTime(entry.endTime, timeFormat)}`
+                              : entry.time
+                                ? formatClockTime(entry.time, timeFormat)
+                                : "Task";
+                        const metaTag =
+                          entry.itemType === "ics"
+                            ? null
+                            : entry.itemType === "schedule"
+                              ? entry.roadmapName ??
+                                KIND_LABELS[(entry.kind as ScheduleKind) ?? "class"] ??
+                                entry.kind
+                              : "One-off";
+
+                        return (
+                          <button
+                            key={`${entry.itemType}:${entry.id}:${col.date}`}
+                            type="button"
+                            className="sn-tt-entry"
+                            data-done={isDone}
+                            data-selected={isSelected}
+                            style={
+                              entryColor
+                                ? ({ "--entry-color": entryColor } as CSSProperties)
+                                : undefined
+                            }
+                            onClick={() => {
+                              setConfirmDeleteSelected(false);
+                              setSelectedItem(
+                                isSelected ? null : { entry, date: col.date },
+                              );
+                            }}
+                          >
+                            <span className="sn-tt-entry-bar" aria-hidden="true" />
+                            <span className="sn-tt-entry-title">{entry.title}</span>
+                            <span className="flex flex-wrap items-center justify-between gap-1 text-[0.6875rem] text-[var(--muted)] tabular-nums">
+                              <span>{timeLabel}</span>
+                              {metaTag && <span>{metaTag}</span>}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          {/* Bottom Event Inspector */}
       {selectedItem && (
         <div
           className="sn-card p-5 mb-6 flex flex-wrap items-center justify-between gap-4"
@@ -419,66 +497,69 @@ export function TimetableScreen({
           </div>
         </div>
       )}
+        </>
+      )}
 
-      <div className="mb-10">
-        <div className="flex flex-wrap items-center gap-2 mb-4">
-          <button
-            type="button"
-            className="sn-btn"
-            aria-expanded={activeComposer === "routine"}
-            onClick={() =>
-              setActiveComposer((prev) => (prev === "routine" ? "none" : "routine"))
-            }
-          >
-            {activeComposer === "routine" ? "Close routine form" : "+ Add routine"}
-          </button>
+      {ttTab === "add" && (
+        <div className="sn-screen-scroll-pane">
+          <div className="inline-flex items-center border border-[var(--border)] rounded-[var(--radius-md)] overflow-hidden mb-5">
+            <button
+              type="button"
+              className={`px-3.5 min-h-[44px] text-xs font-medium cursor-pointer ${
+                addKind === "routine"
+                  ? "bg-[var(--surface-active)] text-[var(--text-main)]"
+                  : "text-[var(--muted)] hover:text-[var(--text-main)]"
+              }`}
+              onClick={() => setAddKind("routine")}
+            >
+              Routine
+            </button>
+            <button
+              type="button"
+              className={`px-3.5 min-h-[44px] text-xs font-medium cursor-pointer border-l border-[var(--border)] ${
+                addKind === "task"
+                  ? "bg-[var(--surface-active)] text-[var(--text-main)]"
+                  : "text-[var(--muted)] hover:text-[var(--text-main)]"
+              }`}
+              onClick={() => setAddKind("task")}
+            >
+              One-off Task
+            </button>
+          </div>
 
-          <button
-            type="button"
-            className="sn-btn"
-            aria-expanded={activeComposer === "task"}
-            onClick={() =>
-              setActiveComposer((prev) => (prev === "task" ? "none" : "task"))
-            }
-          >
-            {activeComposer === "task" ? "Close task form" : "+ Add one-off task"}
-          </button>
-        </div>
-
-        {activeComposer === "routine" && (
-          <div className="max-w-2xl">
+          {addKind === "routine" ? (
             <AddRoutinePanel
               roadmaps={roadmaps}
               defaultDate={weekView?.todayDate ?? ""}
               onCreated={async () => {
                 await reloadAll();
-                setActiveComposer("none");
+                setTtTab("schedule");
               }}
               onNotify={onNotify}
             />
-          </div>
-        )}
-
-        {activeComposer === "task" && (
-          <div className="max-w-xl">
+          ) : (
             <AddQuickTaskPanel
               defaultDate={weekView?.todayDate ?? ""}
               onCreated={async () => {
                 await reloadAll();
-                setActiveComposer("none");
+                setTtTab("schedule");
               }}
               onNotify={onNotify}
             />
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
-      <CalendarSourcesPanel
-        sources={weekView?.sources ?? []}
-        onUpdated={reloadAll}
-        onNotify={onNotify}
-        onError={onError}
-      />
+      {ttTab === "feeds" && (
+        <div className="sn-screen-scroll-pane">
+          <CalendarSourcesPanel
+            sources={weekView?.sources ?? []}
+            onUpdated={reloadAll}
+            onNotify={onNotify}
+            onError={onError}
+          />
+        </div>
+      )}
     </section>
   );
 }
@@ -570,7 +651,7 @@ function AddRoutinePanel({
   return (
     <form
       onSubmit={(e) => void handleSubmit(e)}
-      className="sn-card p-5 flex flex-col gap-4"
+      className="sn-card p-5 flex flex-col gap-5"
     >
       <div>
         <h2 className="sn-section-label">Add routine or class</h2>
@@ -585,178 +666,185 @@ function AddRoutinePanel({
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div>
-          <label htmlFor={kindId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
-            Kind
-          </label>
-          <select
-            id={kindId}
-            className="sn-input"
-            value={kind}
-            onChange={(e) => setKind(e.target.value as ScheduleKind)}
-          >
-            <option value="class">Class</option>
-            <option value="study">Study</option>
-            <option value="task">Task</option>
-            <option value="event">Event</option>
-          </select>
-        </div>
-
-        <div className="sm:col-span-2">
-          <label htmlFor={titleId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
-            Title
-          </label>
-          <input
-            id={titleId}
-            type="text"
-            required
-            className="sn-input"
-            placeholder="e.g. Algorithms Lecture"
-            value={title}
-            onChange={(e) => {
-              setTitle(e.target.value);
-              setFormError(null);
-            }}
-          />
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div>
-          <label htmlFor={startId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
-            Start
-          </label>
-          <input
-            id={startId}
-            type="time"
-            required
-            className="sn-input tabular-nums"
-            value={startTime}
-            onChange={(e) => setStartTime(e.target.value)}
-          />
-        </div>
-
-        <div>
-          <label htmlFor={endId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
-            End
-          </label>
-          <input
-            id={endId}
-            type="time"
-            required
-            className="sn-input tabular-nums"
-            value={endTime}
-            onChange={(e) => setEndTime(e.target.value)}
-          />
-        </div>
-
-        <div>
-          <label
-            htmlFor={roadmapSelectId}
-            className="block text-[0.75rem] text-[var(--muted)] mb-1"
-          >
-            Roadmap (optional)
-          </label>
-          <select
-            id={roadmapSelectId}
-            className="sn-input"
-            value={roadmapId}
-            onChange={(e) => setRoadmapId(e.target.value)}
-          >
-            <option value="">None</option>
-            {roadmaps.map((rm) => (
-              <option key={rm.id} value={rm.id}>
-                {rm.name}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      <div className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center gap-4 border-b border-[var(--border)]">
-          <button
-            type="button"
-            className="sn-mode-tab"
-            aria-pressed={scheduleMode === "weekly"}
-            onClick={() => setScheduleMode("weekly")}
-          >
-            Weekly repeat
-          </button>
-          <button
-            type="button"
-            className="sn-mode-tab"
-            aria-pressed={scheduleMode === "date"}
-            onClick={() => setScheduleMode("date")}
-          >
-            Specific date
-          </button>
-        </div>
-
-        {scheduleMode === "weekly" ? (
-          <div className="flex flex-wrap gap-1.5 pt-1" role="group" aria-label="Weekdays">
-            {WEEKDAY_OPTIONS.map((wd) => {
-              const active = daysOfWeek.includes(wd.value);
-              return (
-                <button
-                  key={wd.value}
-                  type="button"
-                  className="sn-tt-day-toggle"
-                  aria-pressed={active}
-                  onClick={() => toggleWeekday(wd.value)}
-                >
-                  {wd.label}
-                </button>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="max-w-[14rem] pt-1">
-            <label htmlFor={dateId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
-              Date
-            </label>
-            <input
-              id={dateId}
-              type="date"
-              required
-              className="sn-input tabular-nums"
-              value={specificDate}
-              onChange={(e) => setSpecificDate(e.target.value)}
-            />
-          </div>
-        )}
-      </div>
-
-      {!roadmapId && (
-        <div>
-          <span className="block text-[0.75rem] text-[var(--muted)] mb-1.5">Accent color</span>
-          <div className="flex flex-wrap gap-2">
-            {CURATED_SWATCHES.map((swatch) => (
-              <button
-                key={swatch.hex}
-                type="button"
-                className="sn-btn px-2.5 gap-2"
-                aria-label={swatch.name}
-                aria-pressed={color === swatch.hex}
-                onClick={() => setColor(swatch.hex)}
+      <div className="sn-split-2col">
+        <div className="flex flex-col gap-4 min-w-0">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label htmlFor={kindId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                Kind
+              </label>
+              <select
+                id={kindId}
+                className="sn-input"
+                value={kind}
+                onChange={(e) => setKind(e.target.value as ScheduleKind)}
               >
-                <span
-                  aria-hidden="true"
-                  className="sn-swatch-dot"
-                  style={{ backgroundColor: swatch.hex }}
-                />
-                <span className="text-[0.75rem]">{swatch.name}</span>
-              </button>
-            ))}
+                <option value="class">Class</option>
+                <option value="study">Study</option>
+                <option value="task">Task</option>
+                <option value="event">Event</option>
+                <option value="work">Work</option>
+              </select>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label htmlFor={titleId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                Title
+              </label>
+              <input
+                id={titleId}
+                type="text"
+                required
+                className="sn-input"
+                placeholder="e.g. Algorithms Lecture"
+                value={title}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  setFormError(null);
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label htmlFor={startId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                Start
+              </label>
+              <input
+                id={startId}
+                type="time"
+                required
+                className="sn-input tabular-nums"
+                value={startTime}
+                onChange={(e) => setStartTime(e.target.value)}
+              />
+            </div>
+
+            <div>
+              <label htmlFor={endId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                End
+              </label>
+              <input
+                id={endId}
+                type="time"
+                required
+                className="sn-input tabular-nums"
+                value={endTime}
+                onChange={(e) => setEndTime(e.target.value)}
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor={roadmapSelectId}
+                className="block text-[0.75rem] text-[var(--muted)] mb-1"
+              >
+                Roadmap (optional)
+              </label>
+              <select
+                id={roadmapSelectId}
+                className="sn-input"
+                value={roadmapId}
+                onChange={(e) => setRoadmapId(e.target.value)}
+              >
+                <option value="">None</option>
+                {roadmaps.map((rm) => (
+                  <option key={rm.id} value={rm.id}>
+                    {rm.name}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
         </div>
-      )}
 
-      <div>
-        <button type="submit" className="sn-btn sn-btn-primary" disabled={submitting}>
-          {submitting ? "Saving…" : "Add routine"}
-        </button>
+        <div className="sn-split-pane-right flex flex-col gap-4">
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-4 border-b border-[var(--border)]">
+              <button
+                type="button"
+                className="sn-mode-tab"
+                aria-pressed={scheduleMode === "weekly"}
+                onClick={() => setScheduleMode("weekly")}
+              >
+                Weekly repeat
+              </button>
+              <button
+                type="button"
+                className="sn-mode-tab"
+                aria-pressed={scheduleMode === "date"}
+                onClick={() => setScheduleMode("date")}
+              >
+                Specific date
+              </button>
+            </div>
+
+            {scheduleMode === "weekly" ? (
+              <div className="flex flex-wrap gap-1.5 pt-1" role="group" aria-label="Weekdays">
+                {WEEKDAY_OPTIONS.map((wd) => {
+                  const active = daysOfWeek.includes(wd.value);
+                  return (
+                    <button
+                      key={wd.value}
+                      type="button"
+                      className="sn-tt-day-toggle"
+                      aria-pressed={active}
+                      onClick={() => toggleWeekday(wd.value)}
+                    >
+                      {wd.label}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="max-w-[14rem] pt-1">
+                <label htmlFor={dateId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                  Date
+                </label>
+                <input
+                  id={dateId}
+                  type="date"
+                  required
+                  className="sn-input tabular-nums"
+                  value={specificDate}
+                  onChange={(e) => setSpecificDate(e.target.value)}
+                />
+              </div>
+            )}
+          </div>
+
+          {!roadmapId && (
+            <div>
+              <span className="block text-[0.75rem] text-[var(--muted)] mb-1.5">Accent color</span>
+              <div className="flex flex-wrap gap-2">
+                {CURATED_SWATCHES.map((swatch) => (
+                  <button
+                    key={swatch.hex}
+                    type="button"
+                    className="sn-btn px-2.5 gap-2"
+                    aria-label={swatch.name}
+                    aria-pressed={color === swatch.hex}
+                    onClick={() => setColor(swatch.hex)}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="sn-swatch-dot"
+                      style={{ backgroundColor: swatch.hex }}
+                    />
+                    <span className="text-[0.75rem]">{swatch.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div>
+            <button type="submit" className="sn-btn sn-btn-primary" disabled={submitting}>
+              {submitting ? "Saving…" : "Add routine"}
+            </button>
+          </div>
+        </div>
       </div>
     </form>
   );
@@ -815,12 +903,12 @@ function AddQuickTaskPanel({
   return (
     <form
       onSubmit={(e) => void handleSubmit(e)}
-      className="sn-card p-5 flex flex-col gap-4"
+      className="sn-card p-5 flex flex-col gap-5"
     >
       <div>
         <h2 className="sn-section-label">One-off task</h2>
         <p className="text-[0.8125rem] text-[var(--muted)] mt-1">
-          Pin a single dated reminder or deadline onto any day column.
+          Pin a single dated reminder or deadline onto any day column and your Today plan.
         </p>
       </div>
 
@@ -830,57 +918,74 @@ function AddQuickTaskPanel({
         </div>
       )}
 
-      <div>
-        <label htmlFor={titleId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
-          Task
-        </label>
-        <input
-          id={titleId}
-          type="text"
-          required
-          className="sn-input"
-          placeholder="e.g. Submit Problem Set 4"
-          value={title}
-          onChange={(e) => {
-            setTitle(e.target.value);
-            setFormError(null);
-          }}
-        />
-      </div>
+      <div className="sn-split-2col">
+        <div className="flex flex-col gap-4 min-w-0">
+          <div>
+            <label htmlFor={titleId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+              Task
+            </label>
+            <input
+              id={titleId}
+              type="text"
+              required
+              className="sn-input"
+              placeholder="e.g. Submit Problem Set 4"
+              value={title}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                setFormError(null);
+              }}
+            />
+          </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
-          <label htmlFor={dateId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
-            Date
-          </label>
-          <input
-            id={dateId}
-            type="date"
-            required
-            className="sn-input tabular-nums"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor={dateId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                Date
+              </label>
+              <input
+                id={dateId}
+                type="date"
+                required
+                className="sn-input tabular-nums"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+              />
+            </div>
+
+            <div>
+              <label htmlFor={timeId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                Time (optional)
+              </label>
+              <input
+                id={timeId}
+                type="time"
+                className="sn-input tabular-nums"
+                value={time}
+                onChange={(e) => setTime(e.target.value)}
+              />
+            </div>
+          </div>
         </div>
 
-        <div>
-          <label htmlFor={timeId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
-            Time (optional)
-          </label>
-          <input
-            id={timeId}
-            type="time"
-            className="sn-input tabular-nums"
-            value={time}
-            onChange={(e) => setTime(e.target.value)}
-          />
-        </div>
-      </div>
+        <div className="sn-split-pane-right flex flex-col justify-between gap-4">
+          <div className="text-[0.8125rem] text-[var(--muted)] space-y-2">
+            <p>
+              Tasks created for today automatically appear in the <strong>Tasks</strong> section
+              of your Today&apos;s Plan rail.
+            </p>
+            <p className="font-mono text-xs">
+              Scheduled date: {date || "Select a date"}
+              {time ? ` at ${time}` : " (anytime)"}
+            </p>
+          </div>
 
-      <div>
-        <button type="submit" className="sn-btn sn-btn-primary" disabled={submitting}>
-          {submitting ? "Adding…" : "Add task"}
-        </button>
+          <div>
+            <button type="submit" className="sn-btn sn-btn-primary" disabled={submitting}>
+              {submitting ? "Adding…" : "Add task"}
+            </button>
+          </div>
+        </div>
       </div>
     </form>
   );
@@ -910,7 +1015,6 @@ function CalendarSourcesPanel({
   const [importingFile, setImportingFile] = useState(false);
   const [busySourceId, setBusySourceId] = useState<string | null>(null);
   const [confirmDeleteSourceId, setConfirmDeleteSourceId] = useState<string | null>(null);
-  const [showAddFeed, setShowAddFeed] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -937,7 +1041,6 @@ function CalendarSourcesPanel({
       });
       setUrlName("");
       setIcalUrl("");
-      setShowAddFeed(false);
       await onUpdated();
       onNotify(`Subscribed to "${created.name}" (${created.eventCount} events)`);
     } catch (err) {
@@ -962,7 +1065,6 @@ function CalendarSourcesPanel({
         color: fileColor,
       });
       setFileName("");
-      setShowAddFeed(false);
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
       }
@@ -1014,97 +1116,245 @@ function CalendarSourcesPanel({
   }
 
   return (
-    <section className="border-t border-[var(--border)] pt-7">
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-        <div>
-          <h2 className="sn-section-label">Calendar sources (.ics)</h2>
-          <p className="text-[0.8125rem] text-[var(--muted)] mt-1">
-            Feeds are cached locally in SQLite so recurring events stay visible offline.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          className="sn-btn"
-          aria-expanded={showAddFeed}
-          onClick={() => setShowAddFeed((prev) => !prev)}
-        >
-          {showAddFeed ? "Close feed import" : "+ Add .ics feed"}
-        </button>
+    <section className="pt-1">
+      <div className="mb-5">
+        <h2 className="sn-section-label">Calendar sources (.ics)</h2>
+        <p className="text-[0.8125rem] text-[var(--muted)] mt-1">
+          Feeds are cached locally in SQLite so recurring events stay visible offline.
+        </p>
       </div>
 
-      {showAddFeed && (
-        <div className="sn-card p-5 mb-6 max-w-2xl space-y-4">
-          <div className="sn-mode-bar" role="tablist" aria-label="Feed import method">
-            <button
-              type="button"
-              role="tab"
-              className="sn-mode-tab"
-              aria-selected={feedTab === "url"}
-              onClick={() => setFeedTab("url")}
-            >
-              Subscribe via URL
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className="sn-mode-tab"
-              aria-selected={feedTab === "file"}
-              onClick={() => setFeedTab("file")}
-            >
-              Import .ics file
-            </button>
-          </div>
+      <div className="sn-split-2col-wide">
+        {/* LEFT: ACTIVE FEEDS LIST */}
+        <div className="min-w-0">
+          {sources.length === 0 ? (
+            <div className="sn-empty-block text-[0.8125rem] text-[var(--muted)]">
+              No external calendars imported yet. Add a URL subscription or upload a `.ics` file on the right.
+            </div>
+          ) : (
+            <ul className="sn-card divide-y divide-[var(--border)]">
+              {sources.map((src) => {
+                const isBusy = busySourceId === src.id;
+                return (
+                  <li
+                    key={src.id}
+                    className="p-4 flex flex-wrap items-center justify-between gap-4"
+                  >
+                    <div className="flex items-start gap-3 min-w-0">
+                      <span
+                        aria-hidden="true"
+                        className="sn-swatch-dot mt-1 shrink-0"
+                        style={{ backgroundColor: src.color }}
+                      />
+                      <div className="min-w-0">
+                        <div className="font-medium text-[0.875rem] break-words">
+                          {src.name}
+                        </div>
+                        <div className="text-[0.75rem] text-[var(--muted)] tabular-nums break-all">
+                          {src.sourceKind.toUpperCase()} &middot; {src.eventCount} base events
+                          {src.icalUrl ? ` · ${src.icalUrl}` : ""}
+                        </div>
+                      </div>
+                    </div>
 
-          {feedTab === "url" ? (
-            <form
-              onSubmit={(e) => void handleUrlSubscribe(e)}
-              className="flex flex-col gap-3"
-            >
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor={urlNameId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
-                    Feed name
-                  </label>
-                  <input
-                    id={urlNameId}
-                    type="text"
-                    required
-                    className="sn-input"
-                    placeholder="University Classes"
-                    value={urlName}
-                    onChange={(e) => setUrlName(e.target.value)}
-                  />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        className="sn-btn"
+                        aria-pressed={src.active}
+                        disabled={isBusy}
+                        onClick={() => void handleToggle(src)}
+                      >
+                        {src.active ? "Visible" : "Hidden"}
+                      </button>
+
+                      {src.sourceKind === "url" && (
+                        <button
+                          type="button"
+                          className="sn-btn"
+                          disabled={isBusy}
+                          onClick={() => void handleRefresh(src)}
+                        >
+                          {isBusy ? "Refreshing…" : "Refresh"}
+                        </button>
+                      )}
+
+                      {confirmDeleteSourceId === src.id ? (
+                        <>
+                          <button
+                            type="button"
+                            className="sn-btn sn-btn-danger"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setConfirmDeleteSourceId(null);
+                              void handleDelete(src);
+                            }}
+                          >
+                            Confirm remove
+                          </button>
+                          <button
+                            type="button"
+                            className="sn-btn"
+                            disabled={isBusy}
+                            onClick={() => setConfirmDeleteSourceId(null)}
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="sn-btn sn-btn-danger"
+                          disabled={isBusy}
+                          onClick={() => setConfirmDeleteSourceId(src.id)}
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
+        {/* RIGHT: SUBSCRIBE / IMPORT FORM */}
+        <div className="sn-split-pane-right">
+          <div className="sn-card p-5 space-y-4">
+            <div className="sn-mode-bar" role="tablist" aria-label="Feed import method">
+              <button
+                type="button"
+                role="tab"
+                className="sn-mode-tab"
+                aria-selected={feedTab === "url"}
+                onClick={() => setFeedTab("url")}
+              >
+                Subscribe via URL
+              </button>
+              <button
+                type="button"
+                role="tab"
+                className="sn-mode-tab"
+                aria-selected={feedTab === "file"}
+                onClick={() => setFeedTab("file")}
+              >
+                Import .ics file
+              </button>
+            </div>
+
+            {feedTab === "url" ? (
+              <form
+                onSubmit={(e) => void handleUrlSubscribe(e)}
+                className="flex flex-col gap-3"
+              >
+                <div className="grid grid-cols-1 gap-3">
+                  <div>
+                    <label htmlFor={urlNameId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                      Feed name
+                    </label>
+                    <input
+                      id={urlNameId}
+                      type="text"
+                      required
+                      className="sn-input"
+                      placeholder="University Classes"
+                      value={urlName}
+                      onChange={(e) => setUrlName(e.target.value)}
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor={urlInputId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                      iCalendar URL
+                    </label>
+                    <input
+                      id={urlInputId}
+                      type="url"
+                      required
+                      className="sn-input text-[0.8125rem]"
+                      placeholder="https://example.edu/schedule.ics"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      value={icalUrl}
+                      onChange={(e) => setIcalUrl(e.target.value)}
+                    />
+                  </div>
                 </div>
 
-                <div>
-                  <label htmlFor={urlInputId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
-                    iCalendar URL
-                  </label>
-                  <input
-                    id={urlInputId}
-                    type="url"
-                    required
-                    className="sn-input text-[0.8125rem]"
-                    placeholder="https://example.edu/schedule.ics"
-                    autoCorrect="off"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    value={icalUrl}
-                    onChange={(e) => setIcalUrl(e.target.value)}
-                  />
-                </div>
-              </div>
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {CURATED_SWATCHES.slice(0, 4).map((sw) => (
+                      <button
+                        key={sw.hex}
+                        type="button"
+                        className="sn-btn px-2.5 gap-2"
+                        aria-pressed={urlColor === sw.hex}
+                        onClick={() => setUrlColor(sw.hex)}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="sn-swatch-dot"
+                          style={{ backgroundColor: sw.hex }}
+                        />
+                        <span className="text-[0.75rem]">{sw.name}</span>
+                      </button>
+                    ))}
+                  </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <div className="flex flex-wrap items-center gap-1.5">
+                  <button type="submit" className="sn-btn sn-btn-primary" disabled={subscribing}>
+                    {subscribing ? "Fetching…" : "Subscribe"}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="flex flex-col gap-3">
+                <div className="grid grid-cols-1 gap-3">
+                  <div>
+                    <label
+                      htmlFor={fileNameId}
+                      className="block text-[0.75rem] text-[var(--muted)] mb-1"
+                    >
+                      Label (optional)
+                    </label>
+                    <input
+                      id={fileNameId}
+                      type="text"
+                      className="sn-input"
+                      placeholder="Defaults to filename"
+                      value={fileName}
+                      onChange={(e) => setFileName(e.target.value)}
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor={filePickerId}
+                      className="block text-[0.75rem] text-[var(--muted)] mb-1"
+                    >
+                      Choose .ics file
+                    </label>
+                    <input
+                      ref={fileInputRef}
+                      id={filePickerId}
+                      type="file"
+                      accept=".ics,text/calendar"
+                      className="sn-input py-2 text-[0.8125rem]"
+                      disabled={importingFile}
+                      onChange={(e) => void handleFileChange(e)}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
                   {CURATED_SWATCHES.slice(0, 4).map((sw) => (
                     <button
                       key={sw.hex}
                       type="button"
                       className="sn-btn px-2.5 gap-2"
-                      aria-pressed={urlColor === sw.hex}
-                      onClick={() => setUrlColor(sw.hex)}
+                      aria-pressed={fileColor === sw.hex}
+                      onClick={() => setFileColor(sw.hex)}
                     >
                       <span
                         aria-hidden="true"
@@ -1115,164 +1365,11 @@ function CalendarSourcesPanel({
                     </button>
                   ))}
                 </div>
-
-                <button type="submit" className="sn-btn sn-btn-primary" disabled={subscribing}>
-                  {subscribing ? "Fetching…" : "Subscribe"}
-                </button>
               </div>
-            </form>
-          ) : (
-            <div className="flex flex-col gap-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label
-                    htmlFor={fileNameId}
-                    className="block text-[0.75rem] text-[var(--muted)] mb-1"
-                  >
-                    Label (optional)
-                  </label>
-                  <input
-                    id={fileNameId}
-                    type="text"
-                    className="sn-input"
-                    placeholder="Defaults to filename"
-                    value={fileName}
-                    onChange={(e) => setFileName(e.target.value)}
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor={filePickerId}
-                    className="block text-[0.75rem] text-[var(--muted)] mb-1"
-                  >
-                    Choose .ics file
-                  </label>
-                  <input
-                    ref={fileInputRef}
-                    id={filePickerId}
-                    type="file"
-                    accept=".ics,text/calendar"
-                    className="sn-input py-2 text-[0.8125rem]"
-                    disabled={importingFile}
-                    onChange={(e) => void handleFileChange(e)}
-                  />
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                {CURATED_SWATCHES.slice(0, 4).map((sw) => (
-                  <button
-                    key={sw.hex}
-                    type="button"
-                    className="sn-btn px-2.5 gap-2"
-                    aria-pressed={fileColor === sw.hex}
-                    onClick={() => setFileColor(sw.hex)}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="sn-swatch-dot"
-                      style={{ backgroundColor: sw.hex }}
-                    />
-                    <span className="text-[0.75rem]">{sw.name}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
-      )}
-
-      {sources.length === 0 ? (
-        <p className="text-[0.8125rem] text-[var(--muted)]">
-          No external calendars imported yet.
-        </p>
-      ) : (
-        <ul className="sn-card divide-y divide-[var(--border)]">
-          {sources.map((src) => {
-            const isBusy = busySourceId === src.id;
-            return (
-              <li
-                key={src.id}
-                className="p-4 flex flex-wrap items-center justify-between gap-4"
-              >
-                <div className="flex items-start gap-3 min-w-0">
-                  <span
-                    aria-hidden="true"
-                    className="sn-swatch-dot mt-1 shrink-0"
-                    style={{ backgroundColor: src.color }}
-                  />
-                  <div className="min-w-0">
-                    <div className="font-medium text-[0.875rem] break-words">
-                      {src.name}
-                    </div>
-                    <div className="text-[0.75rem] text-[var(--muted)] tabular-nums break-all">
-                      {src.sourceKind.toUpperCase()} &middot; {src.eventCount} base events
-                      {src.icalUrl ? ` · ${src.icalUrl}` : ""}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    className="sn-btn"
-                    aria-pressed={src.active}
-                    disabled={isBusy}
-                    onClick={() => void handleToggle(src)}
-                  >
-                    {src.active ? "Visible" : "Hidden"}
-                  </button>
-
-                  {src.sourceKind === "url" && (
-                    <button
-                      type="button"
-                      className="sn-btn"
-                      disabled={isBusy}
-                      onClick={() => void handleRefresh(src)}
-                    >
-                      {isBusy ? "Refreshing…" : "Refresh"}
-                    </button>
-                  )}
-
-                  {confirmDeleteSourceId === src.id ? (
-                    <>
-                      <button
-                        type="button"
-                        className="sn-btn sn-btn-danger"
-                        disabled={isBusy}
-                        onClick={() => {
-                          setConfirmDeleteSourceId(null);
-                          void handleDelete(src);
-                        }}
-                      >
-                        Confirm remove
-                      </button>
-                      <button
-                        type="button"
-                        className="sn-btn"
-                        disabled={isBusy}
-                        onClick={() => setConfirmDeleteSourceId(null)}
-                      >
-                        Cancel
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      className="sn-btn sn-btn-danger"
-                      disabled={isBusy}
-                      onClick={() => setConfirmDeleteSourceId(src.id)}
-                    >
-                      Remove
-                    </button>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+      </div>
     </section>
   );
 }

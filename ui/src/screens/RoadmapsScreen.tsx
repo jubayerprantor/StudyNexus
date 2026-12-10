@@ -12,6 +12,7 @@ import { formatDuration, formatError } from "../utils/format";
 
 interface RoadmapsScreenProps {
   selectedRoadmapId: string | null;
+  refreshSignal?: number;
   onSelectRoadmap: (roadmapId: string | null) => void;
   onDataChanged: () => Promise<void>;
   onFocusTopic: (topic: NextUpTopicItem) => void;
@@ -21,17 +22,17 @@ interface RoadmapsScreenProps {
 
 export function RoadmapsScreen({
   selectedRoadmapId,
+  refreshSignal = 0,
   onSelectRoadmap,
   onDataChanged,
   onFocusTopic,
   onNotify,
   onError,
 }: RoadmapsScreenProps) {
-  const [tab, setTab] = useState<"active" | "archived">("active");
+  const [tab, setTab] = useState<"active" | "archived" | "create">("active");
   const [roadmaps, setRoadmaps] = useState<RoadmapSummary[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const [showCreate, setShowCreate] = useState(false);
   const [createMode, setCreateMode] = useState<"quick" | "markdown">("quick");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -55,6 +56,10 @@ export function RoadmapsScreen({
   const mdId = useId();
 
   const loadList = useCallback(async () => {
+    if (tab === "create") {
+      setLoading(false);
+      return;
+    }
     try {
       const list = await api.listRoadmaps(tab);
       setRoadmaps(list);
@@ -70,7 +75,7 @@ export function RoadmapsScreen({
       setLoading(true);
       void loadList();
     }
-  }, [loadList, selectedRoadmapId]);
+  }, [loadList, refreshSignal, selectedRoadmapId]);
 
   if (selectedRoadmapId) {
     return (
@@ -144,7 +149,7 @@ export function RoadmapsScreen({
       setMarkdown("");
       setParsedPreview(null);
       setParseError(null);
-      setShowCreate(false);
+      setTab("active");
       await Promise.all([loadList(), onDataChanged()]);
       onNotify(`Created "${created.roadmap.name}"`);
       onSelectRoadmap(created.roadmap.id);
@@ -163,27 +168,17 @@ export function RoadmapsScreen({
   };
 
   return (
-    <section aria-labelledby={headingId}>
-      <header className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border)] pb-4">
+    <section className="sn-screen-fit" aria-labelledby={headingId}>
+      <header className="mb-3 flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="sn-kicker">Roadmaps</p>
           <h1 id={headingId} className="sn-page-title mt-1">
             Learning roadmaps
           </h1>
         </div>
-        <button
-          type="button"
-          className="sn-btn sn-btn-primary"
-          onClick={() => {
-            setTab("active");
-            setShowCreate((v) => !v);
-          }}
-        >
-          {showCreate ? "Cancel" : "+ New roadmap"}
-        </button>
       </header>
 
-      <div role="tablist" aria-label="Roadmap filter" className="sn-mode-bar mb-5">
+      <div role="tablist" aria-label="Roadmap views" className="sn-mode-bar mb-5">
         <button
           type="button"
           role="tab"
@@ -202,311 +197,361 @@ export function RoadmapsScreen({
         >
           Archived
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "create"}
+          className="sn-mode-tab"
+          onClick={() => setTab("create")}
+        >
+          Create
+        </button>
       </div>
 
-      {showCreate && (
-        <form
-          aria-labelledby={createFormId}
-          onSubmit={(e) => void handleCreateSubmit(e)}
-          className="mb-6 space-y-4 border-b border-[var(--border)] pb-6"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 id={createFormId} className="section-lbl">
-              New roadmap
-            </h2>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                className="sn-btn"
-                aria-pressed={createMode === "quick"}
-                style={{
-                  borderColor: createMode === "quick" ? "var(--ink)" : "var(--border)",
-                  backgroundColor: createMode === "quick" ? "var(--bg-active)" : "var(--bg)",
-                }}
-                onClick={() => setCreateMode("quick")}
-              >
-                Quick setup
-              </button>
-              <button
-                type="button"
-                className="sn-btn"
-                aria-pressed={createMode === "markdown"}
-                style={{
-                  borderColor: createMode === "markdown" ? "var(--ink)" : "var(--border)",
-                  backgroundColor: createMode === "markdown" ? "var(--bg-active)" : "var(--bg)",
-                }}
-                onClick={() => setCreateMode("markdown")}
-              >
-                From Markdown table
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_140px_160px]">
-            <div>
-              <label htmlFor={nameId} className="section-lbl mb-1.5 block">
-                Roadmap name
-              </label>
-              <input
-                id={nameId}
-                type="text"
-                className="sn-input"
-                placeholder="e.g., Rust Systems"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                required
-              />
-            </div>
-
-            <div>
-              <label htmlFor={daysId} className="section-lbl mb-1.5 block">
-                Target days
-              </label>
-              <input
-                id={daysId}
-                type="number"
-                min={1}
-                max={730}
-                className="sn-input tabular"
-                value={targetDays}
-                onChange={(e) => setTargetDays(Number(e.target.value))}
-              />
-            </div>
-
-            <div>
-              <label htmlFor={timerId} className="section-lbl mb-1.5 block">
-                Default timer
-              </label>
-              <select
-                id={timerId}
-                className="sn-input"
-                value={timerStyle}
-                onChange={(e) => setTimerStyle(e.target.value as TimerMode)}
-              >
-                <option value="focus">Focus</option>
-                <option value="pomodoro">Pomodoro</option>
-                <option value="continuous">Continuous</option>
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label htmlFor={descId} className="section-lbl mb-1.5 block">
-              Description (optional)
-            </label>
-            <input
-              id={descId}
-              type="text"
-              className="sn-input"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-          </div>
-
-          {createMode === "quick" ? (
-            <div>
-              <label htmlFor={topicsId} className="section-lbl mb-1.5 block">
-                First milestone topics (optional, comma-separated)
-              </label>
-              <input
-                id={topicsId}
-                type="text"
-                className="sn-input"
-                placeholder="Ownership, Lifetimes, Async traits"
-                value={initialTopics}
-                onChange={(e) => setInitialTopics(e.target.value)}
-              />
-            </div>
-          ) : (
-            <div className="space-y-3">
-              <div>
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-                  <label htmlFor={mdId} className="section-lbl">
-                    Markdown table
-                  </label>
-                  <button
-                    type="button"
-                    className="sn-btn-quiet"
-                    onClick={() => {
-                      setMarkdown(
-                        "| Day | Milestone | Objective | Topics | Duration |\n| --- | --- | --- | --- | --- |\n| 1 | Foundations | Core syntax | [ ] Ownership, [ ] Borrowing | 5 |\n| 6 | Concurrency | Safe threads | [ ] Channels, [ ] Mutex | 7 |",
-                      );
-                      setParseError(null);
-                    }}
-                  >
-                    Insert example table
-                  </button>
-                </div>
-                <p className="mb-1.5 text-xs text-[var(--muted)]">
-                  Columns: Day | Milestone | Objective | Topics ([ ] / [x]) | Duration
-                </p>
-                <textarea
-                  id={mdId}
-                  className="sn-textarea"
-                  placeholder={
-                    "| Day | Milestone | Objective | Topics | Duration |\n| --- | --- | --- | --- | --- |\n| 1 | Foundations | Core syntax | [ ] Ownership, [ ] Borrowing | 5 |"
-                  }
-                  value={markdown}
-                  onChange={(e) => {
-                    setMarkdown(e.target.value);
-                    setParseError(null);
-                  }}
-                  required
-                />
-              </div>
-              <div className="flex flex-wrap items-center gap-3">
+      {tab === "create" ? (
+        <div className="sn-screen-scroll-pane">
+          <form
+            aria-labelledby={createFormId}
+            onSubmit={(e) => void handleCreateSubmit(e)}
+            className="space-y-5 pb-6"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 id={createFormId} className="section-lbl">
+                New roadmap
+              </h2>
+              <div className="inline-flex items-center border border-[var(--border)] rounded-[var(--radius-md)] overflow-hidden">
                 <button
                   type="button"
-                  className="sn-btn"
-                  onClick={() => void handlePreviewMarkdown()}
+                  aria-pressed={createMode === "quick"}
+                  className={`px-3.5 min-h-[40px] text-xs font-medium cursor-pointer ${
+                    createMode === "quick"
+                      ? "bg-[var(--surface-active)] text-[var(--text-main)]"
+                      : "text-[var(--muted)] hover:text-[var(--text-main)]"
+                  }`}
+                  onClick={() => setCreateMode("quick")}
                 >
-                  Preview parsed milestones
+                  Manual
                 </button>
-                {parseError && (
-                  <span className="text-xs text-[var(--danger)]">{parseError}</span>
+                <button
+                  type="button"
+                  aria-pressed={createMode === "markdown"}
+                  className={`px-3.5 min-h-[40px] text-xs font-medium cursor-pointer border-l border-[var(--border)] ${
+                    createMode === "markdown"
+                      ? "bg-[var(--surface-active)] text-[var(--text-main)]"
+                      : "text-[var(--muted)] hover:text-[var(--text-main)]"
+                  }`}
+                  onClick={() => setCreateMode("markdown")}
+                >
+                  Markdown
+                </button>
+              </div>
+            </div>
+
+            <div className={createMode === "markdown" ? "sn-split-2col-wide" : "sn-split-2col"}>
+              {/* LEFT PANE */}
+              <div className="space-y-4 min-w-0">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_120px_140px]">
+                  <div>
+                    <label htmlFor={nameId} className="section-lbl mb-1.5 block">
+                      Roadmap name
+                    </label>
+                    <input
+                      id={nameId}
+                      type="text"
+                      className="sn-input"
+                      placeholder="e.g., Rust Systems"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor={daysId} className="section-lbl mb-1.5 block">
+                      Target days
+                    </label>
+                    <input
+                      id={daysId}
+                      type="number"
+                      min={1}
+                      max={730}
+                      className="sn-input tabular"
+                      value={targetDays}
+                      onChange={(e) => setTargetDays(Number(e.target.value))}
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor={timerId} className="section-lbl mb-1.5 block">
+                      Default timer
+                    </label>
+                    <select
+                      id={timerId}
+                      className="sn-input"
+                      value={timerStyle}
+                      onChange={(e) => setTimerStyle(e.target.value as TimerMode)}
+                    >
+                      <option value="focus">Focus</option>
+                      <option value="pomodoro">Pomodoro</option>
+                      <option value="continuous">Continuous</option>
+                    </select>
+                  </div>
+                </div>
+
+                {createMode === "quick" ? (
+                  <div>
+                    <label htmlFor={descId} className="section-lbl mb-1.5 block">
+                      Description (optional)
+                    </label>
+                    <input
+                      id={descId}
+                      type="text"
+                      className="sn-input"
+                      placeholder="Short goal or syllabus summary"
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                        <label htmlFor={mdId} className="section-lbl">
+                          Markdown table
+                        </label>
+                        <button
+                          type="button"
+                          className="sn-btn-quiet"
+                          onClick={() => {
+                            setMarkdown(
+                              "| Day | Milestone | Objective | Topics | Duration |\n| --- | --- | --- | --- | --- |\n| 1 | Foundations | Core syntax | [ ] Ownership, [ ] Borrowing | 5 |\n| 6 | Concurrency | Safe threads | [ ] Channels, [ ] Mutex | 7 |",
+                            );
+                            setParseError(null);
+                          }}
+                        >
+                          Insert example table
+                        </button>
+                      </div>
+                      <p className="mb-1.5 text-xs text-[var(--muted)]">
+                        Columns: Day | Milestone | Objective | Topics ([ ] / [x]) | Duration
+                      </p>
+                      <textarea
+                        id={mdId}
+                        className="sn-textarea"
+                        placeholder={
+                          "| Day | Milestone | Objective | Topics | Duration |\n| --- | --- | --- | --- | --- |\n| 1 | Foundations | Core syntax | [ ] Ownership, [ ] Borrowing | 5 |"
+                        }
+                        value={markdown}
+                        onChange={(e) => {
+                          setMarkdown(e.target.value);
+                          setParseError(null);
+                        }}
+                        required
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button
+                        type="button"
+                        className="sn-btn"
+                        onClick={() => void handlePreviewMarkdown()}
+                      >
+                        Preview parsed milestones
+                      </button>
+                      {parseError && (
+                        <span className="text-xs text-[var(--danger)]">{parseError}</span>
+                      )}
+                    </div>
+                  </div>
                 )}
               </div>
 
-              {parsedPreview && (
-                <table className="w-full border-collapse border border-[var(--border)] text-left text-xs">
-                  <caption className="section-lbl mb-1.5 text-left">
-                    Parsed preview ({parsedPreview.length} milestones)
-                  </caption>
-                  <thead>
-                    <tr className="border-b border-[var(--border)] bg-[var(--bg-hover)]">
-                      <th scope="col" className="p-2">Day</th>
-                      <th scope="col" className="p-2">Milestone</th>
-                      <th scope="col" className="p-2">Topics</th>
-                      <th scope="col" className="p-2">Days</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {parsedPreview.map((row, idx) => (
-                      <tr key={idx} className="border-b border-[var(--border)]">
-                        <td className="p-2 tabular">{row.day_number}</td>
-                        <td className="p-2 font-medium">{row.title}</td>
-                        <td className="p-2 tabular">{row.topics.length}</td>
-                        <td className="p-2 tabular">{row.duration_days}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          )}
+              {/* RIGHT PANE */}
+              <div className="sn-split-pane-right space-y-5">
+                {createMode === "quick" ? (
+                  <div>
+                    <label htmlFor={topicsId} className="section-lbl mb-1.5 block">
+                      First milestone topics (optional, comma-separated)
+                    </label>
+                    <input
+                      id={topicsId}
+                      type="text"
+                      className="sn-input"
+                      placeholder="Ownership, Lifetimes, Async traits"
+                      value={initialTopics}
+                      onChange={(e) => setInitialTopics(e.target.value)}
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <div className="section-lbl mb-2">
+                      Parsed preview {parsedPreview ? `(${parsedPreview.length} milestones)` : ""}
+                    </div>
+                    {parsedPreview ? (
+                      <div className="max-h-48 overflow-y-auto border border-[var(--border)] rounded-[var(--radius-md)]">
+                        <table className="w-full border-collapse text-left text-xs">
+                          <thead>
+                            <tr className="border-b border-[var(--border)] bg-[var(--surface-subtle)]">
+                              <th scope="col" className="p-2">Day</th>
+                              <th scope="col" className="p-2">Milestone</th>
+                              <th scope="col" className="p-2">Topics</th>
+                              <th scope="col" className="p-2">Days</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {parsedPreview.map((row, idx) => (
+                              <tr key={idx} className="border-b border-[var(--border-subtle)]">
+                                <td className="p-2 tabular">{row.day_number}</td>
+                                <td className="p-2 font-medium">{row.title}</td>
+                                <td className="p-2 tabular">{row.topics.length}</td>
+                                <td className="p-2 tabular">{row.duration_days}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-[var(--muted)] border border-dashed border-[var(--border)] rounded-[var(--radius-md)] p-4">
+                        Paste a Markdown roadmap table or click &ldquo;Insert example table&rdquo;, then click Preview to inspect milestones here.
+                      </p>
+                    )}
+                  </div>
+                )}
 
-          <fieldset className="border-0 p-0">
-            <legend className="section-lbl mb-2">Color swatch</legend>
-            <div className="flex flex-wrap gap-2">
-              {CURATED_SWATCHES.map((sw) => {
-                const selected = color === sw.hex;
-                return (
+                <fieldset className="border-0 p-0">
+                  <legend className="section-lbl mb-2">Color swatch</legend>
+                  <div className="flex flex-wrap gap-2">
+                    {CURATED_SWATCHES.map((sw) => {
+                      const selected = color === sw.hex;
+                      return (
+                        <button
+                          key={sw.hex}
+                          type="button"
+                          className="sn-btn"
+                          aria-pressed={selected}
+                          style={{
+                            borderColor: selected ? "var(--ink)" : "var(--border)",
+                            backgroundColor: selected ? "var(--bg-active)" : "var(--bg)",
+                          }}
+                          onClick={() => setColor(sw.hex)}
+                        >
+                          <span
+                            className="sn-swatch-dot"
+                            style={{ backgroundColor: sw.hex }}
+                            aria-hidden="true"
+                          />
+                          <span>{sw.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+
+                <label htmlFor={pinId} className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 text-sm">
+                  <span className="sn-chk">
+                    <input
+                      id={pinId}
+                      type="checkbox"
+                      checked={isPinned}
+                      onChange={(e) => setIsPinned(e.target.checked)}
+                    />
+                    <span className="sn-chk-box" aria-hidden="true" />
+                  </span>
+                  <span>Pin to sidebar</span>
+                </label>
+
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button type="submit" className="sn-btn sn-btn-primary">
+                    Create roadmap
+                  </button>
                   <button
-                    key={sw.hex}
                     type="button"
                     className="sn-btn"
-                    aria-pressed={selected}
-                    style={{
-                      borderColor: selected ? "var(--ink)" : "var(--border)",
-                      backgroundColor: selected ? "var(--bg-active)" : "var(--bg)",
-                    }}
-                    onClick={() => setColor(sw.hex)}
+                    onClick={() => setTab("active")}
                   >
-                    <span
-                      className="sn-swatch-dot"
-                      style={{ backgroundColor: sw.hex }}
-                      aria-hidden="true"
-                    />
-                    <span>{sw.name}</span>
+                    Cancel
                   </button>
-                );
-              })}
+                </div>
+              </div>
             </div>
-          </fieldset>
-
-          <label htmlFor={pinId} className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 text-sm">
-            <span className="sn-chk">
-              <input
-                id={pinId}
-                type="checkbox"
-                checked={isPinned}
-                onChange={(e) => setIsPinned(e.target.checked)}
-              />
-              <span className="sn-chk-box" aria-hidden="true" />
-            </span>
-            <span>Pin to sidebar</span>
-          </label>
-
-          <div className="flex flex-wrap gap-2">
-            <button type="submit" className="sn-btn sn-btn-primary">
-              Create roadmap
-            </button>
-            <button
-              type="button"
-              className="sn-btn"
-              onClick={() => setShowCreate(false)}
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
-      )}
-
-      {loading ? (
-        <p className="text-sm text-[var(--muted)]">Loading roadmaps...</p>
-      ) : roadmaps.length === 0 ? (
-        <div className="sn-empty-block">
-          <h2 className="mb-1.5 text-base font-semibold">
-            {tab === "archived" ? "No archived roadmaps." : "No active roadmaps yet."}
-          </h2>
-          <p className="text-sm text-[var(--muted)]">
-            {tab === "archived"
-              ? "Archived roadmaps preserve their completed topics and milestones in all-time stats."
-              : "Create your first roadmap to organize milestones, topics, scratchpad notes, and resources."}
-          </p>
+          </form>
         </div>
       ) : (
-        <ul>
-          {roadmaps.map((rm) => (
-            <li key={rm.id} className="sn-nextup-row">
-              <span
-                className="sn-swatch-dot"
-                style={{ backgroundColor: rm.color }}
-                aria-hidden="true"
-              />
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-baseline gap-2">
-                  <span className="font-medium">{rm.name}</span>
-                  <span className="section-lbl">{rm.status}</span>
-                </div>
-                <div className="mt-0.5 text-xs text-[var(--muted)] tabular">
-                  {rm.completedTopics}/{rm.totalTopics} topics ·{" "}
-                  {rm.completedMilestones}/{rm.totalMilestones} milestones ·{" "}
-                  {formatDuration(rm.totalMinutes)}
-                </div>
-              </div>
+        <div className="sn-screen-scroll-pane">
+          {loading ? (
+            <p className="text-sm text-[var(--muted)]">Loading roadmaps...</p>
+          ) : roadmaps.length === 0 ? (
+            <div className="sn-empty-block">
+              <h2 className="mb-1.5 text-base font-semibold">
+                {tab === "archived" ? "No archived roadmaps." : "No active roadmaps yet."}
+              </h2>
+              <p className="text-sm text-[var(--muted)]">
+                {tab === "archived"
+                  ? "Archived roadmaps preserve their completed topics and milestones in all-time stats."
+                  : "Switch to Create to organize milestones, topics, scratchpad notes, and resources."}
+              </p>
+            </div>
+          ) : (
+            <ul>
+              {roadmaps.map((rm) => {
+                const pct =
+                  rm.totalTopics > 0
+                    ? Math.round((rm.completedTopics / rm.totalTopics) * 100)
+                    : 0;
+                return (
+                  <li key={rm.id} className="sn-nextup-row">
+                    <span
+                      className="sn-swatch-dot"
+                      style={{ backgroundColor: rm.color }}
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-baseline gap-2">
+                        <span className="font-medium">{rm.name}</span>
+                        <span className="section-lbl">{rm.status}</span>
+                      </div>
+                      <div className="mt-0.5 text-xs text-[var(--muted)] tabular">
+                        {rm.completedTopics}/{rm.totalTopics} topics ·{" "}
+                        {rm.completedMilestones}/{rm.totalMilestones} milestones ·{" "}
+                        {formatDuration(rm.totalMinutes)}
+                      </div>
+                    </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                {tab === "active" && (
-                  <button
-                    type="button"
-                    className="sn-btn-quiet"
-                    onClick={() => void handleQuickPin(rm)}
-                  >
-                    {rm.isPinned ? "Unpin" : "Pin"}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="sn-btn"
-                  onClick={() => onSelectRoadmap(rm.id)}
-                >
-                  Open
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
+                    <div className="hidden sm:flex items-center gap-3 w-44 shrink-0">
+                      <div className="sn-meter flex-1" aria-hidden="true">
+                        <div
+                          className="sn-meter-fill"
+                          style={{ width: `${pct}%`, backgroundColor: rm.color }}
+                        />
+                      </div>
+                      <span className="font-mono text-[11px] text-[var(--muted)] tabular-nums w-8 text-right">
+                        {pct}%
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {tab === "active" && (
+                        <button
+                          type="button"
+                          className="sn-btn-quiet"
+                          onClick={() => void handleQuickPin(rm)}
+                        >
+                          {rm.isPinned ? "Unpin" : "Pin"}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="sn-btn"
+                        onClick={() => onSelectRoadmap(rm.id)}
+                      >
+                        Open
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
       )}
     </section>
   );

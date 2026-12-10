@@ -1,1 +1,102 @@
-# StudyNexusApp
+# StudyNexus
+
+An offline-first, local-first desktop study workspace built with **Tauri v2**, **Rust**, **SQLite**, and **React**. Designed around a matte architectural hairline aesthetic (**Warm Carbon** dark mode and **Warm Alabaster** light mode), StudyNexus brings together focus execution, roadmap tracking, `.ics` scheduling, study analytics, and per-topic Markdown/KaTeX notes in a lightweight native desktop app.
+
+---
+
+## Key Features
+
+- **Today & Focus Timer:** Focus, Pomodoro, and Continuous modes with Strict Focus fullscreen mode, monotonic crash-recovery checkpoints, one-off task management, and keyboard shortcuts (`Ctrl+K`, `Ctrl/Cmd + / - / 0 / Scroll`, `Ctrl+Shift+Space`).
+- **Floating Companion Widget:** Mutually exclusive `Main <-> Widget` mode with a compact live timer bar, expandable `TODAY'S PLAN` checklist synced live with the main window, theme toggle, and System Tray integration.
+- **Roadmaps, Per-Topic Notes & Study Sheet:** Milestone and topic tracking, Markdown table import, slide-out per-topic **Markdown + offline KaTeX** notes drawer, titled resource links, and a compiled **Study Sheet** view with 1-click `.md` export.
+- **Timetable, Analytics & Logs:** Weekly schedule with recurring routines, local/remote `.ics` feed sync (`RRULE` expansion), streak & monthly freeze tracking, heatmaps/patterns/velocity analytics, and searchable session logs.
+- **Custom Themes (`.sntheme`):** Portable JSON token packs for live theme customization across both the main window and Floating Companion Widget without breaking layout geometry.
+- **Dual Automatic Backup:** Manual JSON export/restore plus automated compressed snapshots to a **Local Sync Folder** (7-snapshot rotation) and/or **Google Drive (`drive.appdata`)** via OAuth 2.0 PKCE.
+
+For detailed instructions on how every feature works and how to use it, see **[FEATURES.md](FEATURES.md)**.
+
+---
+
+## Tech Stack
+
+- **Desktop Shell & Backend:** Tauri v2, Rust, `rusqlite` (bundled SQLite with WAL mode & schema migrations), `tokio`, `reqwest`, `keyring`, `flate2`
+- **Core Domain Crate:** `studynexus-core` (timer state machine, streak/freeze calculation, `.ics` & `RRULE` recurrence engine)
+- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS, offline KaTeX (`.woff2` bundled)
+- **Native Plugins:** `single-instance`, `autostart`, `global-shortcut`, `notification`, `log` (with local sanitized crash reports)
+
+---
+
+## Local Development Setup
+
+### Prerequisites
+- **Node.js** 20+ (22 LTS recommended)
+- **Rust** stable toolchain (`rustup`)
+- Platform WebView dependencies:
+  - **Windows:** Microsoft Edge WebView2 Runtime + Visual Studio C++ Build Tools
+  - **macOS:** Xcode Command Line Tools
+  - **Linux (Ubuntu/Debian):** `libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev`
+
+### Install & Run
+```bash
+# 1. Install frontend dependencies
+npm --prefix ui install
+
+# 2. Launch the Tauri desktop app in dev mode
+npx --yes @tauri-apps/cli@2 dev
+# (Or `cargo tauri dev` if cargo-tauri is installed globally)
+```
+
+### Optional: Google Drive Backup (`.env`)
+To enable **Connect Google Drive** in local dev builds, create a `.env` file at the repository root with your Google Cloud Desktop OAuth credentials:
+```env
+STUDYNEXUS_GDRIVE_CLIENT_ID=your-desktop-client-id.apps.googleusercontent.com
+STUDYNEXUS_GDRIVE_CLIENT_SECRET=your-desktop-client-secret
+```
+If unset, the app runs normally with Local Sync Folder and manual JSON backup enabled, and **Connect Google Drive** stays safely disabled.
+
+---
+
+## Building Release Installers
+
+```bash
+# Build frontend + optimized Rust release binary (LTO, opt-level = "s", stripped) + OS installers
+npx --yes @tauri-apps/cli@2 build
+# (Or `cargo tauri build` if cargo-tauri is installed)
+```
+
+On Windows, release artifacts are generated under:
+- `target/release/studynexus-desktop.exe`
+- `target/release/bundle/nsis/StudyNexus_<version>_x64-setup.exe`
+- `target/release/bundle/msi/StudyNexus_<version>_x64_en-US.msi`
+
+### Running Tests
+```bash
+# Rust core + Tauri database/IPC/timer recovery integration tests
+cargo test --manifest-path src-tauri/Cargo.toml --offline
+
+# Frontend TypeScript check & production build
+npm --prefix ui run build
+```
+
+---
+
+## Project Structure
+
+```text
+StudyNexus/
+├── crates/core/          # Shared Rust domain logic (timer, streaks, .ics/RRULE calendar)
+├── src-tauri/            # Tauri v2 backend, SQLite migrations (0001–0005), IPC, backup & desktop shell
+│   ├── migrations/       # Versioned SQLite schema migrations
+│   ├── src/commands/     # Tauri IPC command handlers
+│   ├── src/db/           # SQLite repositories and JSON backup serializer
+│   └── tests/            # Database, repository, IPC, and timer recovery tests
+├── ui/                   # React 19 + TypeScript + Vite + offline KaTeX frontend
+│   └── src/
+│       ├── components/   # Titlebar, Sidebar, CommandPalette, CompanionWidget, TopicDrawer, Study Sheet
+│       ├── screens/      # Today, Roadmaps, Timetable, Analytics, Logs, Settings
+│       ├── styles/       # Matte architectural hairline theme tokens & layout CSS
+│       └── utils/        # Formatting & .sntheme runtime token applier
+├── .github/workflows/    # Cross-platform Tauri release workflow
+├── FEATURES.md           # Complete user & feature guide
+└── README.md
+```

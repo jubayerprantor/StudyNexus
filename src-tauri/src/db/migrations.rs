@@ -28,6 +28,21 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "0002_timer_checkpoint",
         sql: include_str!("../../migrations/0002_timer_checkpoint.sql"),
     },
+    Migration {
+        version: 3,
+        name: "0003_schedule_kind_work",
+        sql: include_str!("../../migrations/0003_schedule_kind_work.sql"),
+    },
+    Migration {
+        version: 4,
+        name: "0004_completed_tasks_cleanup",
+        sql: include_str!("../../migrations/0004_completed_tasks_cleanup.sql"),
+    },
+    Migration {
+        version: 5,
+        name: "0005_topic_notes_resources",
+        sql: include_str!("../../migrations/0005_topic_notes_resources.sql"),
+    },
 ];
 
 /// Returns the current `PRAGMA user_version` of `conn`.

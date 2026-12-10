@@ -1,15 +1,21 @@
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { CommandPalette } from "./components/CommandPalette";
+import { CompanionWidget } from "./components/CompanionWidget";
+import { FocusSanctuary } from "./components/FocusSanctuary";
 import { Sidebar } from "./components/Sidebar";
+import { Titlebar } from "./components/Titlebar";
 import { AnalyticsScreen } from "./screens/AnalyticsScreen";
 import { LogsScreen } from "./screens/LogsScreen";
 import { RoadmapsScreen } from "./screens/RoadmapsScreen";
-import { SettingsScreen } from "./screens/SettingsScreen";
+import { SettingsScreen, type StreakPrefs } from "./screens/SettingsScreen";
 import { TimetableScreen } from "./screens/TimetableScreen";
 import { TodayScreen } from "./screens/TodayScreen";
 import type {
+  ActiveThemeState,
   AppScreen,
+  InstalledTheme,
   NextUpTopicItem,
   OverallStats,
   QuoteOutput,
@@ -21,6 +27,7 @@ import type {
   TodayOverview,
 } from "./types";
 import { formatError } from "./utils/format";
+import { applyThemeToDocument, resolveThemeState } from "./utils/theme";
 
 interface ToastItem {
   id: number;
@@ -56,13 +63,28 @@ export function App() {
   const [screen, setScreen] = useState<AppScreen>("today");
   const [selectedRoadmapId, setSelectedRoadmapId] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [theme, setTheme] = useState<"light" | "dark">(() => {
+  const [customThemes, setCustomThemes] = useState<InstalledTheme[]>([]);
+  const [resolvedTheme, setResolvedTheme] = useState<ActiveThemeState>(() => {
     try {
-      return localStorage.getItem("studynexus_theme") === "dark" ? "dark" : "light";
+      const cached = localStorage.getItem("studynexus_active_theme_payload");
+      if (cached) {
+        const parsed = JSON.parse(cached) as ActiveThemeState;
+        if (parsed && (parsed.base === "light" || parsed.base === "dark")) {
+          applyThemeToDocument(parsed);
+          return parsed;
+        }
+      }
+      const fallback: ActiveThemeState = {
+        id: localStorage.getItem("studynexus_theme") === "light" ? "light" : "dark",
+        base: localStorage.getItem("studynexus_theme") === "light" ? "light" : "dark",
+      };
+      applyThemeToDocument(fallback);
+      return fallback;
     } catch {
-      return "light";
+      return { id: "dark", base: "dark" };
     }
   });
+  const baseTheme: "light" | "dark" = resolvedTheme.base;
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem("studynexus_sidebar_collapsed") === "true";
@@ -70,20 +92,65 @@ export function App() {
       return false;
     }
   });
+  const [streakPrefs, setStreakPrefs] = useState<StreakPrefs>(() => {
+    try {
+      const raw = localStorage.getItem("studynexus_streak_prefs");
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<StreakPrefs>;
+        return {
+          showTitlebarStreak: parsed.showTitlebarStreak ?? true,
+          showFreezes: parsed.showFreezes ?? true,
+          monthlyFreezeCap:
+            typeof parsed.monthlyFreezeCap === "number"
+              ? Math.max(0, Math.min(10, parsed.monthlyFreezeCap))
+              : 3,
+        };
+      }
+    } catch {
+      // Ignore storage failures.
+    }
+    return { showTitlebarStreak: true, showFreezes: true, monthlyFreezeCap: 3 };
+  });
   const [settingsDirty, setSettingsDirty] = useState(false);
+  const [fullscreenFocus, setFullscreenFocus] = useState(false);
+  const [floatOpen, setFloatOpen] = useState(false);
   const [pendingNav, setPendingNav] = useState<{
     screen: AppScreen;
     roadmapId: string | null;
   } | null>(null);
 
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
+  const applyAndPersistTheme = useCallback((next: ActiveThemeState, persistNative: boolean) => {
+    setResolvedTheme((prev) => {
+      if (JSON.stringify(prev) === JSON.stringify(next)) return prev;
+      return next;
+    });
+    applyThemeToDocument(next);
     try {
-      localStorage.setItem("studynexus_theme", theme);
+      localStorage.setItem("studynexus_theme", next.base);
+      localStorage.setItem("studynexus_active_theme_payload", JSON.stringify(next));
     } catch {
       // Ignore storage failures in restricted contexts.
     }
-  }, [theme]);
+    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+      void api.emitThemeChanged(next).catch(() => {});
+      if (persistNative) {
+        void api.updateDesktopPrefs({ activeTheme: next.id }).catch(() => {});
+      }
+    }
+  }, []);
+
+  const selectThemeById = useCallback(
+    (themeId: string, installedOverride?: InstalledTheme[]) => {
+      const next = resolveThemeState(themeId, installedOverride ?? customThemes);
+      applyAndPersistTheme(next, true);
+    },
+    [applyAndPersistTheme, customThemes],
+  );
+
+  const toggleBaseTheme = useCallback(() => {
+    const nextId = baseTheme === "dark" ? "light" : "dark";
+    applyAndPersistTheme({ id: nextId, base: nextId }, true);
+  }, [applyAndPersistTheme, baseTheme]);
 
   useEffect(() => {
     try {
@@ -93,11 +160,21 @@ export function App() {
     }
   }, [sidebarCollapsed]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem("studynexus_streak_prefs", JSON.stringify(streakPrefs));
+    } catch {
+      // Ignore storage failures in restricted contexts.
+    }
+  }, [streakPrefs]);
+
   const [settings, setSettings] = useState<SettingsRecord | null>(null);
   const [stats, setStats] = useState<OverallStats | null>(null);
   const [overview, setOverview] = useState<TodayOverview | null>(null);
   const [quote, setQuote] = useState<QuoteOutput | null>(null);
   const [roadmaps, setRoadmaps] = useState<RoadmapSummary[]>([]);
+  const [sessionCount, setSessionCount] = useState(0);
+  const [dataVersion, setDataVersion] = useState(0);
   const [timer, setTimer] = useState<TimerSyncPayload | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -106,6 +183,9 @@ export function App() {
   const anchorRef = useRef<{ payload: TimerSyncPayload; receivedAtPerfMs: number } | null>(null);
   const toastSeqRef = useRef(0);
   const toastTimersRef = useRef<Map<number, number>>(new Map());
+  const zoomRef = useRef<number>(1.0);
+
+  const lastBlurMsRef = useRef<number>(0);
 
   const scheduleToastDismiss = useCallback((id: number, delayMs: number) => {
     const existing = toastTimersRef.current.get(id);
@@ -147,20 +227,88 @@ export function App() {
     setTimer(next);
   }, []);
 
+  const prevFullscreenRef = useRef(false);
+  const prevPhaseRef = useRef<TimerSyncPayload["phase"] | undefined>(undefined);
+
+  // Sync OS fullscreen with FocusSanctuary only when state changes (skip initial mount).
+  useEffect(() => {
+    if (prevFullscreenRef.current === fullscreenFocus) return;
+    prevFullscreenRef.current = fullscreenFocus;
+    // Suppress Windows fullscreen transition blur events for 1.2s.
+    lastBlurMsRef.current = Date.now() + 400;
+
+    const isFloat =
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("window") === "float";
+    if (isFloat || typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return;
+    }
+    void getCurrentWindow().setFullscreen(fullscreenFocus).catch(() => {});
+  }, [fullscreenFocus]);
+
+  // Auto-exit fullscreen only when an active session stops/completes back to idle.
+  useEffect(() => {
+    const prevPhase = prevPhaseRef.current;
+    const nextPhase = timer?.phase;
+    prevPhaseRef.current = nextPhase;
+    if (prevPhase && prevPhase !== "idle" && nextPhase === "idle" && fullscreenFocus) {
+      setFullscreenFocus(false);
+    }
+  }, [timer?.phase, fullscreenFocus]);
+
+  // Strict Focus: count window blur events as interruptions while focusing.
+  useEffect(() => {
+    if (!settings?.strictFocus || !timer?.isRunning || timer.phase !== "focus") {
+      return;
+    }
+    const onBlur = () => {
+      const now = Date.now();
+      if (now - lastBlurMsRef.current < 800) return;
+      lastBlurMsRef.current = now;
+      void api
+        .timerRecordInterruption()
+        .then((res) => {
+          syncTimerState(res.timer);
+          pushToast("Strict focus: window lost focus (interruption recorded)");
+        })
+        .catch(() => {});
+    };
+    window.addEventListener("blur", onBlur);
+    return () => window.removeEventListener("blur", onBlur);
+  }, [settings?.strictFocus, timer?.isRunning, timer?.phase, syncTimerState, pushToast]);
+
+  const isFloatWindow =
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("window") === "float";
+
   const refreshData = useCallback(async () => {
-    const [nextSettings, nextStats, nextOverview, nextRoadmaps, nextQuote] = await Promise.all([
-      api.getSettings(),
-      api.getStats(),
-      api.getTodayOverview(),
-      api.listRoadmaps(),
-      api.getQuote(),
-    ]);
+    if (isFloatWindow) {
+      const [nextOverview, nextRoadmaps] = await Promise.all([
+        api.getTodayOverview(),
+        api.listRoadmaps(),
+      ]);
+      setOverview(nextOverview);
+      setRoadmaps(nextRoadmaps);
+      setDataVersion((v) => v + 1);
+      return;
+    }
+    const [nextSettings, nextStats, nextOverview, nextRoadmaps, nextQuote, nextSessions] =
+      await Promise.all([
+        api.getSettings(),
+        api.getStats(),
+        api.getTodayOverview(),
+        api.listRoadmaps(),
+        api.getQuote(),
+        api.listSessions({ limit: 500 }),
+      ]);
     setSettings(nextSettings);
     setStats(nextStats);
     setOverview(nextOverview);
     setRoadmaps(nextRoadmaps);
     setQuote(nextQuote);
-  }, []);
+    setSessionCount(nextSessions.length);
+    setDataVersion((v) => v + 1);
+  }, [isFloatWindow]);
 
   useEffect(() => {
     document.title = `${SCREEN_TITLES[screen]} | StudyNexus`;
@@ -170,12 +318,93 @@ export function App() {
     let mounted = true;
     let unlistenState: (() => void) | undefined;
     let unlistenLogged: (() => void) | undefined;
+    let unlistenData: (() => void) | undefined;
+    let unlistenFloat: (() => void) | undefined;
+    let unlistenTheme: (() => void) | undefined;
+    let unlistenThemes: (() => void) | undefined;
+    let unlistenPrefs: (() => void) | undefined;
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === "studynexus_active_theme_payload" && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue) as ActiveThemeState;
+          if (parsed && (parsed.base === "light" || parsed.base === "dark")) {
+            setResolvedTheme((prev) =>
+              JSON.stringify(prev) === JSON.stringify(parsed) ? prev : parsed,
+            );
+            applyThemeToDocument(parsed);
+          }
+        } catch {
+          // Ignore malformed payload.
+        }
+      }
+    };
+    window.addEventListener("storage", onStorage);
+
+    const syncThemesFromDesktop = async (overrideActiveId?: string) => {
+      try {
+        const [prefs, installed] = await Promise.all([
+          api.getDesktopPrefs(),
+          api.listCustomThemes(),
+        ]);
+        if (!mounted) return;
+        setCustomThemes(installed);
+        zoomRef.current = prefs.zoomFactor;
+        const targetId = overrideActiveId ?? prefs.activeTheme;
+        const next = resolveThemeState(targetId, installed);
+        setResolvedTheme((prev) =>
+          JSON.stringify(prev) === JSON.stringify(next) ? prev : next,
+        );
+        applyThemeToDocument(next);
+        try {
+          localStorage.setItem("studynexus_theme", next.base);
+          localStorage.setItem("studynexus_active_theme_payload", JSON.stringify(next));
+        } catch {
+          // Ignore storage errors.
+        }
+      } catch {
+        // Ignore outside Tauri.
+      }
+    };
 
     async function bootstrap() {
       try {
         const [, t] = await Promise.all([refreshData(), api.timerGetState()]);
         if (!mounted) return;
         syncTimerState(t);
+
+        if ("__TAURI_INTERNALS__" in window) {
+          void api
+            .isFloatWindowOpen()
+            .then((open) => {
+              if (mounted) setFloatOpen(open);
+            })
+            .catch(() => {});
+          void syncThemesFromDesktop();
+          if (!isFloatWindow) {
+            unlistenPrefs = await api.onDesktopPrefsChanged((prefs) => {
+              if (!mounted) return;
+              zoomRef.current = prefs.zoomFactor;
+            });
+          }
+          unlistenThemes = await api.onThemesChanged(() => {
+            if (mounted) void syncThemesFromDesktop();
+          });
+          unlistenFloat = await api.onFloatState((open) => {
+            if (mounted) setFloatOpen(open);
+          });
+          unlistenData = await api.onDataChanged(() => {
+            if (mounted) void refreshData();
+          });
+          unlistenTheme = await api.onThemeChanged((nextTheme) => {
+            if (mounted && nextTheme && (nextTheme.base === "light" || nextTheme.base === "dark")) {
+              setResolvedTheme((prev) =>
+                JSON.stringify(prev) === JSON.stringify(nextTheme) ? prev : nextTheme,
+              );
+              applyThemeToDocument(nextTheme);
+            }
+          });
+        }
 
         unlistenState = await api.onTimerState((payload) => {
           if (mounted) syncTimerState(payload);
@@ -193,14 +422,56 @@ export function App() {
     void bootstrap();
     return () => {
       mounted = false;
+      window.removeEventListener("storage", onStorage);
       unlistenState?.();
       unlistenLogged?.();
+      unlistenData?.();
+      unlistenFloat?.();
+      unlistenTheme?.();
+      unlistenThemes?.();
+      unlistenPrefs?.();
     };
-  }, [pushToast, refreshData, syncTimerState]);
+  }, [isFloatWindow, pushToast, refreshData, syncTimerState]);
 
-  // Bind Ctrl+K / Cmd+K for Command Palette and [ for sidebar collapse.
+  const applyZoom = useCallback(
+    (next: number) => {
+      if (isFloatWindow || typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+        return;
+      }
+      const clamped = Math.round(Math.min(1.5, Math.max(0.8, next)) * 10) / 10;
+      if (clamped === zoomRef.current && next !== 1.0) return;
+      zoomRef.current = clamped;
+      void api
+        .updateDesktopPrefs({ zoomFactor: clamped })
+        .then((prefs) => {
+          zoomRef.current = prefs.zoomFactor;
+          pushToast(`Zoom ${Math.round(prefs.zoomFactor * 100)}%`);
+        })
+        .catch((err) => setErrorBanner(formatError(err)));
+    },
+    [isFloatWindow, pushToast],
+  );
+
+  // Bind Ctrl+K / Cmd+K for Command Palette, [ for sidebar collapse, and Ctrl/Cmd + / - / 0 for native zoom.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!isFloatWindow && (e.ctrlKey || e.metaKey) && !e.altKey) {
+        if (e.key === "=" || e.key === "+" || e.code === "Equal" || e.code === "NumpadAdd") {
+          e.preventDefault();
+          applyZoom(zoomRef.current + 0.1);
+          return;
+        }
+        if (e.key === "-" || e.key === "_" || e.code === "Minus" || e.code === "NumpadSubtract") {
+          e.preventDefault();
+          applyZoom(zoomRef.current - 0.1);
+          return;
+        }
+        if ((e.key === "0" || e.code === "Digit0" || e.code === "Numpad0") && !e.shiftKey) {
+          e.preventDefault();
+          applyZoom(1.0);
+          return;
+        }
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPaletteOpen((open) => !open);
@@ -219,9 +490,24 @@ export function App() {
         setSidebarCollapsed((prev) => !prev);
       }
     };
+    let lastWheelZoomMs = 0;
+    const onWheel = (e: WheelEvent) => {
+      if (isFloatWindow || !(e.ctrlKey || e.metaKey) || e.altKey || e.deltaY === 0) {
+        return;
+      }
+      e.preventDefault();
+      const now = performance.now();
+      if (now - lastWheelZoomMs < 80) return;
+      lastWheelZoomMs = now;
+      applyZoom(zoomRef.current + (e.deltaY < 0 ? 0.1 : -0.1));
+    };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+    window.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("wheel", onWheel);
+    };
+  }, [applyZoom, isFloatWindow]);
 
   // Compute MM:SS locally on a 250 ms cadence while running (zero IPC per tick).
   useEffect(() => {
@@ -349,6 +635,31 @@ export function App() {
     [pushToast, refreshData],
   );
 
+  const handleDeleteOneOff = useCallback(
+    async (taskId: string, label: string) => {
+      try {
+        await api.deleteOneOffTask(taskId);
+        await refreshData();
+        pushToast(`Deleted "${label}"`);
+      } catch (err) {
+        setErrorBanner(formatError(err));
+      }
+    },
+    [pushToast, refreshData],
+  );
+
+  const handleClearCompletedOneOffs = useCallback(async () => {
+    try {
+      const count = await api.clearCompletedOneOffTasks();
+      await refreshData();
+      if (count > 0) {
+        pushToast(`Cleared ${count} completed task${count === 1 ? "" : "s"}`);
+      }
+    } catch (err) {
+      setErrorBanner(formatError(err));
+    }
+  }, [pushToast, refreshData]);
+
   const handleCreateFirstRoadmap = useCallback(
     async (input: { name: string; color: string; targetDays: number; topicsText: string }) => {
       try {
@@ -405,100 +716,90 @@ export function App() {
     [screen, settingsDirty],
   );
 
-  const isFloatWindow =
-    typeof window !== "undefined" &&
-    new URLSearchParams(window.location.search).get("window") === "float";
+  const handleToggleFloat = useCallback(async () => {
+    try {
+      const open = await api.toggleFloatWindow();
+      setFloatOpen(open);
+    } catch (err) {
+      setErrorBanner(formatError(err));
+    }
+  }, []);
 
   if (isFloatWindow) {
-    const mins = Math.floor(Math.max(0, displaySecs) / 60);
-    const secs = Math.max(0, displaySecs) % 60;
-    const clockStr = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-    const phaseLabel = !timer
-      ? "Loading"
-      : timer.phase === "idle"
-        ? "Ready"
-        : timer.isRunning
-          ? timer.phase === "break"
-            ? "Break"
-            : "Focusing"
-          : "Paused";
-
     return (
-      <main className="min-h-screen bg-[var(--canvas-bg)] text-[var(--ink)] p-3.5 flex flex-col justify-between gap-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 text-[0.6875rem] uppercase tracking-[0.08em] text-[var(--muted)]">
-            {timer?.isRunning && <span className="sn-live-dot" aria-hidden="true" />}
-            {phaseLabel}
-          </span>
-          <span className="text-[0.75rem] font-medium truncate text-[var(--ink-secondary)]">
-            {timer?.title || "Personal study"}
-          </span>
-        </div>
-
-        <div
-          className="text-[2.25rem] font-medium tabular-nums leading-none"
-          style={{ color: timer?.isRunning ? "var(--running)" : "var(--ink)" }}
-        >
-          {clockStr}
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={!timer}
-            className={`sn-btn flex-1 ${timer?.isRunning ? "sn-btn-running" : "sn-btn-primary"}`}
-            onClick={() =>
-              void runTimerCommand(timer?.isRunning ? api.timerPause : api.timerStart)
-            }
-          >
-            {!timer
-              ? "Loading…"
-              : timer.isRunning
-                ? "Pause"
-                : timer.phase === "idle"
-                  ? "Start"
-                  : "Resume"}
-          </button>
-          {timer && timer.phase !== "idle" && (
-            <button
-              type="button"
-              className="sn-btn"
-              onClick={() => void runTimerCommand(api.timerStop)}
-            >
-              Stop
-            </button>
-          )}
-          <button
-            type="button"
-            className="sn-btn"
-            onClick={() => void api.focusMainWindow()}
-          >
-            Main
-          </button>
-        </div>
-      </main>
+      <CompanionWidget
+        timer={timer}
+        displaySecs={displaySecs}
+        overview={overview}
+        roadmaps={roadmaps}
+        theme={baseTheme}
+        onToggleTheme={toggleBaseTheme}
+        onStartOrPause={() =>
+          void runTimerCommand(timer?.isRunning ? api.timerPause : api.timerStart)
+        }
+        onStop={() => void runTimerCommand(api.timerStop)}
+        onToggleOneOff={(id, done) =>
+          void api
+            .toggleOneOffTask(id, done)
+            .then(() => refreshData())
+            .catch((err) => setErrorBanner(formatError(err)))
+        }
+        onToggleSchedule={(id, date, done) =>
+          void api
+            .toggleScheduleCompletion(id, date, done)
+            .then(() => refreshData())
+            .catch((err) => setErrorBanner(formatError(err)))
+        }
+        onToggleTopic={(topicId, done) =>
+          void api
+            .toggleTopic(topicId, done)
+            .then(() => refreshData())
+            .catch((err) => setErrorBanner(formatError(err)))
+        }
+      />
     );
   }
+
+  const usedFreezes = Math.max(0, 3 - (stats?.freezesRemainingInMonth ?? 3));
+  const effectiveFreezesRemaining = streakPrefs.showFreezes
+    ? Math.max(0, streakPrefs.monthlyFreezeCap - usedFreezes)
+    : 0;
 
   return (
     <div
       className="sn-app-shell"
       data-sidebar-collapsed={sidebarCollapsed ? "true" : "false"}
     >
-      <Sidebar
+      <Titlebar
         activeScreen={screen}
-        onSelectScreen={(next) => navigateTo(next, next === "roadmaps" ? null : selectedRoadmapId)}
-        onOpenCommandPalette={() => setPaletteOpen(true)}
-        pinnedRoadmaps={pinnedRoadmaps}
-        dashboardMetric={settings?.dashboardMetric ?? "topics"}
         displayStreak={stats?.displayStreak ?? 0}
-        theme={theme}
-        onToggleTheme={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
-        onCollapse={() => setSidebarCollapsed(true)}
-        onOpenRoadmap={(id) => navigateTo("roadmaps", id)}
+        freezesRemaining={effectiveFreezesRemaining}
+        showStreakPill={streakPrefs.showTitlebarStreak}
+        showFreezes={streakPrefs.showFreezes}
+        floatOpen={floatOpen}
+        theme={baseTheme}
+        onToggleTheme={toggleBaseTheme}
+        onToggleFloat={() => void handleToggleFloat()}
+        onOpenAnalytics={() => navigateTo("analytics", null)}
+        onOpenSettings={() => navigateTo("settings", null)}
       />
 
-      <main className="sn-main">
+      <div className="sn-workspace">
+        <Sidebar
+          activeScreen={screen}
+          onSelectScreen={(next) => navigateTo(next, next === "roadmaps" ? null : selectedRoadmapId)}
+          onOpenCommandPalette={() => setPaletteOpen(true)}
+          pinnedRoadmaps={pinnedRoadmaps}
+          dashboardMetric={settings?.dashboardMetric ?? "topics"}
+          navCounts={{
+            today: overview?.nextUp.filter((item) => !item.done).length ?? 0,
+            roadmaps: roadmaps.filter((rm) => !rm.archivedAt).length,
+            logs: sessionCount,
+          }}
+          onOpenRoadmap={(id) => navigateTo("roadmaps", id)}
+        />
+
+        <main className="sn-main">
         {sidebarCollapsed && (
           <button
             type="button"
@@ -586,14 +887,18 @@ export function App() {
             onSetMode={(mode: TimerMode) =>
               void runTimerCommand(() => api.timerSetMode(mode))
             }
-            onStartTimer={() => void runTimerCommand(api.timerStart)}
+            onStartTimer={() => {
+              if (settings?.strictFocus && timer?.mode !== "continuous") {
+                setFullscreenFocus(true);
+              }
+              void runTimerCommand(api.timerStart);
+            }}
             onPauseTimer={() => void runTimerCommand(api.timerPause)}
             onStopTimer={() => void runTimerCommand(api.timerStop)}
             onResetTimer={() => void runTimerCommand(api.timerReset)}
             onAddTime={(mins) => void runTimerCommand(() => api.timerAddTime(mins))}
-            onOpenFloat={() =>
-              void api.openFloatWindow().catch((err) => setErrorBanner(formatError(err)))
-            }
+            onSkipBreak={() => void runTimerCommand(api.timerSkipBreak)}
+            onEnterFullscreen={() => setFullscreenFocus(true)}
             onConfigureSession={(inp) =>
               void runTimerCommand(() => api.timerConfigureSession(inp))
             }
@@ -604,6 +909,8 @@ export function App() {
               void handleToggleSchedule(id, date, done, label)
             }
             onCreateOneOff={handleCreateOneOff}
+            onDeleteOneOff={(id, label) => void handleDeleteOneOff(id, label)}
+            onClearCompletedOneOffs={() => void handleClearCompletedOneOffs()}
             onCreateFirstRoadmap={handleCreateFirstRoadmap}
           />
         )}
@@ -611,6 +918,7 @@ export function App() {
         {screen === "roadmaps" && (
           <RoadmapsScreen
             selectedRoadmapId={selectedRoadmapId}
+            refreshSignal={dataVersion}
             onSelectRoadmap={setSelectedRoadmapId}
             onDataChanged={refreshData}
             onFocusTopic={(topic) => void handleFocusTopic(topic)}
@@ -623,6 +931,7 @@ export function App() {
           <TimetableScreen
             settings={settings}
             roadmaps={roadmaps}
+            refreshSignal={dataVersion}
             onDataChanged={refreshData}
             onNotify={pushToast}
             onError={setErrorBanner}
@@ -631,7 +940,9 @@ export function App() {
 
         {screen === "analytics" && (
           <AnalyticsScreen
-            refreshSignal={(stats?.totalMinutes ?? 0) + (stats?.allTimeCompletedTopics ?? 0)}
+            overview={overview}
+            roadmaps={roadmaps}
+            refreshSignal={dataVersion}
             onOpenRoadmap={(id) => {
               setSelectedRoadmapId(id);
               setScreen("roadmaps");
@@ -643,7 +954,7 @@ export function App() {
         {screen === "logs" && (
           <LogsScreen
             roadmaps={roadmaps}
-            refreshSignal={(stats?.totalMinutes ?? 0) + roadmaps.length}
+            refreshSignal={dataVersion}
             onDataChanged={refreshData}
             onNotify={pushToast}
             onError={setErrorBanner}
@@ -653,6 +964,16 @@ export function App() {
         {screen === "settings" && (
           <SettingsScreen
             settings={settings}
+            activeThemeId={resolvedTheme.id}
+            customThemes={customThemes}
+            onSelectTheme={(id, installedOverride) => selectThemeById(id, installedOverride)}
+            onRefreshThemes={async () => {
+              const list = await api.listCustomThemes();
+              setCustomThemes(list);
+              return list;
+            }}
+            streakPrefs={streakPrefs}
+            onStreakPrefsChange={setStreakPrefs}
             onDirtyChange={setSettingsDirty}
             onSaved={async () => {
               setSettingsDirty(false);
@@ -665,6 +986,23 @@ export function App() {
           />
         )}
       </main>
+      </div>
+
+      <FocusSanctuary
+        open={fullscreenFocus}
+        timer={timer}
+        settings={settings}
+        activeRoadmap={
+          timer?.roadmapId ? roadmaps.find((r) => r.id === timer.roadmapId) : undefined
+        }
+        displaySecs={displaySecs}
+        onStartTimer={() => void runTimerCommand(api.timerStart)}
+        onPauseTimer={() => void runTimerCommand(api.timerPause)}
+        onStopTimer={() => void runTimerCommand(api.timerStop)}
+        onAddTime={(mins) => void runTimerCommand(() => api.timerAddTime(mins))}
+        onSkipBreak={() => void runTimerCommand(api.timerSkipBreak)}
+        onExitFullscreen={() => setFullscreenFocus(false)}
+      />
 
       <CommandPalette
         open={paletteOpen}
@@ -682,6 +1020,9 @@ export function App() {
           void runTimerCommand(timer?.isRunning ? api.timerPause : api.timerStart)
         }
         onStopTimer={() => void runTimerCommand(api.timerStop)}
+        onOpenFloat={() => void handleToggleFloat()}
+        theme={baseTheme}
+        onToggleTheme={toggleBaseTheme}
         onFocusTopic={(topic) => void handleFocusTopic(topic)}
         onAddQuickTask={handleCreateOneOff}
       />

@@ -1,0 +1,112 @@
+# StudyNexus Feature Guide
+
+A complete reference to every feature in **StudyNexus Desktop**—how it works under the hood and how to use it day to day.
+
+---
+
+## 1. Today & Focus Timer
+
+The **Today** view is split by a `1px` hairline into an unboxed **Focus Timer** on the left and a scrollable **TODAY'S PLAN** rail on the right.
+
+### Timer Modes
+- **Focus:** Countdown timer (default 25 min, configurable in **Settings → Focus**). When a block completes while minimized or unfocused, StudyNexus fires a native OS notification.
+- **Pomodoro:** Alternates between Focus work blocks and Break intervals, with optional auto-start for the next phase.
+- **Continuous:** Open-ended count-up stopwatch for deep work without a fixed cutoff.
+
+### Strict Focus (Fullscreen Sanctuary)
+- Toggle **Fullscreen** during an active Focus or Pomodoro session to expand the timer across the entire screen, removing sidebar and desktop distractions until you complete or stop the session.
+
+### Monotonic Crash-Recovery Checkpoints
+- **How it works:** Active timer state is persisted to SQLite (`timer_checkpoint`) using monotonic timestamps. If the app closes unexpectedly or your computer restarts mid-session, StudyNexus recovers your elapsed time on next launch and lets you resume or log the session without losing study minutes.
+- **Adjusting time before start:** Clicking `+5 min` / `+10 min` (configurable quick increment) before starting adjusts the session duration immediately and preserves that duration when you click **Start session**.
+
+### One-Off Tasks & Auto-Cleanup
+- Add quick daily tasks directly inside **TODAY'S PLAN** (or from **Timetable → Add → One-off Task**).
+- Checked-off tasks collapse into a **Completed (N)** drawer at the bottom of the Tasks list to keep the rail uncluttered.
+- **Manual cleanup:** Hover any one-off task and click `×` to delete it, or click **Clear** on the **Completed (N)** header to remove all completed one-off tasks at once.
+- **Automatic cleanup:** In **Settings → General**, set **Auto-clear completed tasks** to `Next day` (default), `After 7 days`, or `Never`. Cleanup runs automatically on startup and day rollover in your configured timezone, strictly scoped to completed one-off tasks (never touching Roadmap topics or Timetable classes).
+
+### Keyboard & Mouse Shortcuts
+- `Ctrl+K` — Open the **Command Palette** for instant navigation (`Today`, `Roadmaps`, `Timetable`, `Analytics`, `Logs`, `Settings`) and quick timer actions.
+- `Ctrl+Shift+Space` — Toggle between **Main Window** and **Floating Companion Widget** (customizable in **Settings → Desktop**).
+- `Ctrl/Cmd + =` or `Ctrl/Cmd + Scroll Up` — Zoom in (up to `150%`).
+- `Ctrl/Cmd + -` or `Ctrl/Cmd + Scroll Down` — Zoom out (down to `80%`).
+- `Ctrl/Cmd + 0` — Reset native WebView zoom to `100%`.
+
+---
+
+## 2. Floating Companion Widget
+
+StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full workspace and compact widget never clutter your screen at the same time.
+
+- **Switching modes:** Click the **Widget** icon in the top-right titlebar tab, use the System Tray menu, or press `Ctrl+Shift+Space`. The main window hides (preserving its exact state and scroll position) and the always-on-top **Companion Widget** appears.
+- **Returning to Main:** Click `×` on the widget header or press `Ctrl+Shift+Space` again to dock back into the main window.
+- **Compact state:** Drag the frameless widget anywhere on screen. It shows the live monospace timer, active topic name with its `8px × 8px` roadmap color swatch, **Play / Pause**, and **Stop & Log**.
+- **Expanded checklist:** Click the expand chevron (`v`) to reveal **TODAY'S PLAN** underneath. Checking off tasks or roadmap goals in the widget syncs live with SQLite and the main window.
+- **Theme switcher & Tray:** Use the Sun/Moon icon in the widget header to flip themes on the fly. Closing or minimizing to the tray keeps StudyNexus running quietly in the background (`Start minimized to tray` and `Launch at startup` are configurable in **Settings → Desktop**).
+
+---
+
+## 3. Roadmaps, Per-Topic Notes & Study Sheet
+
+### Creating & Organizing Roadmaps
+- Switch between **Active**, **Archived**, and **Create** sub-tabs on the **Roadmaps** screen.
+- **Create → Manual:** Set roadmap name, target days, default timer duration, description, first milestone topics, `8px × 8px` accent swatch, and sidebar pinning in a 2-column layout.
+- **Create → Markdown:** Paste a Markdown table or structured list on the left and inspect the live **Parsed Milestones Preview** on the right before creating.
+- Pin key roadmaps to the sidebar for 1-click access and live progress tracking.
+
+### Per-Topic Notes & Resources Drawer
+- Inside any opened Roadmap, each topic row includes a thin right-edge action tray with monochrome **Note** and **Resource** icons (accented when populated, muted when empty).
+- Clicking either icon slides open the right-side **Topic Drawer**:
+  - **Write / Preview Markdown Editor:** Supports headings, lists, code blocks, clickable `http://` / `https://` links (opening in your default OS browser), and **offline KaTeX math** (`$inline$` and `$$block$$` equations rendered locally with bundled `.woff2` fonts).
+  - **Resources Manager:** Attach and remove titled external links (docs, papers, videos, repos) per topic.
+
+### Roadmap `Study Sheet` Overview
+- Toggle between **List** and **Study Sheet** at the top of any Roadmap detail view.
+- **Study Sheet** automatically compiles the roadmap scratchpad, every topic's Markdown/KaTeX notes, and all attached resource links in milestone order into one clean, readable document.
+- Click **Export Study Sheet (.md)** to save the compiled Markdown document anywhere on disk.
+
+---
+
+## 4. Timetable, Analytics & Logs
+
+### Timetable (`Schedule` · `Add` · `Feeds (.ics)`)
+- **Schedule:** Full-width weekly grid with a `7-Day / 5-Day` toggle, `← Prev | Today | Next →` navigation, and narrower tracks for open days. Event cards use a `2px` left-edge color accent bar.
+- **Add:** Create recurring weekly routines (`Class`, `Study`, `Task`, `Event`, `Work`) or dated one-off tasks.
+- **Feeds (.ics):** Subscribe to remote `.ics` calendar URLs or import local `.ics` files. StudyNexus expands `RRULE` recurrences locally in Rust (`studynexus-core`) and lets you toggle feed visibility anytime.
+
+### Streaks & Monthly Freezes
+- Your active study streak and remaining monthly streak freezes appear in the top-right titlebar pill (with monochrome flame/snowflake icons).
+- Customize streak visibility, enable/disable freezes, and adjust your monthly freeze allowance in **Settings → Streaks**.
+
+### Analytics (`Overview` · `Patterns` · `Roadmaps`)
+- **Overview:** Focus Rhythm contribution heatmap (`3M | 6M | 1Y`), Active Days / Best Month / Momentum strip, Overarching Goal progress, Comparative Analysis vs. last month, and All-Time Completion (`Roadmaps | Milestones | Topics`).
+- **Patterns:** Peak Hours vertical stem chart, Mon–Sun Weekly Pattern dot matrix, Session Quality duration distribution (`0-15m`, `15-30m`, `30-60m`, `60m+`), and Routine Adherence (Planned vs. Actual).
+- **Roadmaps:** Per-roadmap breakdown bars and Roadmap Velocity (estimated completion date and ahead/behind pace).
+
+### Logs (`All` · `Personal` · `Roadmaps`)
+- High-density hairline table with monospace timestamps and durations, inline `Today's Total` and `Past 7 Days` summary strip, category filtering, and quick session deletion.
+
+---
+
+## 5. Custom Themes (`.sntheme`)
+
+StudyNexus supports portable `.sntheme` JSON theme files without allowing raw CSS injection—ensuring concave titlebar curves and layouts always remain crisp.
+
+- **Where themes live:** Stored in your OS app-config `themes/` directory (accessible via **Settings → Desktop → APPEARANCE → Open themes folder**).
+- **Installing & switching:** Click **Load .sntheme** to validate, import, and apply a theme file immediately, or switch between `Warm Carbon (Dark)`, `Warm Alabaster (Light)`, and installed `.sntheme` packs from the Theme dropdown. Changes apply live across both the main window and the Floating Companion Widget.
+- **Creating your own:** Click **Export starter template** (`template.sntheme`) to generate a JSON file with `"base": "dark" | "light"`, partial overrides for the 12 core CSS tokens, and optional overrides for the 8 roadmap swatches.
+
+---
+
+## 6. Data, Diagnostics & Dual Automatic Backup
+
+### Manual Backup & Diagnostics (**Settings → Data & Backup**)
+- **Export JSON Backup / Import & Restore:** Export your entire SQLite database (including roadmaps, topic notes, resources, sessions, routines, and settings) to JSON, or restore a StudyNexus JSON backup to merge with or replace local data.
+- **Local Crash Reporting:** Sanitized panic logs (OS, app version, panic backtrace—zero personal study data) are written locally to `logs/`. Use **Open logs folder** or **Copy latest crash report** if troubleshooting an issue.
+
+### Automatic Snapshot Backup (Local Sync + Google Drive)
+Automatic backups are strictly **Snapshot Backups**—StudyNexus never silently overwrites your local SQLite database on startup; restoring always requires an explicit **Restore latest backup** action.
+
+- **Local Sync Folder:** Pick any local directory (auto-suggesting detected OneDrive, iCloud Drive, Google Drive Desktop, or Dropbox folders). StudyNexus writes compressed snapshots on app exit and/or daily after completed sessions, automatically rotating to keep the latest 7 files.
+- **Google Drive (`drive.appdata`):** Uses desktop OAuth 2.0 PKCE with a temporary `127.0.0.1` loopback listener, scoped strictly to Google Drive's hidden `drive.appdata` folder. Refresh tokens are stored in your OS keychain (`keyring`). Supports **Connect Google Drive**, **Sync now**, **Restore latest backup**, and **Disconnect**.

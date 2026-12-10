@@ -103,7 +103,29 @@ pub fn timer_configure_session<R: Runtime>(
 }
 
 #[tauri::command]
-pub fn open_float_window<R: Runtime>(app: AppHandle<R>) -> Result<(), CommandError> {
+pub fn timer_record_interruption<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> Result<TimerActionResult, CommandError> {
+    let db = state.db_arc();
+    let res = state.timer.record_interruption(&db)?;
+    emit_timer_events(&app, &res);
+    Ok(res)
+}
+
+#[tauri::command]
+pub fn timer_skip_break<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> Result<TimerActionResult, CommandError> {
+    let db = state.db_arc();
+    let res = state.timer.skip_break(&db)?;
+    emit_timer_events(&app, &res);
+    Ok(res)
+}
+
+#[tauri::command]
+pub async fn open_float_window<R: Runtime>(app: AppHandle<R>) -> Result<(), CommandError> {
     crate::desktop::open_float_window(&app).map_err(|e| CommandError {
         code: "internal",
         message: e.to_string(),
@@ -111,13 +133,13 @@ pub fn open_float_window<R: Runtime>(app: AppHandle<R>) -> Result<(), CommandErr
 }
 
 #[tauri::command]
-pub fn close_float_window<R: Runtime>(app: AppHandle<R>) -> Result<(), CommandError> {
+pub async fn close_float_window<R: Runtime>(app: AppHandle<R>) -> Result<(), CommandError> {
     crate::desktop::close_float_window(&app);
     Ok(())
 }
 
 #[tauri::command]
-pub fn focus_main_window<R: Runtime>(app: AppHandle<R>) -> Result<(), CommandError> {
+pub async fn focus_main_window<R: Runtime>(app: AppHandle<R>) -> Result<(), CommandError> {
     crate::desktop::show_main_window(&app);
     Ok(())
 }

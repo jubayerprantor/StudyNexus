@@ -5,8 +5,11 @@ import {
   type NextUpTopicItem,
   type RoadmapDetail,
   type TimerMode,
+  type TopicRecord,
 } from "../types";
 import { formatDuration, formatError } from "../utils/format";
+import { MarkdownMath } from "./MarkdownMath";
+import { TopicDrawer } from "./TopicDrawer";
 
 interface RoadmapDetailViewProps {
   roadmapId: string;
@@ -33,6 +36,12 @@ export function RoadmapDetailView({
   const [confirmDeleteResId, setConfirmDeleteResId] = useState<string | null>(null);
   const [showHeaderActions, setShowHeaderActions] = useState(false);
   const [expandedTopicMenuId, setExpandedTopicMenuId] = useState<string | null>(null);
+  const [detailTab, setDetailTab] = useState<"list" | "study-sheet">("list");
+  const [drawerState, setDrawerState] = useState<{
+    topicId: string;
+    milestoneTitle: string;
+    focus: "notes" | "resources";
+  } | null>(null);
 
   // Metadata edit form
   const [editingDetails, setEditingDetails] = useState(false);
@@ -166,6 +175,80 @@ export function RoadmapDetailView({
   }
 
   const { roadmap, milestones, resources } = detail;
+
+  let activeDrawerTopic: TopicRecord | null = null;
+  if (drawerState) {
+    for (const ms of milestones) {
+      const found = ms.topics.find((t) => t.id === drawerState.topicId);
+      if (found) {
+        activeDrawerTopic = found;
+        break;
+      }
+    }
+  }
+
+  const topicsWithNotesCount = milestones.reduce(
+    (sum, ms) => sum + ms.topics.filter((t) => Boolean(t.notesMarkdown?.trim())).length,
+    0,
+  );
+  const topicResourcesCount = milestones.reduce(
+    (sum, ms) => sum + ms.topics.reduce((acc, t) => acc + t.resources.length, 0),
+    0,
+  );
+
+  const handleOpenExternal = (url: string) => {
+    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+      void api.openExternalUrl(url).catch((err) => onError(formatError(err)));
+    } else {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  };
+
+  const handleExportStudySheet = () => {
+    const lines: string[] = [];
+    lines.push(`# ${roadmap.name} — Study Sheet`);
+    if (roadmap.description?.trim()) {
+      lines.push("", roadmap.description.trim());
+    }
+    const padText = scratchpad.trim() || roadmap.scratchpad?.trim() || "";
+    if (padText) {
+      lines.push("", "## Scratchpad", "", padText);
+    }
+    for (const ms of milestones) {
+      lines.push("", `## Day ${ms.dayNumber}: ${ms.title}`);
+      if (ms.objective?.trim()) {
+        lines.push("", `> ${ms.objective.trim()}`);
+      }
+      for (const topic of ms.topics) {
+        const mark = topic.done ? "[x]" : "[ ]";
+        lines.push("", `### ${mark} ${topic.title}`);
+        if (topic.notesMarkdown?.trim()) {
+          lines.push("", topic.notesMarkdown.trim());
+        }
+        if (topic.resources.length > 0) {
+          lines.push("", "**Resources:**");
+          for (const res of topic.resources) {
+            lines.push(`- [${res.title}](${res.url})`);
+          }
+        }
+      }
+    }
+    if (resources.length > 0) {
+      lines.push("", "## Roadmap Resources", "");
+      for (const r of resources) {
+        lines.push(`- [${r.title}](${r.url}) (${r.type})`);
+      }
+    }
+    const md = `${lines.join("\n")}\n`;
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${roadmap.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "roadmap"}-study-sheet.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onNotify(`Exported "${roadmap.name}" Study Sheet.`);
+  };
 
   const handleExportMarkdown = async () => {
     try {
@@ -539,6 +622,136 @@ export function RoadmapDetailView({
         </div>
       )}
 
+      <div role="tablist" aria-label="Roadmap view mode" className="sn-mode-bar mb-6">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={detailTab === "list"}
+          className="sn-mode-tab"
+          onClick={() => setDetailTab("list")}
+        >
+          List
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={detailTab === "study-sheet"}
+          className="sn-mode-tab"
+          onClick={() => setDetailTab("study-sheet")}
+        >
+          Study Sheet
+        </button>
+      </div>
+
+      {detailTab === "study-sheet" && (
+        <div className="space-y-8 pb-8">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
+            <p className="font-mono text-xs text-[var(--muted)] tabular-nums">
+              {milestones.length} milestones · {topicsWithNotesCount} topic note
+              {topicsWithNotesCount === 1 ? "" : "s"} · {topicResourcesCount} topic link
+              {topicResourcesCount === 1 ? "" : "s"}
+            </p>
+            <button
+              type="button"
+              className="sn-btn sn-btn-primary"
+              onClick={handleExportStudySheet}
+            >
+              Export Study Sheet (.md)
+            </button>
+          </div>
+
+          {(scratchpad.trim() || roadmap.scratchpad?.trim()) && (
+            <section aria-label="Scratchpad notes" className="border-b border-[var(--border)] pb-6">
+              <h2 className="sn-settings-heading">Scratchpad</h2>
+              <MarkdownMath content={scratchpad.trim() || roadmap.scratchpad?.trim() || ""} />
+            </section>
+          )}
+
+          {milestones.length === 0 ? (
+            <p className="text-sm text-[var(--muted)]">
+              No milestones or topic notes yet. Switch to List to add milestones and open topic drawers.
+            </p>
+          ) : (
+            milestones.map((ms) => (
+              <section
+                key={`sheet-${ms.id}`}
+                className="border-b border-[var(--border)] pb-6 last:border-b-0"
+              >
+                <div className="mb-3">
+                  <span className="font-mono text-[0.6875rem] uppercase tracking-[0.06em] text-[var(--muted)]">
+                    Day {ms.dayNumber}
+                  </span>
+                  <h2 className="text-base font-semibold tracking-tight text-[var(--text-primary)]">
+                    {ms.title}
+                  </h2>
+                  {ms.objective && (
+                    <p className="mt-0.5 text-sm text-[var(--text-secondary)]">{ms.objective}</p>
+                  )}
+                </div>
+
+                <div className="space-y-4">
+                  {ms.topics.map((topic) => (
+                    <article
+                      key={`sheet-topic-${topic.id}`}
+                      className="border-l-2 border-[var(--border-strong)] pl-4"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-[0.9375rem] font-medium text-[var(--text-primary)]">
+                          <span className="mr-2 font-mono text-xs text-[var(--muted)]">
+                            {topic.done ? "✓" : "○"}
+                          </span>
+                          {topic.title}
+                        </h3>
+                        <button
+                          type="button"
+                          className="sn-btn-quiet"
+                          onClick={() =>
+                            setDrawerState({
+                              topicId: topic.id,
+                              milestoneTitle: `Day ${ms.dayNumber} · ${ms.title}`,
+                              focus: "notes",
+                            })
+                          }
+                        >
+                          Edit
+                        </button>
+                      </div>
+
+                      {topic.notesMarkdown?.trim() ? (
+                        <div className="mt-2">
+                          <MarkdownMath content={topic.notesMarkdown} />
+                        </div>
+                      ) : (
+                        <p className="mt-1 text-xs text-[var(--muted)]">No notes recorded.</p>
+                      )}
+
+                      {topic.resources.length > 0 && (
+                        <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+                          {topic.resources.map((res, idx) => (
+                            <li key={`${res.url}-${idx}`}>
+                              <button
+                                type="button"
+                                className="text-xs text-[var(--accent)] hover:underline cursor-pointer"
+                                title={res.url}
+                                onClick={() => handleOpenExternal(res.url)}
+                              >
+                                ↗ {res.title}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </article>
+                  ))}
+                </div>
+              </section>
+            ))
+          )}
+        </div>
+      )}
+
+      {detailTab === "list" && (<>
+
       {editingDetails && (
         <form
           onSubmit={(e) => void handleSaveDetails(e)}
@@ -885,6 +1098,79 @@ export function RoadmapDetailView({
                           </div>
 
                           <div className="flex flex-wrap items-center gap-1">
+                            <div className="sn-topic-tray" role="group" aria-label="Topic notes and resources">
+                              <button
+                                type="button"
+                                className="sn-topic-tray-btn"
+                                data-populated={topic.notesMarkdown?.trim() ? "true" : "false"}
+                                title={topic.notesMarkdown?.trim() ? "Open topic notes" : "Add topic notes"}
+                                aria-label={`Notes for ${topic.title}`}
+                                onClick={() =>
+                                  setDrawerState({
+                                    topicId: topic.id,
+                                    milestoneTitle: `Day ${ms.dayNumber} · ${ms.title}`,
+                                    focus: "notes",
+                                  })
+                                }
+                              >
+                                <svg
+                                  width="14"
+                                  height="14"
+                                  viewBox="0 0 24 24"
+                                  fill={topic.notesMarkdown?.trim() ? "currentColor" : "none"}
+                                  fillOpacity={topic.notesMarkdown?.trim() ? 0.16 : 0}
+                                  stroke="currentColor"
+                                  strokeWidth="1.7"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  aria-hidden="true"
+                                >
+                                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                                  <polyline points="14 2 14 8 20 8" />
+                                  <line x1="8" y1="13" x2="16" y2="13" />
+                                  <line x1="8" y1="17" x2="13" y2="17" />
+                                </svg>
+                              </button>
+                              <button
+                                type="button"
+                                className="sn-topic-tray-btn"
+                                data-populated={topic.resources.length > 0 ? "true" : "false"}
+                                title={
+                                  topic.resources.length > 0
+                                    ? `${topic.resources.length} topic resource${topic.resources.length === 1 ? "" : "s"}`
+                                    : "Add topic resources"
+                                }
+                                aria-label={`Resources for ${topic.title}`}
+                                onClick={() =>
+                                  setDrawerState({
+                                    topicId: topic.id,
+                                    milestoneTitle: `Day ${ms.dayNumber} · ${ms.title}`,
+                                    focus: "resources",
+                                  })
+                                }
+                              >
+                                <svg
+                                  width="14"
+                                  height="14"
+                                  viewBox="0 0 24 24"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="1.8"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  aria-hidden="true"
+                                >
+                                  <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                                  <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                                </svg>
+                                {topic.resources.length > 0 && (
+                                  <span className="font-mono text-[0.625rem] tabular-nums leading-none">
+                                    {topic.resources.length}
+                                  </span>
+                                )}
+                              </button>
+                            </div>
+
                             {!topic.done && (
                               <button
                                 type="button"
@@ -1169,6 +1455,18 @@ export function RoadmapDetailView({
           </div>
         </form>
       </div>
+      </>)}
+
+      <TopicDrawer
+        topic={activeDrawerTopic}
+        milestoneTitle={drawerState?.milestoneTitle ?? ""}
+        initialFocus={drawerState?.focus ?? "notes"}
+        onClose={() => setDrawerState(null)}
+        onUpdated={async () => {
+          await Promise.all([loadDetail(), onDataChanged()]);
+        }}
+        onError={onError}
+      />
     </section>
   );
 }

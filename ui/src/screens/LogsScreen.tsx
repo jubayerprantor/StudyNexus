@@ -18,6 +18,7 @@ export function LogsScreen({
   onNotify,
   onError,
 }: LogsScreenProps) {
+  const [logTab, setLogTab] = useState<"all" | "personal" | "roadmaps">("all");
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [allRoadmaps, setAllRoadmaps] = useState<RoadmapSummary[]>(roadmaps);
   const [loading, setLoading] = useState(true);
@@ -61,10 +62,31 @@ export function LogsScreen({
     return map;
   }, [allRoadmaps]);
 
+  const filteredSessions = useMemo(() => {
+    if (logTab === "personal") return sessions.filter((s) => !s.roadmapId);
+    if (logTab === "roadmaps") return sessions.filter((s) => Boolean(s.roadmapId));
+    return sessions;
+  }, [logTab, sessions]);
+
   const totalMinutes = useMemo(
-    () => sessions.reduce((sum, s) => sum + s.durationMinutes, 0),
-    [sessions],
+    () => filteredSessions.reduce((sum, s) => sum + s.durationMinutes, 0),
+    [filteredSessions],
   );
+
+  const summaryStats = useMemo(() => {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const sevenDaysAgo = new Date();
+    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
+    const sevenIso = sevenDaysAgo.toISOString().slice(0, 10);
+
+    let todayMins = 0;
+    let weekMins = 0;
+    for (const s of sessions) {
+      if (s.localDate === todayIso) todayMins += s.durationMinutes;
+      if (s.localDate >= sevenIso && s.localDate <= todayIso) weekMins += s.durationMinutes;
+    }
+    return { todayMins, weekMins };
+  }, [sessions]);
 
   const hasFilters = Boolean(roadmapFilter || fromDate || toDate);
 
@@ -88,22 +110,63 @@ export function LogsScreen({
   const toId = useId();
 
   return (
-    <section aria-labelledby={headingId}>
-      <header className="flex flex-wrap items-end justify-between gap-4 mb-6 pb-4 border-b border-[var(--border)]">
+    <section className="sn-screen-fit" aria-labelledby={headingId}>
+      <header className="flex flex-wrap items-end justify-between gap-4 pb-3">
         <div>
           <p className="sn-kicker">Logs</p>
           <h1 id={headingId} className="sn-page-title mt-1">
             Session history
           </h1>
           <p className="mt-1 text-[0.8125rem] text-[var(--muted)] tabular-nums">
-            {sessions.length} session{sessions.length === 1 ? "" : "s"} &middot;{" "}
+            {filteredSessions.length} session{filteredSessions.length === 1 ? "" : "s"} &middot;{" "}
             {(totalMinutes / 60).toFixed(1)}h ({formatDuration(totalMinutes)})
             {sessions.length >= limit ? ` (showing first ${limit})` : ""}
           </p>
         </div>
+
+        <div className="flex items-center gap-5 border border-[var(--border)] rounded-[var(--radius-md)] px-4 py-2 bg-[var(--card-bg)]">
+          <div>
+            <div className="text-[10.5px] font-mono uppercase tracking-[0.06em] text-[var(--muted)]">
+              Today&apos;s Total
+            </div>
+            <div className="font-mono text-sm font-semibold tabular-nums">
+              {formatDuration(summaryStats.todayMins)}
+            </div>
+          </div>
+          <div className="w-px h-7 bg-[var(--border)]" aria-hidden="true" />
+          <div>
+            <div className="text-[10.5px] font-mono uppercase tracking-[0.06em] text-[var(--muted)]">
+              Past 7 Days
+            </div>
+            <div className="font-mono text-sm font-semibold tabular-nums">
+              {formatDuration(summaryStats.weekMins)}
+            </div>
+          </div>
+        </div>
       </header>
 
-      <div className="pb-5 mb-5 border-b border-[var(--border)] grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+      <div role="tablist" aria-label="Session scope" className="sn-mode-bar mb-4">
+        {(
+          [
+            { id: "all", label: "All" },
+            { id: "personal", label: "Personal" },
+            { id: "roadmaps", label: "Roadmaps" },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={logTab === t.id}
+            className="sn-mode-tab"
+            onClick={() => setLogTab(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="pb-4 mb-2 border-b border-[var(--border)] grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
         <div>
           <label htmlFor={rmSelectId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
             Roadmap
@@ -170,21 +233,20 @@ export function LogsScreen({
         <div className="sn-empty-block text-[0.875rem] text-[var(--muted)]">
           Loading sessions…
         </div>
-      ) : sessions.length === 0 ? (
+      ) : filteredSessions.length === 0 ? (
         <div className="sn-empty-block">
           <h2 className="text-[1rem] font-semibold">
-            {hasFilters ? "No sessions match these filters." : "No sessions logged."}
+            {hasFilters || logTab !== "all" ? "No sessions match these filters." : "No sessions logged."}
           </h2>
           <p className="mt-1 text-[0.875rem] text-[var(--muted)]">
-            {hasFilters
-              ? "Try widening the date range or clearing the roadmap filter."
+            {hasFilters || logTab !== "all"
+              ? "Try switching tabs, widening the date range, or clearing the roadmap filter."
               : "Completed focus sessions (60 seconds or longer) will appear here."}
           </p>
         </div>
       ) : (
-        <div className="border-b border-[var(--border)]">
-          <div className="overflow-x-auto">
-            <table className="sn-data-table">
+        <div className="sn-table-scroll">
+          <table className="sn-data-table">
             <thead>
               <tr>
                 <th>Date</th>
@@ -196,11 +258,11 @@ export function LogsScreen({
               </tr>
             </thead>
             <tbody>
-              {sessions.map((session) => {
+              {filteredSessions.map((session) => {
                 const rm = session.roadmapId ? roadmapById.get(session.roadmapId) : undefined;
                 return (
                   <tr key={session.id}>
-                    <td className="tabular-nums text-[var(--muted)] whitespace-nowrap">
+                    <td className="font-mono text-[0.75rem] tabular-nums text-[var(--muted)] whitespace-nowrap">
                       {session.localDate}
                     </td>
                     <td>
@@ -218,7 +280,7 @@ export function LogsScreen({
                       )}
                     </td>
                     <td>
-                      <div className="font-medium">{session.title}</div>
+                      <div className="font-medium text-[var(--text-main)]">{session.title}</div>
                       {session.notes && (
                         <div className="text-[0.75rem] text-[var(--muted)] mt-0.5">
                           {session.notes}
@@ -226,7 +288,7 @@ export function LogsScreen({
                       )}
                     </td>
                     <td className="text-[var(--muted)] capitalize">{session.mode}</td>
-                    <td className="tabular-nums whitespace-nowrap">
+                    <td className="font-mono text-[0.75rem] tabular-nums whitespace-nowrap">
                       {formatDuration(session.durationMinutes)}
                     </td>
                     <td className="text-right">
@@ -252,7 +314,7 @@ export function LogsScreen({
                       ) : (
                         <button
                           type="button"
-                          className="sn-btn sn-btn-danger"
+                          className="sn-btn-quiet text-[var(--danger)]"
                           disabled={deletingId === session.id}
                           onClick={() => setConfirmDeleteId(session.id)}
                         >
@@ -265,7 +327,6 @@ export function LogsScreen({
               })}
             </tbody>
           </table>
-          </div>
           {sessions.length >= limit && (
             <div className="py-3 flex items-center justify-between gap-4 border-t border-[var(--border)]">
               <span className="text-[0.8125rem] text-[var(--muted)] tabular-nums">

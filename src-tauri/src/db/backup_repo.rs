@@ -398,6 +398,10 @@ fn import_desktop_backup(
         wipe_user_tables(&tx)?;
         let s = &backup.settings;
         let _ = parse_timezone(&s.timezone)?;
+        let retention = match s.completed_task_retention.as_str() {
+            "next_day" | "after_7_days" | "never" => s.completed_task_retention.as_str(),
+            _ => "next_day",
+        };
         tx.execute(
             "UPDATE settings
              SET name = ?1, nickname = ?2, avatar_path = ?3, timezone = ?4, time_format = ?5,
@@ -405,7 +409,7 @@ fn import_desktop_backup(
                  strict_focus = ?9, timer_increment_mins = ?10, auto_consume_freeze = ?11,
                  auto_start_pomodoro = ?12, show_quote = ?13, custom_quote_text = ?14,
                  custom_quote_author = ?15, dashboard_metric = ?16, daily_goal_minutes = ?17,
-                 yearly_goal_hours = ?18, updated_at = ?19",
+                 yearly_goal_hours = ?18, completed_task_retention = ?19, updated_at = ?20",
             params![
                 s.name,
                 s.nickname,
@@ -425,6 +429,7 @@ fn import_desktop_backup(
                 s.dashboard_metric,
                 s.daily_goal_minutes,
                 s.yearly_goal_hours,
+                retention,
                 now_utc_rfc3339(),
             ],
         )?;
@@ -494,10 +499,13 @@ fn import_desktop_backup(
             milestones_imported += ms_changed;
 
             for t in &ms.topics {
+                let resources_json =
+                    serde_json::to_string(&t.resources).unwrap_or_else(|_| "[]".to_string());
                 let t_changed = tx.execute(
                     "INSERT OR IGNORE INTO topic
-                        (id, milestone_id, title, done, position, completed_at, created_at, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                        (id, milestone_id, title, done, position, completed_at,
+                         notes_markdown, resources_json, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                     params![
                         t.id,
                         t.milestone_id,
@@ -505,6 +513,8 @@ fn import_desktop_backup(
                         to_sqlite_bool(t.done),
                         t.position,
                         t.completed_at,
+                        t.notes_markdown,
+                        resources_json,
                         t.created_at,
                         t.updated_at,
                     ],
@@ -1058,6 +1068,7 @@ fn import_legacy_v3_backup(
                         Some("study") => "study",
                         Some("task") => "task",
                         Some("event") => "event",
+                        Some("work") => "work",
                         _ => "class",
                     }
                 };

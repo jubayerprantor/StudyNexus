@@ -1,10 +1,10 @@
 //! Tauri commands for user settings and daily quotes.
 
 use chrono::Utc;
-use tauri::State;
+use tauri::{AppHandle, Emitter, Runtime, State};
 
 use crate::db::models::{QuoteOutput, SettingsRecord, UpdateSettingsInput};
-use crate::db::settings_repo;
+use crate::db::{settings_repo, today_repo};
 use crate::state::AppState;
 
 use super::CommandError;
@@ -16,12 +16,21 @@ pub fn get_settings(state: State<'_, AppState>) -> Result<SettingsRecord, Comman
 }
 
 #[tauri::command]
-pub fn update_settings(
+pub fn update_settings<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     input: UpdateSettingsInput,
 ) -> Result<SettingsRecord, CommandError> {
-    let db = state.lock_db()?;
-    Ok(settings_repo::update_settings(db.conn(), input)?)
+    let (updated, cleaned) = {
+        let db = state.lock_db()?;
+        let updated = settings_repo::update_settings(db.conn(), input)?;
+        let cleaned = today_repo::cleanup_completed_one_off_tasks(db.conn(), Utc::now())?;
+        (updated, cleaned)
+    };
+    if cleaned > 0 {
+        let _ = app.emit("data:changed", ());
+    }
+    Ok(updated)
 }
 
 #[tauri::command]

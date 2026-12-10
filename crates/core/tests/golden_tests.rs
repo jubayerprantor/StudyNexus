@@ -494,3 +494,19 @@ fn golden_quotes_match_legacy() {
     let selected = quote_for_instant(utc_now, tz);
     assert!(selected.formatted().contains("—"));
 }
+
+#[test]
+fn add_time_before_start_preserves_target_duration() {
+    let mut state = TimerState::new(TimerConfig::default());
+    assert_eq!(state.phase, TimerPhase::Idle);
+    assert_eq!(state.phase_target_secs, 25 * 60);
+
+    state.add_time(10, 1_000);
+    assert_eq!(state.phase_target_secs, 35 * 60);
+
+    state.start(2_000);
+    assert_eq!(state.phase, TimerPhase::Focus);
+    assert!(state.is_running);
+    assert_eq!(state.phase_target_secs, 35 * 60);
+    assert_eq!(state.snapshot_at(2_000).display_secs, 35 * 60);
+}
