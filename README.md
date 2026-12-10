@@ -1,3 +1,5 @@
+![StudyNexus](.github/assets/social-preview.png)
+
 # StudyNexus
 
 An offline-first, local-first desktop study workspace built with **Tauri v2**, **Rust**, **SQLite**, and **React**. Designed around a matte architectural hairline aesthetic (**Warm Carbon** dark mode and **Warm Alabaster** light mode), StudyNexus brings together focus execution, roadmap tracking, `.ics` scheduling, study analytics, and per-topic Markdown/KaTeX notes in a lightweight native desktop app.
@@ -92,11 +94,13 @@ StudyNexus/
 │   └── tests/            # Database, repository, IPC, and timer recovery tests
 ├── ui/                   # React 19 + TypeScript + Vite + offline KaTeX frontend
 │   └── src/
-│       ├── components/   # Titlebar, Sidebar, CommandPalette, CompanionWidget, TopicDrawer, Study Sheet
+│       ├── components/   # BrandMark, SplashScreen, Titlebar, Sidebar, CommandPalette, CompanionWidget, TopicDrawer, Study Sheet
 │       ├── screens/      # Today, Roadmaps, Timetable, Analytics, Logs, Settings
 │       ├── styles/       # Matte architectural hairline theme tokens & layout CSS
 │       └── utils/        # Formatting & .sntheme runtime token applier
-├── .github/workflows/    # Cross-platform Tauri release workflow
+├── .github/
+│   ├── assets/           # GitHub social preview banner
+│   └── workflows/        # Cross-platform Tauri release workflow
 ├── FEATURES.md           # Complete user & feature guide
 └── README.md
 ```

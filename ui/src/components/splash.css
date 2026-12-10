@@ -1,0 +1,104 @@
+.sn-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--canvas-bg, #161615);
+  color: var(--text-primary, #ECEAE4);
+  opacity: 1;
+  transition: opacity 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.sn-splash--exit {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sn-splash__lockup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+}
+
+.sn-splash__mark {
+  display: block;
+  overflow: visible;
+}
+
+.sn-splash__upper {
+  fill: currentColor;
+  opacity: 0;
+  transform: translate(-24px, -24px);
+  animation: sn-splash-upper 480ms cubic-bezier(0.22, 1, 0.36, 1) 60ms forwards;
+}
+
+.sn-splash__lower {
+  fill: currentColor;
+  opacity: 0;
+  transform: translate(24px, 24px);
+  animation: sn-splash-lower 480ms cubic-bezier(0.22, 1, 0.36, 1) 60ms forwards;
+}
+
+.sn-splash__bridge {
+  fill: var(--accent, #DF7443);
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: translate(-18px, -18px) scale(0.75);
+  animation: sn-splash-bridge 380ms cubic-bezier(0.22, 1, 0.36, 1) 300ms forwards;
+}
+
+.sn-splash__wordmark {
+  font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text-primary, #ECEAE4);
+  opacity: 0;
+  transform: translateY(6px);
+  animation: sn-splash-text 360ms cubic-bezier(0.22, 1, 0.36, 1) 420ms forwards;
+}
+
+@keyframes sn-splash-upper {
+  to {
+    opacity: 1;
+    transform: translate(0, 0);
+  }
+}
+
+@keyframes sn-splash-lower {
+  to {
+    opacity: 1;
+    transform: translate(0, 0);
+  }
+}
+
+@keyframes sn-splash-bridge {
+  to {
+    opacity: 1;
+    transform: translate(0, 0) scale(1);
+  }
+}
+
+@keyframes sn-splash-text {
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sn-splash__upper,
+  .sn-splash__lower,
+  .sn-splash__bridge,
+  .sn-splash__wordmark {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+}

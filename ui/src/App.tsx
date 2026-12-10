@@ -5,6 +5,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { CompanionWidget } from "./components/CompanionWidget";
 import { FocusSanctuary } from "./components/FocusSanctuary";
 import { Sidebar } from "./components/Sidebar";
+import { SplashScreen } from "./components/SplashScreen";
 import { Titlebar } from "./components/Titlebar";
 import { AnalyticsScreen } from "./screens/AnalyticsScreen";
 import { LogsScreen } from "./screens/LogsScreen";
@@ -60,6 +61,13 @@ function computeDisplaySeconds(
 }
 
 export function App() {
+  const [showSplash, setShowSplash] = useState(() => {
+    try {
+      return localStorage.getItem("studynexus_seen_splash") !== "1";
+    } catch {
+      return false;
+    }
+  });
   const [screen, setScreen] = useState<AppScreen>("today");
   const [selectedRoadmapId, setSelectedRoadmapId] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -765,11 +773,21 @@ export function App() {
     ? Math.max(0, streakPrefs.monthlyFreezeCap - usedFreezes)
     : 0;
 
+  const handleSplashComplete = useCallback(() => {
+    try {
+      localStorage.setItem("studynexus_seen_splash", "1");
+    } catch {
+      // ignore storage errors
+    }
+    setShowSplash(false);
+  }, []);
+
   return (
     <div
       className="sn-app-shell"
       data-sidebar-collapsed={sidebarCollapsed ? "true" : "false"}
     >
+      {showSplash && <SplashScreen onComplete={handleSplashComplete} />}
       <Titlebar
         activeScreen={screen}
         displayStreak={stats?.displayStreak ?? 0}

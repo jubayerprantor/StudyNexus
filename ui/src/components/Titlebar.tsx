@@ -1,6 +1,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { MouseEvent } from "react";
 import type { AppScreen } from "../types";
+import { BrandMark } from "./BrandMark";
 
 interface TitlebarProps {
   activeScreen: AppScreen;
@@ -62,18 +63,7 @@ export function Titlebar({
       {/* Top-Left Concave Tab — seamlessly merges into sidebar */}
       <div className="sn-tab-left" data-tauri-drag-region>
         <div className="sn-brand-mark" aria-hidden="true">
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.2"
-            strokeLinecap="square"
-            strokeLinejoin="miter"
-          >
-            <path d="M17 5H9L5 9v2l14 2v2l-4 4H7" />
-          </svg>
+          <BrandMark size={18} />
         </div>
         <span className="sn-brand-name">StudyNexus</span>
       </div>

@@ -40,5 +40,3 @@ Thumbs.db
 desktop.ini
 *.log
 docs/reference/
-
-*.tsbuildinfo
