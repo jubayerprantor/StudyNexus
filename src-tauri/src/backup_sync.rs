@@ -24,6 +24,7 @@ use url::{form_urlencoded, Url};
 
 use crate::db::backup_repo::{self, BackupImportSummary, ImportMode};
 use crate::db::DbError;
+use crate::desktop::BackupCustomTheme;
 
 const SNAPSHOT_PREFIX: &str = "studynexus-snapshot-";
 const SNAPSHOT_EXT: &str = ".json.gz";
@@ -167,7 +168,18 @@ pub fn build_compressed_snapshot(
     conn: &Connection,
     now: DateTime<Utc>,
 ) -> Result<(String, Vec<u8>), DbError> {
-    let json = backup_repo::export_backup_json(conn, now)?;
+    build_compressed_snapshot_with_themes(conn, now, None, None)
+}
+
+/// Serializes SQLite state plus optional custom themes and compresses it with gzip.
+pub fn build_compressed_snapshot_with_themes(
+    conn: &Connection,
+    now: DateTime<Utc>,
+    custom_themes: Option<Vec<BackupCustomTheme>>,
+    active_theme: Option<String>,
+) -> Result<(String, Vec<u8>), DbError> {
+    let json =
+        backup_repo::export_backup_json_with_themes(conn, now, custom_themes, active_theme)?;
     let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
     encoder.write_all(json.as_bytes())?;
     let gz_bytes = encoder.finish()?;
@@ -233,18 +245,23 @@ pub fn write_local_snapshot_and_rotate(
     Ok(target_path)
 }
 
+/// Reads and decompresses the newest snapshot JSON from `sync_dir`.
+pub fn read_latest_local_snapshot_json(sync_dir: &Path) -> Result<String, String> {
+    let files = list_local_snapshot_files(sync_dir);
+    let (_, latest_path) = files
+        .first()
+        .ok_or_else(|| "No StudyNexus snapshots found in the selected local folder.".to_string())?;
+    let bytes = fs::read(latest_path).map_err(|e| format!("Failed to read snapshot: {e}"))?;
+    decompress_snapshot_bytes(&bytes)
+}
+
 /// Restores the newest snapshot from `sync_dir` using explicit `mode` (`Merge` or `Replace`).
 pub fn restore_latest_local_snapshot(
     conn: &mut Connection,
     sync_dir: &Path,
     mode: ImportMode,
 ) -> Result<BackupImportSummary, String> {
-    let files = list_local_snapshot_files(sync_dir);
-    let (_, latest_path) = files
-        .first()
-        .ok_or_else(|| "No StudyNexus snapshots found in the selected local folder.".to_string())?;
-    let bytes = fs::read(latest_path).map_err(|e| format!("Failed to read snapshot: {e}"))?;
-    let raw_json = decompress_snapshot_bytes(&bytes)?;
+    let raw_json = read_latest_local_snapshot_json(sync_dir)?;
     backup_repo::import_backup_json(conn, &raw_json, mode, Utc::now()).map_err(|e| e.to_string())
 }
 

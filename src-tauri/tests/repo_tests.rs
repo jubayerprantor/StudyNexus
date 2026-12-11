@@ -5,6 +5,7 @@ use studynexus_desktop_lib::db::models::{
     AddResourceInput, CreateMilestoneInput, CreateOneOffTaskInput, CreateRoadmapInput,
     CreateScheduleInput, CreateSubjectInput, CreateTopicInput, LogSessionInput, NextUpEntry,
     RoadmapListFilter, SessionFilter, TimetableDayEntry, UpdateRoadmapInput, UpdateSettingsInput,
+    UpdateStreakPolicyInput,
 };
 use studynexus_desktop_lib::db::{
     backup_repo, roadmap_repo, session_repo, settings_repo, timetable_repo, today_repo,
@@ -390,19 +391,20 @@ fn session_logging_consumes_freezes_and_deletion_refunds_orphaned_freeze() {
 
     let stats = session_repo::get_stats(db.conn(), "2026-01-03T20:00:00Z".parse().unwrap()).unwrap();
     assert_eq!(stats.total_minutes, 75);
-    assert_eq!(stats.active_streak, 2);
-    assert_eq!(stats.freezes_remaining_in_month, 2);
+    // Under 0006_streak_policy, 0 banked freezes exist on day 1, so gap of 2 resets streak to 1.
+    assert_eq!(stats.active_streak, 1);
+    assert_eq!(stats.freezes_banked, 0);
 
-    // Deleting the sole session on 2026-01-03 refunds that day's freeze and recomputes totals.
+    // Deleting the sole session on 2026-01-03 recomputes totals and restores day 1 streak.
     session_repo::delete_session(db.conn_mut(), &s2.id).unwrap();
     let after_del =
         session_repo::get_stats(db.conn(), "2026-01-02T20:00:00Z".parse().unwrap()).unwrap();
     assert_eq!(after_del.total_minutes, 30);
     assert_eq!(after_del.active_streak, 1);
     assert_eq!(after_del.display_streak, 1);
-    assert_eq!(after_del.freezes_remaining_in_month, 3);
+    assert_eq!(after_del.freezes_banked, 0);
 
-    // After 5+ days gap, display streak drops to 0.
+    // After 2+ days gap with 0 banked freezes, display streak drops to 0.
     let expired =
         session_repo::get_stats(db.conn(), "2026-01-08T18:00:00Z".parse().unwrap()).unwrap();
     assert_eq!(expired.display_streak, 0);
@@ -831,4 +833,161 @@ fn backup_export_restore_legacy_v3_import_and_markdown_export() {
         settings_repo::get_settings(fresh.conn()).unwrap().timezone,
         "America/New_York"
     );
+}
+
+#[test]
+fn today_overview_merges_recurring_ics_classes_chronologically() {
+    let db = Database::open_in_memory().unwrap();
+    settings_repo::update_settings(
+        db.conn(),
+        UpdateSettingsInput {
+            timezone: Some("America/Chicago".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    // Friday 2026-12-11 18:00 UTC = 12:00 CST in America/Chicago.
+    let now: DateTime<Utc> = "2026-12-11T18:00:00Z".parse().unwrap();
+
+    // Add a manual schedule at 14:00 and a recurring .ics class on Fridays at 09:00.
+    timetable_repo::create_schedule(
+        db.conn(),
+        CreateScheduleInput {
+            roadmap_id: None,
+            title: "Afternoon Lab".into(),
+            kind: "study".into(),
+            days_of_week: vec![5], // Friday
+            date: None,
+            start_time: "14:00".into(),
+            end_time: "15:00".into(),
+            color: None,
+        },
+    )
+    .unwrap();
+
+    let ics = "\
+BEGIN:VCALENDAR\r\n\
+VERSION:2.0\r\n\
+BEGIN:VEVENT\r\n\
+UID:csc-410@dsu\r\n\
+SUMMARY:Parallel Computing CSC 410\r\n\
+DTSTART;TZID=America/Chicago:20261204T090000\r\n\
+DTEND;TZID=America/Chicago:20261204T095000\r\n\
+RRULE:FREQ=WEEKLY;BYDAY=FR\r\n\
+END:VEVENT\r\n\
+END:VCALENDAR\r\n";
+
+    timetable_repo::save_ics_source(
+        db.conn(),
+        "University Classes",
+        "file",
+        None,
+        ics,
+        Some("#2E8B84"),
+        now,
+    )
+    .unwrap();
+
+    let overview = today_repo::get_today_overview(db.conn(), now).unwrap();
+    let class_titles: Vec<&str> = overview
+        .next_up
+        .iter()
+        .filter_map(|e| match e {
+            NextUpEntry::Ics(ev) => Some(ev.title.as_str()),
+            NextUpEntry::Schedule(sc) => Some(sc.title.as_str()),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(class_titles, vec!["Parallel Computing CSC 410", "Afternoon Lab"]);
+}
+
+#[test]
+fn streak_policy_history_earns_freezes_and_prevents_retroactive_breakage() {
+    let mut db = Database::open_in_memory().unwrap();
+    settings_repo::update_settings(
+        db.conn(),
+        UpdateSettingsInput {
+            timezone: Some("UTC".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    // Seed an initial policy on 2026-01-01 with Sunday (0) as rest day.
+    let jan1: DateTime<Utc> = "2026-01-01T12:00:00Z".parse().unwrap();
+    settings_repo::update_streak_policy(
+        db.conn(),
+        UpdateStreakPolicyInput {
+            streak_mode: Some("standard".into()),
+            min_daily_minutes: Some(15),
+            rest_weekdays: Some(vec![0]),
+        },
+        jan1,
+    )
+    .unwrap();
+    // Loosening (adding rest day) applies tomorrow (2026-01-02); tighten/set on 2026-01-01?
+    // Let's log 7 qualified days starting 2026-01-05 (Mon) .. 2026-01-12 (Mon), skipping Sunday 2026-01-11.
+    for day in [5, 6, 7, 8, 9, 10, 12] {
+        let ts = format!("2026-01-{day:02}T12:00:00Z");
+        session_repo::log_session(
+            db.conn_mut(),
+            LogSessionInput {
+                roadmap_id: None,
+                subject_id: None,
+                topic_id: None,
+                title: format!("Study {day}"),
+                mode: Some("focus".into()),
+                duration_minutes: 20,
+                interruptions: 0,
+                notes: None,
+                occurred_at: Some(ts.parse().unwrap()),
+            },
+        )
+        .unwrap();
+    }
+
+    // Also log a <15m session on 2026-01-13 -> should NOT qualify for streak!
+    session_repo::log_session(
+        db.conn_mut(),
+        LogSessionInput {
+            roadmap_id: None,
+            subject_id: None,
+            topic_id: None,
+            title: "Short 5m".into(),
+            mode: Some("focus".into()),
+            duration_minutes: 5,
+            interruptions: 0,
+            notes: None,
+            occurred_at: Some("2026-01-13T12:00:00Z".parse().unwrap()),
+        },
+    )
+    .unwrap();
+
+    let stats_jan13 =
+        session_repo::get_stats(db.conn(), "2026-01-13T18:00:00Z".parse().unwrap()).unwrap();
+    assert_eq!(stats_jan13.display_streak, 7);
+    assert_eq!(stats_jan13.freezes_banked, 1);
+    assert!(!stats_jan13.today_qualified);
+
+    // Switch rest day to Friday (5) starting 2026-02-01 (loosening -> effective_from = 2026-02-02).
+    // Historical Sunday 2026-01-11 must remain a rest day in January!
+    let feb1: DateTime<Utc> = "2026-02-01T12:00:00Z".parse().unwrap();
+    let updated = settings_repo::update_streak_policy(
+        db.conn(),
+        UpdateStreakPolicyInput {
+            rest_weekdays: Some(vec![5]),
+            ..Default::default()
+        },
+        feb1,
+    )
+    .unwrap();
+    assert!(updated.pending_policy.is_some());
+    assert_eq!(updated.pending_policy.unwrap().effective_from, "2026-02-02");
+
+    // Re-checking stats as of 2026-01-13 still sees streak = 7 (not broken retroactively).
+    let stats_still_7 =
+        session_repo::get_stats(db.conn(), "2026-01-13T18:00:00Z".parse().unwrap()).unwrap();
+    assert_eq!(stats_still_7.longest_streak, 7);
 }

@@ -96,6 +96,12 @@ export interface OverallStats {
   displayStreak: number;
   longestStreak: number;
   freezesRemainingInMonth: number;
+  freezesBanked: number;
+  maxFreezes: number;
+  daysUntilNextFreeze: number;
+  todayQualified: boolean;
+  minDailyMinutes: number;
+  consistency30dPct: number;
   lastSessionDate: string | null;
   allTimeCompletedTopics: number;
   allTimeCompletedMilestones: number;
@@ -173,6 +179,7 @@ export interface NextUpTopicItem {
 
 export type NextUpEntry =
   | NextUpScheduleItem
+  | TimetableIcsItem
   | NextUpOneOffItem
   | (NextUpTopicItem & { itemType: "topic" });
 
@@ -379,6 +386,26 @@ export interface DesktopPrefs {
   widgetShortcut: string;
   zoomFactor: number;
   activeTheme: string;
+  syncThemes: boolean;
+  defaultDarkTheme: string;
+  defaultLightTheme: string;
+}
+
+export interface StreakPolicyRecord {
+  id: string;
+  effectiveFrom: string;
+  streakMode: "standard" | "strict" | "flexible";
+  minDailyMinutes: number;
+  restWeekdays: number[];
+  createdAt: string;
+}
+
+export interface StreakPolicyState {
+  streakMode: "standard" | "strict" | "flexible";
+  minDailyMinutes: number;
+  restWeekdays: number[];
+  effectiveFrom: string;
+  pendingPolicy: StreakPolicyRecord | null;
 }
 
 export interface InstalledTheme {

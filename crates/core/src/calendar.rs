@@ -371,10 +371,11 @@ fn expand_single_event(
         IcsDateTime::AllDay(d) => d.and_hms_opt(0, 0, 0).expect("valid midnight"),
     };
 
-    let mut emitted_count: u32 = 0;
     let mut occ_idx: usize = 0;
 
-    for candidate_date in generate_rrule_dates(anchor_local.date(), &rrule) {
+    for (emitted_count, candidate_date) in
+        (0_u32..).zip(generate_rrule_dates(anchor_local.date(), &rrule))
+    {
         let candidate_local = candidate_date.and_time(anchor_local.time());
         let occ_start_utc = resolve_naive_in_tz(candidate_local, event_tz);
 
@@ -388,7 +389,6 @@ fn expand_single_event(
                 break;
             }
         }
-        emitted_count += 1;
 
         if occ_start_utc >= window_end_utc {
             break;
@@ -491,9 +491,8 @@ fn expand_all_day_event(
             .date_naive(),
     });
 
-    let mut emitted_count: u32 = 0;
     let mut occ_idx: usize = 0;
-    for candidate_date in generate_rrule_dates(start_date, &rrule) {
+    for (emitted_count, candidate_date) in (0_u32..).zip(generate_rrule_dates(start_date, &rrule)) {
         if let Some(until) = until_date {
             if candidate_date > until {
                 break;
@@ -504,7 +503,6 @@ fn expand_all_day_event(
                 break;
             }
         }
-        emitted_count += 1;
 
         if candidate_date > range_end {
             break;

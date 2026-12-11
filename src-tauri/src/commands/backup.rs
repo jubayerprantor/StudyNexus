@@ -20,10 +20,45 @@ fn err_internal(msg: impl ToString) -> CommandError {
     }
 }
 
+fn maybe_restore_themes_and_emit<R: Runtime>(app: &AppHandle<R>, raw_json: &str) {
+    let (Ok(app_data_dir), Ok(app_config_dir)) =
+        (app.path().app_data_dir(), app.path().app_config_dir())
+    else {
+        return;
+    };
+    let (themes, active_theme) = backup_repo::extract_backup_themes(raw_json);
+    if themes.is_none() && active_theme.is_none() {
+        return;
+    }
+    if let Ok(restored_active) = desktop::restore_themes_from_backup(
+        &app_data_dir,
+        &app_config_dir,
+        themes.as_deref(),
+        active_theme.as_deref(),
+    ) {
+        if let Some(theme_id) = restored_active {
+            let _ = app.emit("theme:changed", theme_id);
+        }
+        let _ = app.emit("themes:changed", ());
+    }
+}
+
 #[tauri::command]
-pub fn export_backup_json(state: State<'_, AppState>) -> Result<String, CommandError> {
+pub fn export_backup_json<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> Result<String, CommandError> {
+    let (themes, active) = match (app.path().app_data_dir(), app.path().app_config_dir()) {
+        (Ok(data_dir), Ok(cfg_dir)) => desktop::collect_themes_for_backup(&data_dir, &cfg_dir),
+        _ => (None, None),
+    };
     let db = state.lock_db()?;
-    Ok(backup_repo::export_backup_json(db.conn(), Utc::now())?)
+    Ok(backup_repo::export_backup_json_with_themes(
+        db.conn(),
+        Utc::now(),
+        themes,
+        active,
+    )?)
 }
 
 #[tauri::command]
@@ -37,6 +72,7 @@ pub fn import_backup_json<R: Runtime>(
         let mut db = state.lock_db()?;
         backup_repo::import_backup_json(db.conn_mut(), &raw_json, mode, Utc::now())?
     };
+    maybe_restore_themes_and_emit(&app, &raw_json);
     let _ = app.emit("data:changed", ());
     Ok(summary)
 }
@@ -117,9 +153,13 @@ pub async fn sync_backups_now<R: Runtime>(
 ) -> Result<SyncExecutionResult, CommandError> {
     let app_data_dir = app.path().app_data_dir().map_err(err_internal)?;
     let mut cfg = backup_sync::load_sync_config(&app_data_dir);
+    let (themes, active) = match (app.path().app_data_dir(), app.path().app_config_dir()) {
+        (Ok(data_dir), Ok(cfg_dir)) => desktop::collect_themes_for_backup(&data_dir, &cfg_dir),
+        _ => (None, None),
+    };
     let (filename, gz_bytes) = {
         let db = state.lock_db()?;
-        backup_sync::build_compressed_snapshot(db.conn(), Utc::now())?
+        backup_sync::build_compressed_snapshot_with_themes(db.conn(), Utc::now(), themes, active)?
     };
 
     let want_local = matches!(target.as_deref(), None | Some("all") | Some("local"));
@@ -167,11 +207,13 @@ pub fn restore_latest_local_backup<R: Runtime>(
     let dir = cfg
         .local_sync_dir
         .ok_or_else(|| err_internal("No local sync folder configured."))?;
+    let raw_json = backup_sync::read_latest_local_snapshot_json(Path::new(&dir))
+        .map_err(err_internal)?;
     let summary = {
         let mut db = state.lock_db()?;
-        backup_sync::restore_latest_local_snapshot(db.conn_mut(), Path::new(&dir), mode)
-            .map_err(err_internal)?
+        backup_repo::import_backup_json(db.conn_mut(), &raw_json, mode, Utc::now())?
     };
+    maybe_restore_themes_and_emit(&app, &raw_json);
     let _ = app.emit("data:changed", ());
     Ok(summary)
 }
@@ -215,6 +257,7 @@ pub async fn restore_latest_gdrive_backup<R: Runtime>(
         let mut db = state.lock_db()?;
         backup_repo::import_backup_json(db.conn_mut(), &raw_json, mode, Utc::now())?
     };
+    maybe_restore_themes_and_emit(&app, &raw_json);
     let _ = app.emit("data:changed", ());
     Ok(summary)
 }

@@ -8,11 +8,11 @@ An offline-first, local-first desktop study workspace built with **Tauri v2**, *
 
 ## Key Features
 
-- **Today & Focus Timer:** Focus, Pomodoro, and Continuous modes with Strict Focus fullscreen mode, monotonic crash-recovery checkpoints, one-off task management, and keyboard shortcuts (`Ctrl+K`, `Ctrl/Cmd + / - / 0 / Scroll`, `Ctrl+Shift+Space`).
+- **Today & Focus Timer:** Focus, Pomodoro, and Continuous modes with Strict Focus fullscreen mode, monotonic crash-recovery checkpoints, merged `.ics` classes + one-off tasks in `TODAY'S PLAN`, and keyboard shortcuts (`Ctrl+K`, `Ctrl/Cmd + / - / 0 / Scroll`, `Ctrl+Shift+Space`).
 - **Floating Companion Widget:** Mutually exclusive `Main <-> Widget` mode with a compact live timer bar, expandable `TODAY'S PLAN` checklist synced live with the main window, theme toggle, and System Tray integration.
-- **Roadmaps, Per-Topic Notes & Study Sheet:** Milestone and topic tracking, Markdown table import, slide-out per-topic **Markdown + offline KaTeX** notes drawer, titled resource links, and a compiled **Study Sheet** view with 1-click `.md` export.
-- **Timetable, Analytics & Logs:** Weekly schedule with recurring routines, local/remote `.ics` feed sync (`RRULE` expansion), streak & monthly freeze tracking, heatmaps/patterns/velocity analytics, and searchable session logs.
-- **Custom Themes (`.sntheme`):** Portable JSON token packs for live theme customization across both the main window and Floating Companion Widget without breaking layout geometry.
+- **Roadmaps, Per-Topic Notes & Study Sheet:** Milestone and topic tracking (with 1-click quick-log when checking off topics without a timer), Markdown table import, slide-out per-topic **Markdown + offline KaTeX** notes drawer, titled resource links, and a compiled **Study Sheet** view with 1-click `.md` export.
+- **Timetable, Analytics & Logs:** Weekly schedule with recurring routines, local/remote `.ics` feed sync (`RRULE` expansion), earned-freeze streak & scheduled rest-day tracking (`Standard` / `Strict` / `Flexible`), heatmaps/patterns/velocity analytics, and searchable session logs.
+- **Custom Themes (`.sntheme`):** Portable JSON token packs with **Default Dark** / **Default Light** preferences, flash-free startup, live sync across both windows, and optional backup/cloud theme sync.
 - **Dual Automatic Backup:** Manual JSON export/restore plus automated compressed snapshots to a **Local Sync Folder** (7-snapshot rotation) and/or **Google Drive (`drive.appdata`)** via OAuth 2.0 PKCE.
 
 For detailed instructions on how every feature works and how to use it, see **[FEATURES.md](FEATURES.md)**.
@@ -74,7 +74,7 @@ On Windows, release artifacts are generated under:
 ### Running Tests
 ```bash
 # Rust core + Tauri database/IPC/timer recovery integration tests
-cargo test --manifest-path src-tauri/Cargo.toml --offline
+cargo test --workspace --offline
 
 # Frontend TypeScript check & production build
 npm --prefix ui run build
@@ -87,7 +87,7 @@ npm --prefix ui run build
 ```text
 StudyNexus/
 ├── crates/core/          # Shared Rust domain logic (timer, streaks, .ics/RRULE calendar)
-├── src-tauri/            # Tauri v2 backend, SQLite migrations (0001–0005), IPC, backup & desktop shell
+├── src-tauri/            # Tauri v2 backend, SQLite migrations (0001–0006), IPC, backup & desktop shell
 │   ├── migrations/       # Versioned SQLite schema migrations
 │   ├── src/commands/     # Tauri IPC command handlers
 │   ├── src/db/           # SQLite repositories and JSON backup serializer

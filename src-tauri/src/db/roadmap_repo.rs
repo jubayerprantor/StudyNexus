@@ -657,13 +657,15 @@ pub fn add_milestone(
     })
 }
 
+type MilestoneRowTuple = (i64, String, Option<String>, String, Option<String>, i64);
+
 /// Updates milestone properties (including manual status updates when desired).
 pub fn update_milestone(
     conn: &Connection,
     milestone_id: &str,
     input: UpdateMilestoneInput,
 ) -> Result<(), DbError> {
-    let existing: Option<(i64, String, Option<String>, String, Option<String>, i64)> = conn
+    let existing: Option<MilestoneRowTuple> = conn
         .query_row(
             "SELECT day_number, title, objective, status, completed_at, duration_days
              FROM milestone WHERE id = ?1",

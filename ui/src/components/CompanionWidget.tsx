@@ -73,8 +73,7 @@ export function CompanionWidget({
   const topicGoalItems = useMemo(
     () =>
       (overview?.nextUp ?? []).filter(
-        (e): e is NextUpTopicItem & { itemType: "topic" } =>
-          e.itemType !== "schedule" && e.itemType !== "oneOff",
+        (e): e is NextUpTopicItem & { itemType: "topic" } => e.itemType === "topic",
       ),
     [overview?.nextUp],
   );

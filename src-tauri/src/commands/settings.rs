@@ -3,7 +3,9 @@
 use chrono::Utc;
 use tauri::{AppHandle, Emitter, Runtime, State};
 
-use crate::db::models::{QuoteOutput, SettingsRecord, UpdateSettingsInput};
+use crate::db::models::{
+    QuoteOutput, SettingsRecord, StreakPolicyState, UpdateSettingsInput, UpdateStreakPolicyInput,
+};
 use crate::db::{settings_repo, today_repo};
 use crate::state::AppState;
 
@@ -37,4 +39,24 @@ pub fn update_settings<R: Runtime>(
 pub fn get_quote(state: State<'_, AppState>) -> Result<Option<QuoteOutput>, CommandError> {
     let db = state.lock_db()?;
     Ok(settings_repo::get_daily_quote(db.conn(), Utc::now())?)
+}
+
+#[tauri::command]
+pub fn get_streak_policy(state: State<'_, AppState>) -> Result<StreakPolicyState, CommandError> {
+    let db = state.lock_db()?;
+    Ok(settings_repo::get_streak_policy_state(db.conn(), Utc::now())?)
+}
+
+#[tauri::command]
+pub fn update_streak_policy<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    input: UpdateStreakPolicyInput,
+) -> Result<StreakPolicyState, CommandError> {
+    let updated = {
+        let db = state.lock_db()?;
+        settings_repo::update_streak_policy(db.conn(), input, Utc::now())?
+    };
+    let _ = app.emit("data:changed", ());
+    Ok(updated)
 }

@@ -1,13 +1,18 @@
 //! Repository for singleton application settings and daily quotes.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rusqlite::{params, Connection, Row};
 use studynexus_core::quotes::quote_for_instant;
-use studynexus_core::streak::parse_timezone;
+use studynexus_core::streak::{
+    local_date_in_tz, parse_timezone, StreakMode, StreakPolicyEntry, MIN_DAILY_MINUTES_FLOOR,
+};
 
-use super::models::{QuoteOutput, SettingsRecord, UpdateSettingsInput};
+use super::models::{
+    QuoteOutput, SettingsRecord, StreakPolicyRecord, StreakPolicyState, UpdateSettingsInput,
+    UpdateStreakPolicyInput,
+};
 use super::{
-    from_sqlite_bool, now_utc_rfc3339, to_sqlite_bool, validate_timer_style, DbError,
+    from_sqlite_bool, new_id, now_utc_rfc3339, to_sqlite_bool, validate_timer_style, DbError,
 };
 
 const SETTINGS_SELECT_COLS: &str = "
@@ -244,4 +249,172 @@ fn normalize_opt_text(opt: Option<String>) -> Option<String> {
             Some(trimmed.to_string())
         }
     })
+}
+
+/// Lists all historical streak policy rows ordered chronologically by `effective_from`.
+pub fn list_streak_policy_records(conn: &Connection) -> Result<Vec<StreakPolicyRecord>, DbError> {
+    let mut stmt = conn.prepare(
+        "SELECT id, effective_from, streak_mode, min_daily_minutes, rest_weekdays_json, created_at
+         FROM streak_policy_history
+         ORDER BY effective_from ASC, created_at ASC",
+    )?;
+    let rows = stmt
+        .query_map([], |row| {
+            let rest_json: String = row.get(4)?;
+            let rest_weekdays: Vec<u32> = serde_json::from_str(&rest_json).unwrap_or_default();
+            Ok(StreakPolicyRecord {
+                id: row.get(0)?,
+                effective_from: row.get(1)?,
+                streak_mode: row.get(2)?,
+                min_daily_minutes: row.get(3)?,
+                rest_weekdays,
+                created_at: row.get(5)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// Converts stored policy rows into `studynexus_core::streak::StreakPolicyEntry` values.
+pub fn list_streak_policy_entries(conn: &Connection) -> Result<Vec<StreakPolicyEntry>, DbError> {
+    let records = list_streak_policy_records(conn)?;
+    let mut entries = Vec::with_capacity(records.len());
+    for rec in records {
+        let Ok(effective_from) = NaiveDate::parse_from_str(&rec.effective_from, "%Y-%m-%d") else {
+            continue;
+        };
+        let streak_mode = StreakMode::parse(&rec.streak_mode).unwrap_or(StreakMode::Standard);
+        entries.push(StreakPolicyEntry {
+            effective_from,
+            streak_mode,
+            min_daily_minutes: rec.min_daily_minutes.max(MIN_DAILY_MINUTES_FLOOR),
+            rest_weekdays: rec.rest_weekdays,
+        });
+    }
+    Ok(entries)
+}
+
+/// Returns the active streak policy on `today` plus any scheduled future policy change.
+pub fn get_streak_policy_state(
+    conn: &Connection,
+    now_utc: DateTime<Utc>,
+) -> Result<StreakPolicyState, DbError> {
+    let settings = get_settings(conn)?;
+    let tz = parse_timezone(&settings.timezone)?;
+    let today = local_date_in_tz(now_utc, tz);
+    let today_str = today.format("%Y-%m-%d").to_string();
+
+    let records = list_streak_policy_records(conn)?;
+    let active = records
+        .iter()
+        .rfind(|r| r.effective_from <= today_str)
+        .cloned()
+        .unwrap_or_else(|| StreakPolicyRecord {
+            id: "baseline".to_string(),
+            effective_from: "1970-01-01".to_string(),
+            streak_mode: "standard".to_string(),
+            min_daily_minutes: 15,
+            rest_weekdays: Vec::new(),
+            created_at: "1970-01-01T00:00:00Z".to_string(),
+        });
+
+    let pending_policy = records
+        .into_iter()
+        .rfind(|r| r.effective_from > today_str);
+
+    Ok(StreakPolicyState {
+        streak_mode: active.streak_mode,
+        min_daily_minutes: active.min_daily_minutes,
+        rest_weekdays: active.rest_weekdays,
+        effective_from: active.effective_from,
+        pending_policy,
+    })
+}
+
+/// Updates the streak policy with forward-only anti-gaming rules:
+/// - Tightening rules apply from `today`.
+/// - Loosening rules apply from `tomorrow`.
+pub fn update_streak_policy(
+    conn: &Connection,
+    input: UpdateStreakPolicyInput,
+    now_utc: DateTime<Utc>,
+) -> Result<StreakPolicyState, DbError> {
+    let settings = get_settings(conn)?;
+    let tz = parse_timezone(&settings.timezone)?;
+    let today = local_date_in_tz(now_utc, tz);
+    let tomorrow = today + Duration::days(1);
+
+    let current = get_streak_policy_state(conn, now_utc)?;
+    let cur_mode = StreakMode::parse(&current.streak_mode).unwrap_or(StreakMode::Standard);
+    let cur_min = current.min_daily_minutes.max(MIN_DAILY_MINUTES_FLOOR);
+    let cur_rest: Vec<u32> = current.rest_weekdays.clone();
+
+    let new_mode = match input.streak_mode {
+        Some(ref s) => StreakMode::parse(s)
+            .ok_or_else(|| DbError::Validation(format!("invalid streak_mode '{s}'")))?,
+        None => cur_mode,
+    };
+
+    let new_min = match input.min_daily_minutes {
+        Some(m) => {
+            if m < MIN_DAILY_MINUTES_FLOOR {
+                return Err(DbError::Validation(format!(
+                    "min_daily_minutes must be at least {MIN_DAILY_MINUTES_FLOOR}"
+                )));
+            }
+            m
+        }
+        None => cur_min,
+    };
+
+    let mut new_rest = match input.rest_weekdays {
+        Some(days) => days,
+        None => cur_rest.clone(),
+    };
+    for &d in &new_rest {
+        if d > 6 {
+            return Err(DbError::Validation(format!("invalid weekday index {d}")));
+        }
+    }
+    new_rest.sort_unstable();
+    new_rest.dedup();
+    if new_rest.len() > new_mode.max_rest_days() {
+        new_rest.truncate(new_mode.max_rest_days());
+    }
+
+    let added_rest_day = new_rest.iter().any(|d| !cur_rest.contains(d));
+    let is_loosening = new_mode.strictness_rank() < cur_mode.strictness_rank()
+        || new_min < cur_min
+        || added_rest_day;
+
+    let effective_from = if is_loosening {
+        tomorrow.format("%Y-%m-%d").to_string()
+    } else {
+        today.format("%Y-%m-%d").to_string()
+    };
+
+    let rest_json = serde_json::to_string(&new_rest)
+        .map_err(|e| DbError::Validation(format!("invalid rest_weekdays: {e}")))?;
+    let now = now_utc_rfc3339();
+    let id = new_id();
+
+    conn.execute(
+        "INSERT INTO streak_policy_history
+            (id, effective_from, streak_mode, min_daily_minutes, rest_weekdays_json, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(effective_from) DO UPDATE SET
+            streak_mode = excluded.streak_mode,
+            min_daily_minutes = excluded.min_daily_minutes,
+            rest_weekdays_json = excluded.rest_weekdays_json",
+        params![
+            id,
+            effective_from,
+            new_mode.as_str(),
+            new_min,
+            rest_json,
+            now
+        ],
+    )?;
+
+    get_streak_policy_state(conn, now_utc)
 }

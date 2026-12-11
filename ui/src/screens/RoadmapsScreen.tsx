@@ -16,6 +16,7 @@ interface RoadmapsScreenProps {
   onSelectRoadmap: (roadmapId: string | null) => void;
   onDataChanged: () => Promise<void>;
   onFocusTopic: (topic: NextUpTopicItem) => void;
+  onTopicChecked?: (topic: { topicId: string; roadmapId?: string | null; title: string }) => void;
   onNotify: (message: string, undo?: () => void | Promise<void>) => void;
   onError: (message: string) => void;
 }
@@ -26,6 +27,7 @@ export function RoadmapsScreen({
   onSelectRoadmap,
   onDataChanged,
   onFocusTopic,
+  onTopicChecked,
   onNotify,
   onError,
 }: RoadmapsScreenProps) {
@@ -84,6 +86,7 @@ export function RoadmapsScreen({
         onBack={() => onSelectRoadmap(null)}
         onDataChanged={onDataChanged}
         onFocusTopic={onFocusTopic}
+        onTopicChecked={onTopicChecked}
         onNotify={onNotify}
         onError={onError}
       />

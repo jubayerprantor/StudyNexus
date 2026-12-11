@@ -156,13 +156,7 @@ pub fn update_topic_notes(
     topic_id: &str,
     notes_markdown: Option<String>,
 ) -> Result<TopicRecord, DbError> {
-    let normalized = notes_markdown.and_then(|s| {
-        if s.trim().is_empty() {
-            None
-        } else {
-            Some(s)
-        }
-    });
+    let normalized = notes_markdown.filter(|s| !s.trim().is_empty());
     let now = now_utc_rfc3339();
     let changed = conn.execute(
         "UPDATE topic SET notes_markdown = ?2, updated_at = ?3 WHERE id = ?1",

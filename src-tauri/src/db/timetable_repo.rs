@@ -307,6 +307,55 @@ pub fn delete_calendar_source(conn: &Connection, source_id: &str) -> Result<(), 
     Ok(())
 }
 
+/// Expands active `.ics` calendar sources across `[start_date, end_date]` in `tz`,
+/// grouped by `YYYY-MM-DD` local date.
+pub(crate) fn expand_active_ics_for_range(
+    conn: &Connection,
+    start_date: NaiveDate,
+    end_date: NaiveDate,
+    tz: Tz,
+) -> Result<BTreeMap<String, Vec<TimetableIcsItem>>, DbError> {
+    let mut active_ics_stmt = conn.prepare(
+        "SELECT id, name, color, raw_ics
+         FROM calendar_source
+         WHERE active = 1 AND raw_ics IS NOT NULL
+         ORDER BY created_at DESC, id ASC",
+    )?;
+    let active_sources = active_ics_stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut ics_by_date: BTreeMap<String, Vec<TimetableIcsItem>> = BTreeMap::new();
+    for (source_id, source_name, color, raw_ics) in active_sources {
+        let expanded = expand_ics_for_range(&raw_ics, start_date, end_date, tz)?;
+        for ev in expanded {
+            let date = ev.local_date.clone();
+            ics_by_date.entry(date.clone()).or_default().push(TimetableIcsItem {
+                id: format!("{source_id}:{}", ev.id),
+                uid: ev.uid,
+                source_id: source_id.clone(),
+                source_name: source_name.clone(),
+                color: color.clone(),
+                title: ev.title,
+                description: ev.description,
+                location: ev.location,
+                is_all_day: ev.is_all_day,
+                start_time: ev.start_time,
+                end_time: ev.end_time,
+                date,
+            });
+        }
+    }
+    Ok(ics_by_date)
+}
+
 /// Builds the rolling 7-day Today-first timetable view (`today + week_offset * 7 .. +6d`)
 /// resolved in `settings.timezone`, merging manual schedules, one-off tasks, and active `.ics` feeds.
 pub fn get_timetable_week(
@@ -374,44 +423,7 @@ pub fn get_timetable_week(
     }
 
     // Expand active .ics sources across the requested 7-day range in user's timezone.
-    let mut active_ics_stmt = conn.prepare(
-        "SELECT id, name, color, raw_ics
-         FROM calendar_source
-         WHERE active = 1 AND raw_ics IS NOT NULL
-         ORDER BY created_at DESC, id ASC",
-    )?;
-    let active_sources = active_ics_stmt
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let mut ics_by_date: BTreeMap<String, Vec<TimetableIcsItem>> = BTreeMap::new();
-    for (source_id, source_name, color, raw_ics) in active_sources {
-        let expanded = expand_ics_for_range(&raw_ics, start_date, end_date, tz)?;
-        for ev in expanded {
-            let date = ev.local_date.clone();
-            ics_by_date.entry(date.clone()).or_default().push(TimetableIcsItem {
-                id: format!("{source_id}:{}", ev.id),
-                uid: ev.uid,
-                source_id: source_id.clone(),
-                source_name: source_name.clone(),
-                color: color.clone(),
-                title: ev.title,
-                description: ev.description,
-                location: ev.location,
-                is_all_day: ev.is_all_day,
-                start_time: ev.start_time,
-                end_time: ev.end_time,
-                date,
-            });
-        }
-    }
+    let mut ics_by_date = expand_active_ics_for_range(conn, start_date, end_date, tz)?;
 
     let mut days = Vec::with_capacity(7);
     for day_offset in 0..7_i64 {
@@ -456,7 +468,7 @@ pub fn get_timetable_week(
             }
         }
 
-        entries.sort_by(|a, b| entry_sort_key(a).cmp(&entry_sort_key(b)));
+        entries.sort_by_key(entry_sort_key);
 
         days.push(TimetableDayColumn {
             date: date_str,

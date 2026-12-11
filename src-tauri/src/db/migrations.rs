@@ -43,6 +43,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "0005_topic_notes_resources",
         sql: include_str!("../../migrations/0005_topic_notes_resources.sql"),
     },
+    Migration {
+        version: 6,
+        name: "0006_streak_policy",
+        sql: include_str!("../../migrations/0006_streak_policy.sql"),
+    },
 ];
 
 /// Returns the current `PRAGMA user_version` of `conn`.

@@ -20,7 +20,8 @@ The **Today** view is split by a `1px` hairline into an unboxed **Focus Timer** 
 - **How it works:** Active timer state is persisted to SQLite (`timer_checkpoint`) using monotonic timestamps. If the app closes unexpectedly or your computer restarts mid-session, StudyNexus recovers your elapsed time on next launch and lets you resume or log the session without losing study minutes.
 - **Adjusting time before start:** Clicking `+5 min` / `+10 min` (configurable quick increment) before starting adjusts the session duration immediately and preserves that duration when you click **Start session**.
 
-### One-Off Tasks & Auto-Cleanup
+### One-Off Tasks, `.ics` Classes & Auto-Cleanup
+- **Classes & Events:** Displays both manual recurring routines and today's expanded `.ics` calendar classes chronologically (all-day events first, `.ics` items shown read-only).
 - Add quick daily tasks directly inside **TODAY'S PLAN** (or from **Timetable → Add → One-off Task**).
 - Checked-off tasks collapse into a **Completed (N)** drawer at the bottom of the Tasks list to keep the rail uncluttered.
 - **Manual cleanup:** Hover any one-off task and click `×` to delete it, or click **Clear** on the **Completed (N)** header to remove all completed one-off tasks at once.
@@ -54,6 +55,7 @@ StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full work
 - **Create → Manual:** Set roadmap name, target days, default timer duration, description, first milestone topics, `8px × 8px` accent swatch, and sidebar pinning in a 2-column layout.
 - **Create → Markdown:** Paste a Markdown table or structured list on the left and inspect the live **Parsed Milestones Preview** on the right before creating.
 - Pin key roadmaps to the sidebar for 1-click access and live progress tracking.
+- **Forgot timer? Quick-Log:** Checking off a topic on a day with `0` logged minutes surfaces a non-blocking `+15m` / `+30m` / `Custom` quick-log prompt so offline study still counts toward Analytics and streaks.
 
 ### Per-Topic Notes & Resources Drawer
 - Inside any opened Roadmap, each topic row includes a thin right-edge action tray with monochrome **Note** and **Resource** icons (accented when populated, muted when empty).
@@ -75,12 +77,18 @@ StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full work
 - **Add:** Create recurring weekly routines (`Class`, `Study`, `Task`, `Event`, `Work`) or dated one-off tasks.
 - **Feeds (.ics):** Subscribe to remote `.ics` calendar URLs or import local `.ics` files. StudyNexus expands `RRULE` recurrences locally in Rust (`studynexus-core`) and lets you toggle feed visibility anytime.
 
-### Streaks & Monthly Freezes
-- Your active study streak and remaining monthly streak freezes appear in the top-right titlebar pill (with monochrome flame/snowflake icons).
-- Customize streak visibility, enable/disable freezes, and adjust your monthly freeze allowance in **Settings → Streaks**.
+### Streaks, Earned Freezes & Consistency
+- Your active study streak and earned freeze bank appear in the top-right titlebar pill (with monochrome flame/snowflake icons).
+- **Modes & Anti-Gaming Policy (`Settings → Streaks`):**
+  - **Standard:** Earn `1` freeze per `7` consecutive qualified days (max `3` banked), bridging up to `2` missed non-rest days; supports `0–1` scheduled rest day/week.
+  - **Strict:** `0` freezes and `0` rest days.
+  - **Flexible:** Up to `2` scheduled rest days/week and `1` max banked freeze.
+  - **Daily Qualifying Threshold:** Configurable `minDailyMinutes` (default `15m`, floor `10m`) prevents 1-minute streak farming while still recording short sessions in Logs & Analytics.
+  - **Forward-Only History (`streak_policy_history`):** Loosening rules (lower threshold, looser mode, or adding rest days) takes effect **tomorrow**, and historical policy snapshots ensure past streaks never break retroactively when your schedule changes.
+- Titlebar visibility toggles (**Show streak counter** / **Show earned freeze bank**) are UI-only and never alter backend streak math.
 
 ### Analytics (`Overview` · `Patterns` · `Roadmaps`)
-- **Overview:** Focus Rhythm contribution heatmap (`3M | 6M | 1Y`), Active Days / Best Month / Momentum strip, Overarching Goal progress, Comparative Analysis vs. last month, and All-Time Completion (`Roadmaps | Milestones | Topics`).
+- **Overview:** Focus Rhythm contribution heatmap (`3M | 6M | 1Y`), Active Days / Best Month / Momentum strip, **30-day consistency %** across planned non-rest days, Overarching Goal progress, Comparative Analysis vs. last month, and All-Time Completion (`Roadmaps | Milestones | Topics`).
 - **Patterns:** Peak Hours vertical stem chart, Mon–Sun Weekly Pattern dot matrix, Session Quality duration distribution (`0-15m`, `15-30m`, `30-60m`, `60m+`), and Routine Adherence (Planned vs. Actual).
 - **Roadmaps:** Per-roadmap breakdown bars and Roadmap Velocity (estimated completion date and ahead/behind pace).
 
@@ -94,7 +102,8 @@ StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full work
 StudyNexus supports portable `.sntheme` JSON theme files without allowing raw CSS injection—ensuring concave titlebar curves and layouts always remain crisp.
 
 - **Where themes live:** Stored in your OS app-config `themes/` directory (accessible via **Settings → Desktop → APPEARANCE → Open themes folder**).
-- **Installing & switching:** Click **Load .sntheme** to validate, import, and apply a theme file immediately, or switch between `Warm Carbon (Dark)`, `Warm Alabaster (Light)`, and installed `.sntheme` packs from the Theme dropdown. Changes apply live across both the main window and the Floating Companion Widget.
+- **Installing & switching:** Click **Load .sntheme** to validate, import, and apply a theme file immediately, or switch between `Warm Carbon (Dark)`, `Warm Alabaster (Light)`, and installed `.sntheme` packs from the Theme dropdown. Changes apply live across both the main window and the Floating Companion Widget, and pre-paint initialization (`theme-init.js`) prevents startup color flashes.
+- **Default Dark & Default Light:** Choose your preferred **Default Dark** and **Default Light** themes in **Settings → Desktop → Appearance** (automatically remembered when you select a theme). Clicking the titlebar Sun/Moon toggle or using `Ctrl+K` switches directly between your chosen dark and light defaults.
 - **Creating your own:** Click **Export starter template** (`template.sntheme`) to generate a JSON file with `"base": "dark" | "light"`, partial overrides for the 12 core CSS tokens, and optional overrides for the 8 roadmap swatches.
 
 ---
@@ -102,7 +111,8 @@ StudyNexus supports portable `.sntheme` JSON theme files without allowing raw CS
 ## 6. Data, Diagnostics & Dual Automatic Backup
 
 ### Manual Backup & Diagnostics (**Settings → Data & Backup**)
-- **Export JSON Backup / Import & Restore:** Export your entire SQLite database (including roadmaps, topic notes, resources, sessions, routines, and settings) to JSON, or restore a StudyNexus JSON backup to merge with or replace local data.
+- **Export JSON Backup / Import & Restore:** Export your entire SQLite database (including roadmaps, topic notes, resources, sessions, routines, streak policy history, and settings) to JSON, or restore a StudyNexus JSON backup to merge with or replace local data.
+- **Optional Theme Sync:** Toggle **Include custom themes & appearance in backups/sync** (enabled by default). When on, valid `.sntheme` packs (`<= 100 KB`) and your active theme are bundled into manual backups and Local/Google Drive snapshots and merged non-destructively on restore; device-specific settings like local sync paths and window positions always stay local.
 - **Local Crash Reporting:** Sanitized panic logs (OS, app version, panic backtrace—zero personal study data) are written locally to `logs/`. Use **Open logs folder** or **Copy latest crash report** if troubleshooting an issue.
 
 ### Automatic Snapshot Backup (Local Sync + Google Drive)

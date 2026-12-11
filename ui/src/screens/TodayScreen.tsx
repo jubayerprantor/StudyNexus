@@ -191,7 +191,10 @@ export function TodayScreen({
   const [showCompletedTasks, setShowCompletedTasks] = useState(false);
 
   const scheduleItems = useMemo(
-    () => (overview?.nextUp ?? []).filter((e) => e.itemType === "schedule"),
+    () =>
+      (overview?.nextUp ?? []).filter(
+        (e) => e.itemType === "schedule" || e.itemType === "ics",
+      ),
     [overview?.nextUp],
   );
   const oneOffItems = useMemo(
@@ -201,7 +204,7 @@ export function TodayScreen({
   const activeTasks = useMemo(() => oneOffItems.filter((e) => !e.done), [oneOffItems]);
   const completedTasks = useMemo(() => oneOffItems.filter((e) => e.done), [oneOffItems]);
   const topicGoalItems = useMemo(
-    () => (overview?.nextUp ?? []).filter((e) => e.itemType !== "schedule" && e.itemType !== "oneOff"),
+    () => (overview?.nextUp ?? []).filter((e) => e.itemType === "topic"),
     [overview?.nextUp],
   );
 
@@ -665,6 +668,26 @@ export function TodayScreen({
                   <div className="sn-plan-section-title">Classes &amp; Events</div>
                   <ul className="space-y-1.5">
                     {scheduleItems.map((entry) => {
+                      if (entry.itemType === "ics") {
+                        return (
+                          <li key={`ics-${entry.id}`} className="sn-plan-row items-start">
+                            <span
+                              className="sn-event-square"
+                              style={{ backgroundColor: entry.color }}
+                              aria-hidden="true"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[13px] font-medium leading-snug text-[var(--ink)]">
+                                {entry.title}
+                              </div>
+                              <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
+                                {entry.isAllDay ? "All day" : `${entry.startTime}–${entry.endTime}`}
+                                {` · ${entry.sourceName}`}
+                              </div>
+                            </div>
+                          </li>
+                        );
+                      }
                       const isCheckable = entry.kind === "task" || entry.kind === "study";
                       const date = overview?.todayDate ?? "";
                       return (

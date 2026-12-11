@@ -22,6 +22,7 @@ import type {
   ScheduleRecord,
   SessionRecord,
   SettingsRecord,
+  StreakPolicyState,
   SyncExecutionResult,
   TimerActionResult,
   TimerMode,
@@ -57,6 +58,12 @@ export const api = {
     completedTaskRetention?: CompletedTaskRetention;
   }) => invoke<SettingsRecord>("update_settings", { input }),
   getQuote: () => invoke<QuoteOutput | null>("get_quote"),
+  getStreakPolicy: () => invoke<StreakPolicyState>("get_streak_policy"),
+  updateStreakPolicy: (input: {
+    streakMode?: "standard" | "strict" | "flexible";
+    minDailyMinutes?: number;
+    restWeekdays?: number[];
+  }) => invoke<StreakPolicyState>("update_streak_policy", { input }),
   getStats: () => invoke<OverallStats>("get_stats"),
   getAnalyticsOverview: () => invoke<AnalyticsOverview>("get_analytics_overview"),
   getTodayOverview: () => invoke<TodayOverview>("get_today_overview"),
@@ -169,6 +176,16 @@ export const api = {
     }),
   deleteSession: (sessionId: string) =>
     invoke<void>("delete_session", { sessionId }),
+  logSession: (input: {
+    roadmapId?: string | null;
+    subjectId?: string | null;
+    topicId?: string | null;
+    title: string;
+    mode?: TimerMode;
+    durationMinutes: number;
+    interruptions?: number;
+    notes?: string | null;
+  }) => invoke<SessionRecord>("log_session", { input }),
 
   createOneOffTask: (title: string, time?: string | null, date?: string | null) =>
     invoke<NextUpOneOffItem>("create_one_off_task", {

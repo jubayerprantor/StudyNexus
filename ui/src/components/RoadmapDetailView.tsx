@@ -16,6 +16,7 @@ interface RoadmapDetailViewProps {
   onBack: () => void;
   onDataChanged: () => Promise<void>;
   onFocusTopic: (topic: NextUpTopicItem) => void;
+  onTopicChecked?: (topic: { topicId: string; roadmapId?: string | null; title: string }) => void;
   onNotify: (message: string, undo?: () => void | Promise<void>) => void;
   onError: (message: string) => void;
 }
@@ -25,6 +26,7 @@ export function RoadmapDetailView({
   onBack,
   onDataChanged,
   onFocusTopic,
+  onTopicChecked,
   onNotify,
   onError,
 }: RoadmapDetailViewProps) {
@@ -400,6 +402,11 @@ export function RoadmapDetailView({
         onNotify(`Completed "${title}"`, async () => {
           await api.toggleTopic(topicId, false);
           await Promise.all([loadDetail(), onDataChanged()]);
+        });
+        onTopicChecked?.({
+          topicId,
+          roadmapId: detail?.roadmap.id ?? null,
+          title,
         });
       }
     } catch (err) {

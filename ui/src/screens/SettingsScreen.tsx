@@ -16,6 +16,7 @@ import type {
   DiagnosticsInfo,
   InstalledTheme,
   SettingsRecord,
+  StreakPolicyState,
   TimerMode,
 } from "../types";
 import { formatError } from "../utils/format";
@@ -23,7 +24,6 @@ import { formatError } from "../utils/format";
 export interface StreakPrefs {
   showTitlebarStreak: boolean;
   showFreezes: boolean;
-  monthlyFreezeCap: number;
 }
 
 interface SettingsScreenProps {
@@ -127,6 +127,11 @@ export function SettingsScreen({
   const [busySync, setBusySync] = useState(false);
   const [pendingCloudRestore, setPendingCloudRestore] = useState<"local" | "gdrive" | null>(null);
 
+  const [policyState, setPolicyState] = useState<StreakPolicyState | null>(null);
+  const [streakMode, setStreakMode] = useState<"standard" | "strict" | "flexible">("standard");
+  const [minDailyMinutes, setMinDailyMinutes] = useState(15);
+  const [restWeekdays, setRestWeekdays] = useState<number[]>([]);
+
   function syncDraftFromSettings(src: SettingsRecord) {
     setName(src.name ?? "");
     setNickname(src.nickname ?? "");
@@ -161,13 +166,18 @@ export function SettingsScreen({
       api.getDesktopPrefs(),
       api.getDiagnosticsInfo(),
       api.getBackupSyncStatus(),
+      api.getStreakPolicy(),
     ])
-      .then(([prefs, diag, sync]) => {
+      .then(([prefs, diag, sync, pol]) => {
         if (!active) return;
         setDesktopPrefs(prefs);
         setShortcutDraft(prefs.widgetShortcut);
         setDiagnostics(diag);
         setSyncStatus(sync);
+        setPolicyState(pol);
+        setStreakMode(pol.streakMode);
+        setMinDailyMinutes(pol.minDailyMinutes);
+        setRestWeekdays(pol.restWeekdays);
       })
       .catch(() => {
         // Ignore if running outside Tauri shell
@@ -226,7 +236,12 @@ export function SettingsScreen({
       dashboardMetric !== settings.dashboardMetric ||
       dailyGoalMinutes !== settings.dailyGoalMinutes ||
       yearlyGoalHours !== settings.yearlyGoalHours ||
-      completedTaskRetention !== (settings.completedTaskRetention ?? "next_day")
+      completedTaskRetention !== (settings.completedTaskRetention ?? "next_day") ||
+      (policyState !== null &&
+        (streakMode !== policyState.streakMode ||
+          minDailyMinutes !== policyState.minDailyMinutes ||
+          JSON.stringify([...restWeekdays].sort()) !==
+            JSON.stringify([...policyState.restWeekdays].sort())))
     );
   }, [
     autoConsumeFreeze,
@@ -239,10 +254,14 @@ export function SettingsScreen({
     dashboardMetric,
     defaultTimerStyle,
     focusDurationMins,
+    minDailyMinutes,
     name,
     nickname,
+    policyState,
+    restWeekdays,
     settings,
     showQuote,
+    streakMode,
     strictFocus,
     timeFormat,
     timerIncrementMins,
@@ -277,6 +296,8 @@ export function SettingsScreen({
   const freezeCapId = useId();
   const shortcutId = useId();
   const themeSelectId = useId();
+  const defaultDarkId = useId();
+  const defaultLightId = useId();
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -292,7 +313,7 @@ export function SettingsScreen({
         breakDurationMins: Math.max(1, Number(breakDurationMins) || 5),
         timerIncrementMins: Math.max(1, Number(timerIncrementMins) || 5),
         strictFocus,
-        autoConsumeFreeze,
+        autoConsumeFreeze: streakMode !== "strict",
         autoStartPomodoro,
         showQuote,
         customQuoteText: customQuoteText.trim() || null,
@@ -302,6 +323,15 @@ export function SettingsScreen({
         yearlyGoalHours: Math.max(1, Number(yearlyGoalHours) || 300),
         completedTaskRetention,
       });
+      const nextPolicy = await api.updateStreakPolicy({
+        streakMode,
+        minDailyMinutes: Math.max(10, Number(minDailyMinutes) || 15),
+        restWeekdays,
+      });
+      setPolicyState(nextPolicy);
+      setStreakMode(nextPolicy.streakMode);
+      setMinDailyMinutes(nextPolicy.minDailyMinutes);
+      setRestWeekdays(nextPolicy.restWeekdays);
       await onSaved();
       onNotify("Settings saved.");
     } catch (err) {
@@ -809,6 +839,72 @@ export function SettingsScreen({
                 </select>
               </div>
 
+              <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label htmlFor={defaultDarkId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                    Default Dark
+                  </label>
+                  <select
+                    id={defaultDarkId}
+                    className="sn-input"
+                    value={desktopPrefs?.defaultDarkTheme ?? "dark"}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      void api
+                        .updateDesktopPrefs({ defaultDarkTheme: next })
+                        .then((prefs) => {
+                          setDesktopPrefs(prefs);
+                          if (activeThemeId === "dark" || customThemes.some((t) => t.id === activeThemeId && t.base === "dark")) {
+                            onSelectTheme(next);
+                          }
+                        })
+                        .catch((err) => onError(formatError(err)));
+                    }}
+                  >
+                    <option value="dark">Warm Carbon</option>
+                    {customThemes
+                      .filter((t) => t.base === "dark")
+                      .map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor={defaultLightId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                    Default Light
+                  </label>
+                  <select
+                    id={defaultLightId}
+                    className="sn-input"
+                    value={desktopPrefs?.defaultLightTheme ?? "light"}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      void api
+                        .updateDesktopPrefs({ defaultLightTheme: next })
+                        .then((prefs) => {
+                          setDesktopPrefs(prefs);
+                          if (activeThemeId === "light" || customThemes.some((t) => t.id === activeThemeId && t.base === "light")) {
+                            onSelectTheme(next);
+                          }
+                        })
+                        .catch((err) => onError(formatError(err)));
+                    }}
+                  >
+                    <option value="light">Warm Alabaster</option>
+                    {customThemes
+                      .filter((t) => t.base === "light")
+                      .map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+
               <input
                 ref={themeInputRef}
                 type="file"
@@ -911,7 +1007,7 @@ export function SettingsScreen({
           <form onSubmit={(e) => void handleSubmit(e)} className="sn-settings-form">
             <div className="sn-settings-grid">
               <div className="min-w-0">
-                <h2 className="sn-settings-heading">Titlebar &amp; freezes</h2>
+                <h2 className="sn-settings-heading">Titlebar visibility</h2>
                 <div className="flex flex-col gap-0.5">
                   <label className="flex items-center gap-2 cursor-pointer min-h-[44px]">
                     <span className="sn-chk">
@@ -937,71 +1033,111 @@ export function SettingsScreen({
                       <input
                         type="checkbox"
                         checked={streakPrefs.showFreezes}
-                        onChange={(e) => {
-                          const enabled = e.target.checked;
+                        onChange={(e) =>
                           onStreakPrefsChange({
                             ...streakPrefs,
-                            showFreezes: enabled,
-                          });
-                          if (!enabled) {
-                            setAutoConsumeFreeze(false);
-                          }
-                        }}
+                            showFreezes: e.target.checked,
+                          })
+                        }
                       />
                       <span className="sn-chk-box" aria-hidden="true" />
                     </span>
                     <span className="text-[0.875rem]">
-                      Enable monthly streak freezes
-                    </span>
-                  </label>
-
-                  <label className="flex items-center gap-2 cursor-pointer min-h-[44px]">
-                    <span className="sn-chk">
-                      <input
-                        type="checkbox"
-                        disabled={!streakPrefs.showFreezes}
-                        checked={autoConsumeFreeze && streakPrefs.showFreezes}
-                        onChange={(e) => setAutoConsumeFreeze(e.target.checked)}
-                      />
-                      <span className="sn-chk-box" aria-hidden="true" />
-                    </span>
-                    <span
-                      className={`text-[0.875rem] ${!streakPrefs.showFreezes ? "text-[var(--muted)]" : ""}`}
-                    >
-                      Automatically consume monthly streak freezes across 2–4 day gaps
+                      Show earned freeze bank in the titlebar
                     </span>
                   </label>
                 </div>
+                <p className="mt-2 text-[0.8125rem] text-[var(--muted)]">
+                  Visibility toggles apply immediately without affecting streak rules.
+                </p>
               </div>
 
               <div className="sn-vertical-rule" aria-hidden="true" />
 
-              <div className="min-w-0">
-                <h2 className="sn-settings-heading">Monthly allowance</h2>
+              <div className="min-w-0 space-y-4">
+                <div>
+                  <h2 className="sn-settings-heading">Streak policy</h2>
+                  <div className="flex flex-wrap gap-2">
+                    {(
+                      [
+                        { id: "standard", label: "Standard", hint: "1 freeze / 7d (max 3), 1 rest day" },
+                        { id: "strict", label: "Strict", hint: "0 freezes, 0 rest days" },
+                        { id: "flexible", label: "Flexible", hint: "Up to 2 rest days/wk, max 1 freeze" },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        className={`sn-btn ${streakMode === m.id ? "sn-btn-primary" : ""}`}
+                        title={m.hint}
+                        onClick={() => {
+                          setStreakMode(m.id);
+                          const cap = m.id === "strict" ? 0 : m.id === "standard" ? 1 : 2;
+                          if (restWeekdays.length > cap) {
+                            setRestWeekdays(restWeekdays.slice(0, cap));
+                          }
+                        }}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 <div className="max-w-xs">
                   <label htmlFor={freezeCapId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
-                    Monthly freeze allowance
+                    Minimum daily minutes (floor 10m)
                   </label>
                   <input
                     id={freezeCapId}
                     type="number"
-                    min={0}
-                    max={10}
-                    disabled={!streakPrefs.showFreezes}
+                    min={10}
+                    max={240}
                     className="sn-input tabular-nums"
-                    value={streakPrefs.monthlyFreezeCap}
-                    onChange={(e) => {
-                      const val = Math.max(0, Math.min(10, Number(e.target.value) || 0));
-                      onStreakPrefsChange({
-                        ...streakPrefs,
-                        monthlyFreezeCap: val,
-                      });
-                    }}
+                    value={minDailyMinutes}
+                    onChange={(e) =>
+                      setMinDailyMinutes(Math.max(10, Number(e.target.value) || 10))
+                    }
                   />
                 </div>
-                <p className="mt-3 text-[0.8125rem] text-[var(--muted)]">
-                  Freezes bridge 2–4 day study gaps without resetting your active streak.
-                  Titlebar display toggles apply immediately.
+
+                <div>
+                  <div className="text-[0.75rem] text-[var(--muted)] mb-1.5">
+                    Scheduled rest days (max {streakMode === "strict" ? 0 : streakMode === "standard" ? 1 : 2})
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((label, idx) => {
+                      const activeDay = restWeekdays.includes(idx);
+                      const maxDays = streakMode === "strict" ? 0 : streakMode === "standard" ? 1 : 2;
+                      const disabled = !activeDay && restWeekdays.length >= maxDays;
+                      return (
+                        <button
+                          key={label}
+                          type="button"
+                          disabled={disabled}
+                          className={`sn-btn px-2.5 py-1 text-[0.75rem] ${
+                            activeDay ? "sn-btn-primary" : ""
+                          }`}
+                          onClick={() => {
+                            if (activeDay) {
+                              setRestWeekdays(restWeekdays.filter((d) => d !== idx));
+                            } else if (restWeekdays.length < maxDays) {
+                              setRestWeekdays([...restWeekdays, idx].sort((a, b) => a - b));
+                            }
+                          }}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <p className="text-[0.8125rem] text-[var(--muted)]">
+                  Loosening rules (lower threshold, looser mode, or added rest days) takes effect tomorrow to keep streaks honest.
+                  {policyState?.pendingPolicy
+                    ? ` Pending from ${policyState.pendingPolicy.effectiveFrom}: ${policyState.pendingPolicy.streakMode} (${policyState.pendingPolicy.minDailyMinutes}m).`
+                    : ""}
                 </p>
               </div>
             </div>
@@ -1166,9 +1302,34 @@ export function SettingsScreen({
             {/* RIGHT: AUTOMATIC BACKUP (PHASE D) */}
             <section className="min-w-0" aria-label="Automatic backup">
               <h2 className="sn-settings-heading">Automatic backup</h2>
-              <p className="text-[0.8125rem] text-[var(--muted)] mb-3">
+              <p className="text-[0.8125rem] text-[var(--muted)] mb-2">
                 Compressed snapshots run on exit and daily after sessions — restores are always explicit.
               </p>
+
+              <div className="mb-3">
+                <label className="flex items-center gap-2 cursor-pointer min-h-[36px]">
+                  <span className="sn-chk">
+                    <input
+                      type="checkbox"
+                      checked={desktopPrefs?.syncThemes ?? true}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        void api
+                          .updateDesktopPrefs({ syncThemes: next })
+                          .then((prefs) => setDesktopPrefs(prefs))
+                          .catch((err) => onError(formatError(err)));
+                      }}
+                    />
+                    <span className="sn-chk-box" aria-hidden="true" />
+                  </span>
+                  <span className="text-[0.8125rem]">
+                    Include custom themes &amp; appearance in backups/sync
+                  </span>
+                </label>
+                <p className="text-[0.75rem] text-[var(--muted)] mt-0.5">
+                  Device-specific settings like local sync paths and window positions always stay local.
+                </p>
+              </div>
 
               {/* Destination 1: Local Sync Folder */}
               <div className="border-t border-[var(--border-subtle)] pt-3">

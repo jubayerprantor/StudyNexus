@@ -263,7 +263,7 @@ export function AnalyticsScreen({
         {stats && (
           <div className="font-mono text-[11.5px] text-[var(--muted)] tabular-nums">
             {(stats.totalMinutes / 60).toFixed(1)}h lifetime · {stats.displayStreak}d streak (best{" "}
-            {stats.longestStreak}d)
+            {stats.longestStreak}d) · {stats.consistency30dPct}% 30d consistency
           </div>
         )}
       </header>

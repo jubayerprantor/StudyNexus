@@ -34,6 +34,11 @@ interface ToastItem {
   id: number;
   message: string;
   undo?: () => void | Promise<void>;
+  quickLogTopic?: {
+    topicId: string;
+    roadmapId?: string | null;
+    title: string;
+  };
 }
 
 const SCREEN_TITLES: Record<AppScreen, string> = {
@@ -72,6 +77,20 @@ export function App() {
   const [selectedRoadmapId, setSelectedRoadmapId] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [customThemes, setCustomThemes] = useState<InstalledTheme[]>([]);
+  const [defaultDarkTheme, setDefaultDarkTheme] = useState<string>(() => {
+    try {
+      return localStorage.getItem("studynexus_default_dark_theme") || "dark";
+    } catch {
+      return "dark";
+    }
+  });
+  const [defaultLightTheme, setDefaultLightTheme] = useState<string>(() => {
+    try {
+      return localStorage.getItem("studynexus_default_light_theme") || "light";
+    } catch {
+      return "light";
+    }
+  });
   const [resolvedTheme, setResolvedTheme] = useState<ActiveThemeState>(() => {
     try {
       const cached = localStorage.getItem("studynexus_active_theme_payload");
@@ -108,17 +127,15 @@ export function App() {
         return {
           showTitlebarStreak: parsed.showTitlebarStreak ?? true,
           showFreezes: parsed.showFreezes ?? true,
-          monthlyFreezeCap:
-            typeof parsed.monthlyFreezeCap === "number"
-              ? Math.max(0, Math.min(10, parsed.monthlyFreezeCap))
-              : 3,
         };
       }
     } catch {
       // Ignore storage failures.
     }
-    return { showTitlebarStreak: true, showFreezes: true, monthlyFreezeCap: 3 };
+    return { showTitlebarStreak: true, showFreezes: true };
   });
+  const [customQuickLogId, setCustomQuickLogId] = useState<number | null>(null);
+  const [customQuickLogMins, setCustomQuickLogMins] = useState<string>("25");
   const [settingsDirty, setSettingsDirty] = useState(false);
   const [fullscreenFocus, setFullscreenFocus] = useState(false);
   const [floatOpen, setFloatOpen] = useState(false);
@@ -142,7 +159,14 @@ export function App() {
     if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
       void api.emitThemeChanged(next).catch(() => {});
       if (persistNative) {
-        void api.updateDesktopPrefs({ activeTheme: next.id }).catch(() => {});
+        void api
+          .updateDesktopPrefs({
+            activeTheme: next.id,
+            ...(next.base === "light"
+              ? { defaultLightTheme: next.id }
+              : { defaultDarkTheme: next.id }),
+          })
+          .catch(() => {});
       }
     }
   }, []);
@@ -150,15 +174,31 @@ export function App() {
   const selectThemeById = useCallback(
     (themeId: string, installedOverride?: InstalledTheme[]) => {
       const next = resolveThemeState(themeId, installedOverride ?? customThemes);
+      if (next.base === "light") {
+        setDefaultLightTheme(next.id);
+        try {
+          localStorage.setItem("studynexus_default_light_theme", next.id);
+        } catch {
+          // Ignore storage failures.
+        }
+      } else {
+        setDefaultDarkTheme(next.id);
+        try {
+          localStorage.setItem("studynexus_default_dark_theme", next.id);
+        } catch {
+          // Ignore storage failures.
+        }
+      }
       applyAndPersistTheme(next, true);
     },
     [applyAndPersistTheme, customThemes],
   );
 
   const toggleBaseTheme = useCallback(() => {
-    const nextId = baseTheme === "dark" ? "light" : "dark";
-    applyAndPersistTheme({ id: nextId, base: nextId }, true);
-  }, [applyAndPersistTheme, baseTheme]);
+    const targetId = baseTheme === "dark" ? defaultLightTheme : defaultDarkTheme;
+    const next = resolveThemeState(targetId, customThemes);
+    applyAndPersistTheme(next, true);
+  }, [applyAndPersistTheme, baseTheme, customThemes, defaultDarkTheme, defaultLightTheme]);
 
   useEffect(() => {
     try {
@@ -358,6 +398,16 @@ export function App() {
         if (!mounted) return;
         setCustomThemes(installed);
         zoomRef.current = prefs.zoomFactor;
+        const darkPref = prefs.defaultDarkTheme || "dark";
+        const lightPref = prefs.defaultLightTheme || "light";
+        setDefaultDarkTheme(darkPref);
+        setDefaultLightTheme(lightPref);
+        try {
+          localStorage.setItem("studynexus_default_dark_theme", darkPref);
+          localStorage.setItem("studynexus_default_light_theme", lightPref);
+        } catch {
+          // Ignore storage errors.
+        }
         const targetId = overrideActiveId ?? prefs.activeTheme;
         const next = resolveThemeState(targetId, installed);
         setResolvedTheme((prev) =>
@@ -393,6 +443,8 @@ export function App() {
             unlistenPrefs = await api.onDesktopPrefsChanged((prefs) => {
               if (!mounted) return;
               zoomRef.current = prefs.zoomFactor;
+              if (prefs.defaultDarkTheme) setDefaultDarkTheme(prefs.defaultDarkTheme);
+              if (prefs.defaultLightTheme) setDefaultLightTheme(prefs.defaultLightTheme);
             });
           }
           unlistenThemes = await api.onThemesChanged(() => {
@@ -576,9 +628,53 @@ export function App() {
     [applyActionResult, pushToast, syncTimerState, timer?.isRunning],
   );
 
+  const pushQuickLogToast = useCallback(
+    (topic: { topicId: string; roadmapId?: string | null; title: string }) => {
+      const id = ++toastSeqRef.current;
+      setToasts((prev) => [
+        ...prev.slice(-2),
+        {
+          id,
+          message: `Forgot timer? Log session for "${topic.title}"`,
+          quickLogTopic: topic,
+        },
+      ]);
+      scheduleToastDismiss(id, 10000);
+    },
+    [scheduleToastDismiss],
+  );
+
+  const handleQuickLogSession = useCallback(
+    async (
+      toastId: number,
+      topic: { topicId: string; roadmapId?: string | null; title: string },
+      durationMinutes: number,
+    ) => {
+      const mins = Math.max(1, Math.min(1440, Math.round(durationMinutes)));
+      dismissToast(toastId);
+      setCustomQuickLogId(null);
+      try {
+        await api.logSession({
+          title: topic.title,
+          roadmapId: topic.roadmapId ?? null,
+          topicId: topic.topicId,
+          durationMinutes: mins,
+          mode: "focus",
+          interruptions: 0,
+        });
+        await refreshData();
+        pushToast(`Logged ${mins}m — ${topic.title}`);
+      } catch (err) {
+        setErrorBanner(formatError(err));
+      }
+    },
+    [dismissToast, pushToast, refreshData],
+  );
+
   const handleToggleTopic = useCallback(
     async (topicId: string, done: boolean, label: string) => {
       try {
+        const hadZeroToday = (stats?.todayMinutes ?? 0) === 0;
         await api.toggleTopic(topicId, done);
         await refreshData();
         if (done) {
@@ -586,12 +682,20 @@ export function App() {
             await api.toggleTopic(topicId, false);
             await refreshData();
           });
+          if (hadZeroToday) {
+            const match = (overview?.availableTopics ?? []).find((t) => t.topicId === topicId);
+            pushQuickLogToast({
+              topicId,
+              roadmapId: match?.roadmapId ?? null,
+              title: label,
+            });
+          }
         }
       } catch (err) {
         setErrorBanner(formatError(err));
       }
     },
-    [pushToast, refreshData],
+    [overview?.availableTopics, pushQuickLogToast, pushToast, refreshData, stats?.todayMinutes],
   );
 
   const handleToggleOneOff = useCallback(
@@ -768,11 +872,6 @@ export function App() {
     );
   }
 
-  const usedFreezes = Math.max(0, 3 - (stats?.freezesRemainingInMonth ?? 3));
-  const effectiveFreezesRemaining = streakPrefs.showFreezes
-    ? Math.max(0, streakPrefs.monthlyFreezeCap - usedFreezes)
-    : 0;
-
   const handleSplashComplete = useCallback(() => {
     try {
       localStorage.setItem("studynexus_seen_splash", "1");
@@ -791,7 +890,7 @@ export function App() {
       <Titlebar
         activeScreen={screen}
         displayStreak={stats?.displayStreak ?? 0}
-        freezesRemaining={effectiveFreezesRemaining}
+        freezesRemaining={stats?.freezesBanked ?? 0}
         showStreakPill={streakPrefs.showTitlebarStreak}
         showFreezes={streakPrefs.showFreezes}
         floatOpen={floatOpen}
@@ -810,7 +909,8 @@ export function App() {
           pinnedRoadmaps={pinnedRoadmaps}
           dashboardMetric={settings?.dashboardMetric ?? "topics"}
           navCounts={{
-            today: overview?.nextUp.filter((item) => !item.done).length ?? 0,
+            today:
+              overview?.nextUp.filter((item) => item.itemType !== "ics" && !item.done).length ?? 0,
             roadmaps: roadmaps.filter((rm) => !rm.archivedAt).length,
             logs: sessionCount,
           }}
@@ -940,6 +1040,11 @@ export function App() {
             onSelectRoadmap={setSelectedRoadmapId}
             onDataChanged={refreshData}
             onFocusTopic={(topic) => void handleFocusTopic(topic)}
+            onTopicChecked={(topic) => {
+              if ((stats?.todayMinutes ?? 0) === 0) {
+                pushQuickLogToast(topic);
+              }
+            }}
             onNotify={pushToast}
             onError={setErrorBanner}
           />
@@ -1056,7 +1161,61 @@ export function App() {
             onBlur={() => scheduleToastDismiss(t.id, t.undo ? 4000 : 2500)}
           >
             <span className="min-w-0 break-words">{t.message}</span>
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex flex-wrap items-center gap-1 shrink-0">
+              {t.quickLogTopic && (
+                <>
+                  <button
+                    type="button"
+                    className="sn-btn-quiet"
+                    onClick={() => void handleQuickLogSession(t.id, t.quickLogTopic!, 15)}
+                  >
+                    +15m
+                  </button>
+                  <button
+                    type="button"
+                    className="sn-btn-quiet"
+                    onClick={() => void handleQuickLogSession(t.id, t.quickLogTopic!, 30)}
+                  >
+                    +30m
+                  </button>
+                  {customQuickLogId === t.id ? (
+                    <form
+                      className="inline-flex items-center gap-1"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const val = Number(customQuickLogMins);
+                        if (Number.isFinite(val) && val >= 1) {
+                          void handleQuickLogSession(t.id, t.quickLogTopic!, val);
+                        }
+                      }}
+                    >
+                      <input
+                        type="number"
+                        min={1}
+                        max={1440}
+                        aria-label="Custom minutes"
+                        className="sn-input w-14 py-0.5 px-1.5 text-[11.5px] tabular-nums"
+                        value={customQuickLogMins}
+                        onChange={(e) => setCustomQuickLogMins(e.target.value)}
+                      />
+                      <button type="submit" className="sn-btn-quiet">
+                        Log
+                      </button>
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      className="sn-btn-quiet"
+                      onClick={() => {
+                        pauseToastDismiss(t.id);
+                        setCustomQuickLogId(t.id);
+                      }}
+                    >
+                      Custom
+                    </button>
+                  )}
+                </>
+              )}
               {t.undo && (
                 <button
                   type="button"
@@ -1074,9 +1233,12 @@ export function App() {
                 type="button"
                 className="sn-btn-quiet"
                 aria-label="Dismiss notification"
-                onClick={() => dismissToast(t.id)}
+                onClick={() => {
+                  if (customQuickLogId === t.id) setCustomQuickLogId(null);
+                  dismissToast(t.id);
+                }}
               >
-                &times;
+                {t.quickLogTopic ? "Dismiss" : "×"}
               </button>
             </div>
           </div>

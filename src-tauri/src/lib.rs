@@ -116,11 +116,19 @@ pub fn run() {
                     let run_gdrive =
                         cfg.gdrive_connected && backup_sync::gdrive_client_credentials().is_some();
                     if run_local || run_gdrive {
+                        let (themes, active) = match app_handle.path().app_config_dir() {
+                            Ok(cfg_dir) => {
+                                desktop::collect_themes_for_backup(&app_data_dir, &cfg_dir)
+                            }
+                            Err(_) => (None, None),
+                        };
                         let snap = {
                             db.lock().ok().and_then(|guard| {
-                                backup_sync::build_compressed_snapshot(
+                                backup_sync::build_compressed_snapshot_with_themes(
                                     guard.conn(),
                                     chrono::Utc::now(),
+                                    themes,
+                                    active,
                                 )
                                 .ok()
                             })
@@ -143,7 +151,7 @@ pub fn run() {
                             }
                             if run_gdrive {
                                 let dir_clone = app_data_dir.clone();
-                                let _ = tauri::async_runtime::block_on(async move {
+                                tauri::async_runtime::block_on(async move {
                                     let _ = tokio::time::timeout(
                                         std::time::Duration::from_secs(4),
                                         backup_sync::upload_snapshot_to_gdrive(

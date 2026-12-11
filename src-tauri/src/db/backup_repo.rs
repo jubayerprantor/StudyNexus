@@ -11,11 +11,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use studynexus_core::streak::{local_date_in_tz, parse_timezone};
 
+use crate::desktop::BackupCustomTheme;
+
 use super::models::{
-    RoadmapDetail, RoadmapListFilter, SessionRecord, SettingsRecord, SubjectRecord,
+    RoadmapDetail, RoadmapListFilter, SessionRecord, SettingsRecord, StreakPolicyRecord,
+    SubjectRecord,
 };
 use super::roadmap_repo::{get_roadmap, list_roadmaps};
-use super::settings_repo::get_settings;
+use super::settings_repo::{get_settings, list_streak_policy_records};
 use super::{
     from_sqlite_bool, new_id, normalize_curated_color, now_utc_rfc3339, to_sqlite_bool,
     validate_timer_style, CURATED_ROADMAP_COLORS, DEFAULT_ROADMAP_COLOR, DbError,
@@ -59,6 +62,12 @@ struct DesktopBackup {
     one_off_tasks: Vec<BackupOneOffTask>,
     calendar_sources: Vec<BackupCalendarSource>,
     freeze_events: Vec<BackupFreezeEvent>,
+    #[serde(default)]
+    streak_policy_history: Vec<StreakPolicyRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    custom_themes: Option<Vec<BackupCustomTheme>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    active_theme: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -126,6 +135,16 @@ struct BackupFreezeEvent {
 
 /// Exports the full local SQLite database into a portable JSON string.
 pub fn export_backup_json(conn: &Connection, now_utc: DateTime<Utc>) -> Result<String, DbError> {
+    export_backup_json_with_themes(conn, now_utc, None, None)
+}
+
+/// Exports the SQLite database plus optional custom `.sntheme` packs and `active_theme`.
+pub fn export_backup_json_with_themes(
+    conn: &Connection,
+    now_utc: DateTime<Utc>,
+    custom_themes: Option<Vec<BackupCustomTheme>>,
+    active_theme: Option<String>,
+) -> Result<String, DbError> {
     let settings = get_settings(conn)?;
 
     let mut subj_stmt = conn.prepare(
@@ -273,6 +292,8 @@ pub fn export_backup_json(conn: &Connection, now_utc: DateTime<Utc>) -> Result<S
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
+    let streak_policy_history = list_streak_policy_records(conn)?;
+
     let backup = DesktopBackup {
         version: DESKTOP_BACKUP_VERSION.to_string(),
         exported_at: now_utc.to_rfc3339(),
@@ -285,10 +306,21 @@ pub fn export_backup_json(conn: &Connection, now_utc: DateTime<Utc>) -> Result<S
         one_off_tasks,
         calendar_sources,
         freeze_events,
+        streak_policy_history,
+        custom_themes,
+        active_theme,
     };
 
     serde_json::to_string_pretty(&backup)
         .map_err(|e| DbError::Validation(format!("failed serializing backup: {e}")))
+}
+
+/// Extracts optional `custom_themes` and `active_theme` from a backup JSON string.
+pub fn extract_backup_themes(raw_json: &str) -> (Option<Vec<BackupCustomTheme>>, Option<String>) {
+    let Ok(parsed) = serde_json::from_str::<DesktopBackup>(raw_json) else {
+        return (None, None);
+    };
+    (parsed.custom_themes, parsed.active_theme)
 }
 
 /// Imports either a StudyNexus Desktop backup (`studynexus-desktop-1.0`) or a legacy
@@ -379,6 +411,7 @@ fn wipe_user_tables(tx: &Connection) -> Result<(), DbError> {
          DELETE FROM calendar_source;
          DELETE FROM session;
          DELETE FROM freeze_event;
+         DELETE FROM streak_policy_history;
          DELETE FROM resource;
          DELETE FROM topic;
          DELETE FROM milestone;
@@ -654,6 +687,38 @@ fn import_desktop_backup(
                 frz.updated_at,
             ],
         )?;
+    }
+
+    if backup.streak_policy_history.is_empty() {
+        tx.execute(
+            "INSERT OR IGNORE INTO streak_policy_history
+                (id, effective_from, streak_mode, min_daily_minutes, rest_weekdays_json, created_at)
+             VALUES ('baseline', '1970-01-01', 'standard', 15, '[]', '1970-01-01T00:00:00Z')",
+            [],
+        )?;
+    } else {
+        for pol in &backup.streak_policy_history {
+            let rest_json = serde_json::to_string(&pol.rest_weekdays)
+                .map_err(|e| DbError::Validation(format!("invalid rest_weekdays: {e}")))?;
+            let min_mins = pol.min_daily_minutes.max(10);
+            let mode = match pol.streak_mode.as_str() {
+                "standard" | "strict" | "flexible" => pol.streak_mode.as_str(),
+                _ => "standard",
+            };
+            tx.execute(
+                "INSERT OR IGNORE INTO streak_policy_history
+                    (id, effective_from, streak_mode, min_daily_minutes, rest_weekdays_json, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    pol.id,
+                    pol.effective_from,
+                    mode,
+                    min_mins,
+                    rest_json,
+                    pol.created_at,
+                ],
+            )?;
+        }
     }
 
     tx.commit()?;

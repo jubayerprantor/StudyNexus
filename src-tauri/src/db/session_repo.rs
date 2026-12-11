@@ -5,15 +5,14 @@ use std::collections::HashMap;
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use rusqlite::{params, types::Value, Connection, OptionalExtension, Row};
 use studynexus_core::streak::{
-    derive_stats, local_date_in_tz, parse_timezone, plan_freeze_for_new_session, FreezeEventRecord,
-    SessionDayRecord,
+    derive_stats_with_policy, local_date_in_tz, parse_timezone, SessionDayRecord,
 };
 
 use super::models::{
     AnalyticsOverview, HeatmapDay, LogSessionInput, OverallStats, RoadmapAnalyticsRow,
     SessionFilter, SessionRecord,
 };
-use super::settings_repo::get_settings;
+use super::settings_repo::{get_settings, list_streak_policy_entries};
 use super::{
     new_id, now_utc_rfc3339, promote_roadmap_if_inactive, validate_timer_style, DbError,
 };
@@ -64,7 +63,6 @@ pub fn log_session(
     let occurred_at = input.occurred_at.unwrap_or_else(Utc::now);
     let local_date = local_date_in_tz(occurred_at, tz);
     let local_date_str = local_date.format("%Y-%m-%d").to_string();
-    let month_prefix = format!("{:04}-{:02}", local_date.year(), local_date.month());
     let created_at = occurred_at.to_rfc3339();
     let now = now_utc_rfc3339();
 
@@ -101,51 +99,6 @@ pub fn log_session(
         if topic_exists.is_none() {
             return Err(DbError::NotFound(format!("topic '{topic_id}'")));
         }
-    }
-
-    let last_date_str: Option<String> = tx
-        .query_row("SELECT MAX(local_date) FROM session", [], |r| r.get(0))?;
-    let last_session_date = last_date_str
-        .as_deref()
-        .map(parse_iso_date)
-        .transpose()?;
-
-    let mut freeze_stmt = tx.prepare(
-        "SELECT used_for_date, freezes_used FROM freeze_event WHERE substr(used_for_date, 1, 7) = ?1",
-    )?;
-    let month_freezes: Vec<FreezeEventRecord> = freeze_stmt
-        .query_map(params![month_prefix], |r| {
-            let date_str: String = r.get(0)?;
-            let freezes_used: u32 = r.get(1)?;
-            Ok((date_str, freezes_used))
-        })?
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .map(|(date_str, freezes_used)| {
-            Ok(FreezeEventRecord {
-                used_for_date: parse_iso_date(&date_str)?,
-                freezes_used,
-            })
-        })
-        .collect::<Result<Vec<_>, DbError>>()?;
-    drop(freeze_stmt);
-
-    if let Some(freeze_ev) = plan_freeze_for_new_session(
-        last_session_date,
-        &month_freezes,
-        local_date,
-        settings.auto_consume_freeze,
-    ) {
-        tx.execute(
-            "INSERT INTO freeze_event (id, used_for_date, freezes_used, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?4)",
-            params![
-                new_id(),
-                freeze_ev.used_for_date.format("%Y-%m-%d").to_string(),
-                freeze_ev.freezes_used,
-                now
-            ],
-        )?;
     }
 
     let id = new_id();
@@ -240,33 +193,22 @@ pub fn list_sessions(
     Ok(rows)
 }
 
-/// Deletes a session and removes any orphaned `freeze_event` on that date if no sessions remain.
+/// Deletes a session. Freezes are derived deterministically from session history.
 pub fn delete_session(conn: &mut Connection, session_id: &str) -> Result<(), DbError> {
     let tx = conn.transaction()?;
 
-    let local_date: String = tx
+    let exists: Option<String> = tx
         .query_row(
-            "SELECT local_date FROM session WHERE id = ?1",
+            "SELECT id FROM session WHERE id = ?1",
             params![session_id],
             |r| r.get(0),
         )
-        .optional()?
-        .ok_or_else(|| DbError::NotFound(format!("session '{session_id}'")))?;
-
-    tx.execute("DELETE FROM session WHERE id = ?1", params![session_id])?;
-
-    let remaining_on_day: i64 = tx.query_row(
-        "SELECT COUNT(*) FROM session WHERE local_date = ?1",
-        params![local_date],
-        |r| r.get(0),
-    )?;
-    if remaining_on_day == 0 {
-        tx.execute(
-            "DELETE FROM freeze_event WHERE used_for_date = ?1",
-            params![local_date],
-        )?;
+        .optional()?;
+    if exists.is_none() {
+        return Err(DbError::NotFound(format!("session '{session_id}'")));
     }
 
+    tx.execute("DELETE FROM session WHERE id = ?1", params![session_id])?;
     tx.commit()?;
     Ok(())
 }
@@ -294,22 +236,8 @@ pub fn get_stats(conn: &Connection, now_utc: DateTime<Utc>) -> Result<OverallSta
         })
         .collect::<Result<Vec<_>, DbError>>()?;
 
-    let mut freeze_stmt =
-        conn.prepare("SELECT used_for_date, freezes_used FROM freeze_event")?;
-    let freeze_rows = freeze_stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?)))?
-        .collect::<Result<Vec<_>, _>>()?;
-    let freezes: Vec<FreezeEventRecord> = freeze_rows
-        .into_iter()
-        .map(|(date_str, freezes_used)| {
-            Ok(FreezeEventRecord {
-                used_for_date: parse_iso_date(&date_str)?,
-                freezes_used,
-            })
-        })
-        .collect::<Result<Vec<_>, DbError>>()?;
-
-    let derived = derive_stats(&sessions, &freezes, today, settings.auto_consume_freeze);
+    let policies = list_streak_policy_entries(conn)?;
+    let derived = derive_stats_with_policy(&sessions, &policies, today);
 
     let today_minutes: u64 = conn.query_row(
         "SELECT COALESCE(SUM(duration_minutes), 0) FROM session WHERE local_date = ?1",
@@ -342,6 +270,12 @@ pub fn get_stats(conn: &Connection, now_utc: DateTime<Utc>) -> Result<OverallSta
         display_streak: derived.display_streak,
         longest_streak: derived.longest_streak,
         freezes_remaining_in_month: derived.freezes_remaining_in_month,
+        freezes_banked: derived.freezes_banked,
+        max_freezes: derived.max_freezes,
+        days_until_next_freeze: derived.days_until_next_freeze,
+        today_qualified: derived.today_qualified,
+        min_daily_minutes: derived.min_daily_minutes,
+        consistency_30d_pct: derived.consistency_30d_pct,
         last_session_date: derived
             .last_session_date
             .map(|d| d.format("%Y-%m-%d").to_string()),

@@ -278,10 +278,18 @@ impl TimerService {
                 if (run_local || run_gdrive)
                     && cfg.last_daily_auto_sync_date.as_deref() != Some(session.local_date.as_str())
                 {
+                    let (themes, active) = match app.path().app_config_dir() {
+                        Ok(cfg_dir) => {
+                            crate::desktop::collect_themes_for_backup(&app_data_dir, &cfg_dir)
+                        }
+                        Err(_) => (None, None),
+                    };
                     let snap = db.lock().ok().and_then(|guard| {
-                        crate::backup_sync::build_compressed_snapshot(
+                        crate::backup_sync::build_compressed_snapshot_with_themes(
                             guard.conn(),
                             chrono::Utc::now(),
+                            themes,
+                            active,
                         )
                         .ok()
                     });

@@ -163,7 +163,8 @@ fn timer_checkpoint_handles_60s_plus_session_recovery_and_logs_on_stop() {
 
     let stats = call("get_stats", json!({}));
     assert_eq!(stats["totalMinutes"], 2);
-    assert_eq!(stats["displayStreak"], 1);
+    assert_eq!(stats["displayStreak"], 0);
+    assert_eq!(stats["todayQualified"], false);
 
     let app_state = webview.state::<AppState>();
     let guard = app_state.lock_db().unwrap();

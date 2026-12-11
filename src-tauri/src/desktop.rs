@@ -245,6 +245,24 @@ pub struct StoredDesktopPrefs {
     pub zoom_factor: f64,
     #[serde(default = "default_active_theme")]
     pub active_theme: String,
+    #[serde(default = "default_sync_themes")]
+    pub sync_themes: bool,
+    #[serde(default = "default_dark_theme_id")]
+    pub default_dark_theme: String,
+    #[serde(default = "default_light_theme_id")]
+    pub default_light_theme: String,
+}
+
+fn default_sync_themes() -> bool {
+    true
+}
+
+fn default_dark_theme_id() -> String {
+    "dark".to_string()
+}
+
+fn default_light_theme_id() -> String {
+    "light".to_string()
 }
 
 impl Default for StoredDesktopPrefs {
@@ -254,6 +272,9 @@ impl Default for StoredDesktopPrefs {
             widget_shortcut: default_widget_shortcut(),
             zoom_factor: default_zoom_factor(),
             active_theme: default_active_theme(),
+            sync_themes: true,
+            default_dark_theme: default_dark_theme_id(),
+            default_light_theme: default_light_theme_id(),
         }
     }
 }
@@ -266,6 +287,9 @@ pub struct DesktopPrefs {
     pub widget_shortcut: String,
     pub zoom_factor: f64,
     pub active_theme: String,
+    pub sync_themes: bool,
+    pub default_dark_theme: String,
+    pub default_light_theme: String,
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -276,7 +300,19 @@ pub struct UpdateDesktopPrefsInput {
     pub widget_shortcut: Option<String>,
     pub zoom_factor: Option<f64>,
     pub active_theme: Option<String>,
+    pub sync_themes: Option<bool>,
+    pub default_dark_theme: Option<String>,
+    pub default_light_theme: Option<String>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupCustomTheme {
+    pub filename: String,
+    pub content: String,
+}
+
+pub const MAX_SNTHEME_BYTES: usize = 100 * 1024;
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -474,7 +510,7 @@ pub fn list_installed_themes(app_config_dir: &std::path::Path) -> Vec<InstalledT
             swatches: schema.swatches,
         });
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.sort_by_key(|a| a.name.to_lowercase());
     out
 }
 
@@ -589,6 +625,112 @@ pub fn save_stored_prefs(
     let path = app_data_dir.join("desktop_prefs.json");
     let json = serde_json::to_string_pretty(prefs).map_err(|e| e.to_string())?;
     std::fs::write(&path, json).map_err(|e| e.to_string())
+}
+
+fn is_safe_sntheme_filename(name: &str) -> bool {
+    if name.is_empty()
+        || !name.ends_with(".sntheme")
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains("..")
+    {
+        return false;
+    }
+    std::path::Path::new(name)
+        .file_name()
+        .and_then(|s| s.to_str())
+        == Some(name)
+}
+
+/// Collects valid `.sntheme` files (`<= 100 KB`) and `active_theme` when `sync_themes` is enabled.
+pub fn collect_themes_for_backup(
+    app_data_dir: &std::path::Path,
+    app_config_dir: &std::path::Path,
+) -> (Option<Vec<BackupCustomTheme>>, Option<String>) {
+    let prefs = load_stored_prefs(app_data_dir);
+    if !prefs.sync_themes {
+        return (None, None);
+    }
+
+    let dir = themes_dir(app_config_dir);
+    let mut themes = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(filename) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !is_safe_sntheme_filename(filename) {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.len() > MAX_SNTHEME_BYTES as u64 {
+                continue;
+            }
+            let Ok(content) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            if content.len() > MAX_SNTHEME_BYTES || parse_and_validate_sntheme(&content).is_err() {
+                continue;
+            }
+            themes.push(BackupCustomTheme {
+                filename: filename.to_string(),
+                content,
+            });
+        }
+    }
+    themes.sort_by(|a, b| a.filename.cmp(&b.filename));
+    (Some(themes), Some(prefs.active_theme))
+}
+
+/// Restores backed-up `.sntheme` files (merging without wiping existing local themes) and
+/// `active_theme` into `desktop_prefs.json` when `sync_themes` is enabled on this machine.
+/// Returns `Ok(Some(active_theme))` if `active_theme` was updated.
+pub fn restore_themes_from_backup(
+    app_data_dir: &std::path::Path,
+    app_config_dir: &std::path::Path,
+    custom_themes: Option<&[BackupCustomTheme]>,
+    active_theme: Option<&str>,
+) -> Result<Option<String>, String> {
+    let mut prefs = load_stored_prefs(app_data_dir);
+    if !prefs.sync_themes {
+        return Ok(None);
+    }
+
+    if let Some(themes) = custom_themes {
+        let dir = themes_dir(app_config_dir);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        for theme in themes {
+            if !is_safe_sntheme_filename(&theme.filename) {
+                continue;
+            }
+            if theme.content.len() > MAX_SNTHEME_BYTES {
+                continue;
+            }
+            if parse_and_validate_sntheme(&theme.content).is_err() {
+                continue;
+            }
+            let target = dir.join(&theme.filename);
+            std::fs::write(&target, &theme.content).map_err(|e| e.to_string())?;
+        }
+    }
+
+    let mut restored_active = None;
+    if let Some(theme_id) = active_theme {
+        let trimmed = theme_id.trim();
+        if !trimmed.is_empty() && trimmed != prefs.active_theme {
+            prefs.active_theme = trimmed.to_string();
+            save_stored_prefs(app_data_dir, &prefs)?;
+            restored_active = Some(trimmed.to_string());
+        }
+    }
+
+    Ok(restored_active)
 }
 
 pub fn collect_diagnostics(app_data_dir: &std::path::Path) -> DiagnosticsInfo {

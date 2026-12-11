@@ -5,7 +5,7 @@ use tempfile::tempdir;
 #[test]
 fn in_memory_database_initializes_schema_and_default_settings() {
     let db = Database::open_in_memory().expect("in-memory init");
-    assert_eq!(db.schema_version().unwrap(), 5);
+    assert_eq!(db.schema_version().unwrap(), 6);
 
     let fk_enabled: i64 = db
         .conn()
@@ -50,6 +50,7 @@ fn in_memory_database_initializes_schema_and_default_settings() {
             "schedule_completion",
             "session",
             "settings",
+            "streak_policy_history",
             "subject",
             "timer_checkpoint",
             "topic",
@@ -67,7 +68,7 @@ fn fresh_file_install_creates_parents_enables_wal_and_is_idempotent() {
 
     {
         let db = Database::open_at(&db_path, &backup_dir).expect("fresh file install");
-        assert_eq!(db.schema_version().unwrap(), 5);
+        assert_eq!(db.schema_version().unwrap(), 6);
         let journal: String = db
             .conn()
             .query_row("PRAGMA journal_mode", [], |r| r.get(0))
@@ -77,7 +78,7 @@ fn fresh_file_install_creates_parents_enables_wal_and_is_idempotent() {
 
     // Reopening with no pending migrations should not create unnecessary backups.
     let db2 = Database::open_at(&db_path, &backup_dir).expect("reopen");
-    assert_eq!(db2.schema_version().unwrap(), 5);
+    assert_eq!(db2.schema_version().unwrap(), 6);
     assert!(!backup_dir.exists());
 }
 
@@ -97,32 +98,33 @@ fn upgrade_migration_backs_up_database_file_before_applying_sql() {
             .unwrap();
     }
 
-    let v1_to_v6 = [
+    let v1_to_v7 = [
         studynexus_desktop_lib::db::migrations::MIGRATIONS[0],
         studynexus_desktop_lib::db::migrations::MIGRATIONS[1],
         studynexus_desktop_lib::db::migrations::MIGRATIONS[2],
         studynexus_desktop_lib::db::migrations::MIGRATIONS[3],
         studynexus_desktop_lib::db::migrations::MIGRATIONS[4],
+        studynexus_desktop_lib::db::migrations::MIGRATIONS[5],
         Migration {
-            version: 6,
-            name: "0006_test_upgrade",
+            version: 7,
+            name: "0007_test_upgrade",
             sql: "ALTER TABLE subject ADD COLUMN notes TEXT;",
         },
     ];
 
     let (upgraded, backup_path) =
-        Database::open_at_with_migrations(&db_path, &backup_dir, &v1_to_v6).unwrap();
-    assert_eq!(upgraded.schema_version().unwrap(), 6);
+        Database::open_at_with_migrations(&db_path, &backup_dir, &v1_to_v7).unwrap();
+    assert_eq!(upgraded.schema_version().unwrap(), 7);
 
     let backup_path = backup_path.expect("pre-migration backup must be created");
     assert!(backup_path.exists());
 
-    // Backup holds the pre-migration v5 schema and data.
+    // Backup holds the pre-migration v6 schema and data.
     let backup_conn = rusqlite::Connection::open(&backup_path).unwrap();
     let backup_version: u32 = backup_conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(backup_version, 5);
+    assert_eq!(backup_version, 6);
     let subject_name: String = backup_conn
         .query_row("SELECT name FROM subject WHERE id='sub1'", [], |r| r.get(0))
         .unwrap();
@@ -415,4 +417,142 @@ fn topic_notes_and_resources_persist_and_roundtrip_in_backup() {
     );
     assert_eq!(restored_topic.resources.len(), 1);
     assert_eq!(restored_topic.resources[0].title, "MIT 18.06 Lecture");
+}
+
+#[test]
+fn theme_sync_export_restore_and_security() {
+    use chrono::Utc;
+    use std::fs;
+    use studynexus_desktop_lib::db::backup_repo::{
+        export_backup_json_with_themes, extract_backup_themes, import_backup_json, ImportMode,
+    };
+    use studynexus_desktop_lib::desktop::{
+        collect_themes_for_backup, install_custom_theme, list_installed_themes, load_stored_prefs,
+        restore_themes_from_backup, save_stored_prefs, themes_dir, BackupCustomTheme,
+        StoredDesktopPrefs,
+    };
+
+    let data_dir = tempdir().unwrap();
+    let cfg_dir = tempdir().unwrap();
+
+    // Install one theme and set it active with sync_themes = true.
+    let valid_json = r##"{"name":"Nord Slate","author":"Tester","base":"dark","colors":{"--accent":"#88C0D0"},"swatches":{"--swatch-1":"#5E81AC"}}"##;
+    install_custom_theme(cfg_dir.path(), "nord-slate.sntheme", valid_json).unwrap();
+    save_stored_prefs(
+        data_dir.path(),
+        &StoredDesktopPrefs {
+            active_theme: "custom:nord-slate.sntheme".to_string(),
+            sync_themes: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    // Oversized (>100 KB) theme file should be skipped on export.
+    let big_file = themes_dir(cfg_dir.path()).join("too-big.sntheme");
+    fs::write(&big_file, "a".repeat(110 * 1024)).unwrap();
+
+    let (themes, active) = collect_themes_for_backup(data_dir.path(), cfg_dir.path());
+    let themes_vec = themes.expect("sync_themes=true collects themes");
+    assert_eq!(themes_vec.len(), 1);
+    assert_eq!(themes_vec[0].filename, "nord-slate.sntheme");
+    assert_eq!(active.as_deref(), Some("custom:nord-slate.sntheme"));
+
+    let db = Database::open_in_memory().unwrap();
+    let exported = export_backup_json_with_themes(db.conn(), Utc::now(), Some(themes_vec), active)
+        .unwrap();
+    let (ext_themes, ext_active) = extract_backup_themes(&exported);
+    assert_eq!(ext_themes.as_ref().unwrap().len(), 1);
+    assert_eq!(ext_active.as_deref(), Some("custom:nord-slate.sntheme"));
+
+    // Receiving machine with sync_themes = false ignores theme payload.
+    let rx_data_off = tempdir().unwrap();
+    let rx_cfg_off = tempdir().unwrap();
+    save_stored_prefs(
+        rx_data_off.path(),
+        &StoredDesktopPrefs {
+            active_theme: "dark".to_string(),
+            sync_themes: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let restored_off = restore_themes_from_backup(
+        rx_data_off.path(),
+        rx_cfg_off.path(),
+        ext_themes.as_deref(),
+        ext_active.as_deref(),
+    )
+    .unwrap();
+    assert!(restored_off.is_none());
+    assert!(list_installed_themes(rx_cfg_off.path()).is_empty());
+    assert_eq!(load_stored_prefs(rx_data_off.path()).active_theme, "dark");
+
+    // Receiving machine with sync_themes = true merges without wiping existing local themes
+    // and rejects path-traversal or invalid filenames.
+    let rx_data_on = tempdir().unwrap();
+    let rx_cfg_on = tempdir().unwrap();
+    install_custom_theme(
+        rx_cfg_on.path(),
+        "local-existing.sntheme",
+        r##"{"name":"Local Existing","base":"light","colors":{"--accent":"#2D6A4F"}}"##,
+    )
+    .unwrap();
+    let malicious_themes = vec![
+        BackupCustomTheme {
+            filename: "../evil.sntheme".to_string(),
+            content: valid_json.to_string(),
+        },
+        BackupCustomTheme {
+            filename: "not-a-theme.txt".to_string(),
+            content: valid_json.to_string(),
+        },
+        ext_themes.as_ref().unwrap()[0].clone(),
+    ];
+    let restored_on = restore_themes_from_backup(
+        rx_data_on.path(),
+        rx_cfg_on.path(),
+        Some(&malicious_themes),
+        ext_active.as_deref(),
+    )
+    .unwrap();
+    assert_eq!(restored_on.as_deref(), Some("custom:nord-slate.sntheme"));
+    let installed_list = list_installed_themes(rx_cfg_on.path());
+    assert_eq!(installed_list.len(), 2);
+    assert!(!rx_cfg_on.path().join("evil.sntheme").exists());
+
+    // Legacy backup without customThemes / activeTheme / streakPolicyHistory imports cleanly.
+    let mut db2 = Database::open_in_memory().unwrap();
+    let plain_backup = studynexus_desktop_lib::db::backup_repo::export_backup_json(db.conn(), Utc::now()).unwrap();
+    let (plain_themes, plain_active) = extract_backup_themes(&plain_backup);
+    assert!(plain_themes.is_none());
+    assert!(plain_active.is_none());
+    import_backup_json(db2.conn_mut(), &plain_backup, ImportMode::Replace, Utc::now()).unwrap();
+
+    // Corrupted JSON in Replace mode must fail without wiping existing rows.
+    let before_count: i64 = db
+        .conn()
+        .query_row("SELECT COUNT(*) FROM settings", [], |r| r.get(0))
+        .unwrap();
+    let mut db_atomic = Database::open_in_memory().unwrap();
+    db_atomic
+        .conn()
+        .execute(
+            "INSERT INTO subject (id, name, created_at, updated_at) VALUES ('s1', 'KeepMe', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+    let err = import_backup_json(
+        db_atomic.conn_mut(),
+        "{not valid json",
+        ImportMode::Replace,
+        Utc::now(),
+    );
+    assert!(err.is_err());
+    assert_eq!(before_count, 1);
+    let kept: i64 = db_atomic
+        .conn()
+        .query_row("SELECT COUNT(*) FROM subject WHERE id = 's1'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(kept, 1);
 }

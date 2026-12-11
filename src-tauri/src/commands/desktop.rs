@@ -28,6 +28,9 @@ pub fn get_desktop_prefs<R: Runtime>(app: AppHandle<R>) -> Result<DesktopPrefs, 
         widget_shortcut: stored.widget_shortcut,
         zoom_factor: desktop::clamp_zoom_factor(stored.zoom_factor),
         active_theme: stored.active_theme,
+        sync_themes: stored.sync_themes,
+        default_dark_theme: stored.default_dark_theme,
+        default_light_theme: stored.default_light_theme,
     })
 }
 
@@ -70,6 +73,24 @@ pub fn update_desktop_prefs<R: Runtime>(
         }
     }
 
+    if let Some(sync_themes) = input.sync_themes {
+        stored.sync_themes = sync_themes;
+    }
+
+    if let Some(dark_id) = input.default_dark_theme {
+        let trimmed = dark_id.trim();
+        if !trimmed.is_empty() {
+            stored.default_dark_theme = trimmed.to_string();
+        }
+    }
+
+    if let Some(light_id) = input.default_light_theme {
+        let trimmed = light_id.trim();
+        if !trimmed.is_empty() {
+            stored.default_light_theme = trimmed.to_string();
+        }
+    }
+
     desktop::save_stored_prefs(&app_data_dir, &stored).map_err(err_internal)?;
 
     let launch_at_startup = app.autolaunch().is_enabled().unwrap_or(false);
@@ -79,6 +100,9 @@ pub fn update_desktop_prefs<R: Runtime>(
         widget_shortcut: stored.widget_shortcut,
         zoom_factor: stored.zoom_factor,
         active_theme: stored.active_theme,
+        sync_themes: stored.sync_themes,
+        default_dark_theme: stored.default_dark_theme,
+        default_light_theme: stored.default_light_theme,
     };
     let _ = app.emit("desktop-prefs:changed", &out);
     Ok(out)
@@ -105,6 +129,11 @@ pub fn install_custom_theme<R: Runtime>(
 
     let mut stored = desktop::load_stored_prefs(&app_data_dir);
     stored.active_theme = installed.id.clone();
+    if installed.base == "light" {
+        stored.default_light_theme = installed.id.clone();
+    } else {
+        stored.default_dark_theme = installed.id.clone();
+    }
     desktop::save_stored_prefs(&app_data_dir, &stored).map_err(err_internal)?;
 
     let out = DesktopPrefs {
@@ -113,6 +142,9 @@ pub fn install_custom_theme<R: Runtime>(
         widget_shortcut: stored.widget_shortcut,
         zoom_factor: desktop::clamp_zoom_factor(stored.zoom_factor),
         active_theme: stored.active_theme,
+        sync_themes: stored.sync_themes,
+        default_dark_theme: stored.default_dark_theme,
+        default_light_theme: stored.default_light_theme,
     };
     let _ = app.emit("desktop-prefs:changed", &out);
     let _ = app.emit("themes:changed", ());

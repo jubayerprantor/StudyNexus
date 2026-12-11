@@ -15,6 +15,15 @@ function openLink(url: string) {
   }
 }
 
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function renderKatexHtml(tex: string, displayMode: boolean): string {
   try {
     return katex.renderToString(tex.trim(), {
@@ -23,7 +32,7 @@ function renderKatexHtml(tex: string, displayMode: boolean): string {
       strict: "ignore",
     });
   } catch {
-    return tex;
+    return escapeHtml(tex);
   }
 }
 

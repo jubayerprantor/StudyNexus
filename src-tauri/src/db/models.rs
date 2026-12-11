@@ -82,6 +82,35 @@ pub struct UpdateSettingsInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct StreakPolicyRecord {
+    pub id: String,
+    pub effective_from: String,
+    pub streak_mode: String,
+    pub min_daily_minutes: u32,
+    pub rest_weekdays: Vec<u32>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreakPolicyState {
+    pub streak_mode: String,
+    pub min_daily_minutes: u32,
+    pub rest_weekdays: Vec<u32>,
+    pub effective_from: String,
+    pub pending_policy: Option<StreakPolicyRecord>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateStreakPolicyInput {
+    pub streak_mode: Option<String>,
+    pub min_daily_minutes: Option<u32>,
+    pub rest_weekdays: Option<Vec<u32>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct QuoteOutput {
     pub text: String,
     pub author: String,
@@ -348,6 +377,12 @@ pub struct OverallStats {
     pub display_streak: u32,
     pub longest_streak: u32,
     pub freezes_remaining_in_month: u32,
+    pub freezes_banked: u32,
+    pub max_freezes: u32,
+    pub days_until_next_freeze: u32,
+    pub today_qualified: bool,
+    pub min_daily_minutes: u32,
+    pub consistency_30d_pct: u32,
     pub last_session_date: Option<String>,
     pub all_time_completed_topics: i64,
     pub all_time_completed_milestones: i64,
@@ -481,6 +516,7 @@ pub struct NextUpTopicItem {
 #[serde(tag = "itemType", rename_all = "camelCase")]
 pub enum NextUpEntry {
     Schedule(NextUpScheduleItem),
+    Ics(TimetableIcsItem),
     OneOff(NextUpOneOffItem),
     Topic(NextUpTopicItem),
 }

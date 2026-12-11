@@ -11,6 +11,7 @@ use super::models::{
     TodayOverview, WeekDaySummary, WeekSegment,
 };
 use super::settings_repo::get_settings;
+use super::timetable_repo::expand_active_ics_for_range;
 use super::{new_id, now_utc_rfc3339, DbError};
 
 const WEEKDAY_LABELS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -172,10 +173,35 @@ pub fn get_today_overview(
         }
     }
 
-    let mut next_up: Vec<NextUpEntry> = Vec::new();
+    let mut class_entries: Vec<NextUpEntry> = Vec::new();
     for s in schedules {
-        next_up.push(NextUpEntry::Schedule(s));
+        class_entries.push(NextUpEntry::Schedule(s));
     }
+    let mut ics_by_date = expand_active_ics_for_range(conn, today, today, tz)?;
+    if let Some(today_ics) = ics_by_date.remove(&today_str) {
+        for ev in today_ics {
+            class_entries.push(NextUpEntry::Ics(ev));
+        }
+    }
+    class_entries.sort_by(|a, b| {
+        let key = |entry: &NextUpEntry| match entry {
+            NextUpEntry::Ics(ev) => (
+                if ev.is_all_day { 0_u8 } else { 1_u8 },
+                ev.start_time.clone(),
+                ev.title.clone(),
+            ),
+            NextUpEntry::Schedule(sc) => (1_u8, sc.start_time.clone(), sc.title.clone()),
+            NextUpEntry::OneOff(o) => (
+                2_u8,
+                o.time.clone().unwrap_or_default(),
+                o.title.clone(),
+            ),
+            NextUpEntry::Topic(t) => (3_u8, String::new(), t.title.clone()),
+        };
+        key(a).cmp(&key(b))
+    });
+
+    let mut next_up: Vec<NextUpEntry> = class_entries;
     for o in one_offs {
         next_up.push(NextUpEntry::OneOff(o));
     }
