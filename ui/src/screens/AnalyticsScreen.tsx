@@ -645,103 +645,105 @@ export function AnalyticsScreen({
             </div>
           )}
 
-          {tab === "roadmaps" && (
-            <div className="sn-card overflow-hidden">
-              {data.roadmapBreakdown.length === 0 ? (
-                <p className="p-4 text-[0.875rem] text-[var(--muted)]">
-                  No active roadmaps yet.
-                </p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="sn-data-table">
-                    <thead>
-                      <tr>
-                        <th>Roadmap</th>
-                        <th>Progress</th>
-                        <th>Duration</th>
-                        <th>Topics</th>
-                        <th>Velocity / Est.</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.roadmapBreakdown.map((row) => {
-                        const pct =
-                          row.totalTopics > 0
-                            ? Math.round((row.completedTopics / row.totalTopics) * 100)
-                            : 0;
-                        const remaining = Math.max(0, row.totalTopics - row.completedTopics);
-                        const estText =
-                          remaining === 0 && row.totalTopics > 0
-                            ? "Completed"
-                            : `${row.paceLabel} · ${remaining} left`;
-                        return (
-                          <tr key={row.roadmapId ?? "personal"}>
-                            <td>
-                              {row.roadmapId ? (
-                                <button
-                                  type="button"
-                                  className="sn-btn-quiet px-0 text-[var(--ink)] font-medium gap-2"
-                                  onClick={() => onOpenRoadmap(row.roadmapId!)}
-                                >
-                                  <span
-                                    className="sn-swatch-dot"
-                                    style={{ backgroundColor: row.color ?? "var(--ink)" }}
-                                    aria-hidden="true"
-                                  />
-                                  <span>{row.name}</span>
-                                </button>
-                              ) : (
-                                <span className="inline-flex items-center gap-2 font-medium">
-                                  <span
-                                    className="sn-swatch-dot bg-[var(--muted)]"
-                                    aria-hidden="true"
-                                  />
-                                  <span>{row.name}</span>
-                                </span>
-                              )}
-                            </td>
-                            <td className="w-44">
-                              <div className="flex items-center gap-2">
-                                <div className="sn-meter flex-1">
-                                  <div
-                                    className="sn-meter-fill"
-                                    style={{
-                                      width: `${pct}%`,
-                                      backgroundColor: row.color ?? "var(--accent)",
-                                    }}
-                                  />
-                                </div>
-                                <span className="font-mono text-[11px] tabular-nums w-8 text-right">
-                                  {pct}%
-                                </span>
-                              </div>
-                            </td>
-                            <td className="font-mono text-xs tabular-nums">
-                              {(row.totalMinutes / 60).toFixed(1)}h
-                            </td>
-                            <td className="font-mono text-xs tabular-nums">
-                              {row.totalTopics > 0
-                                ? `${row.completedTopics}/${row.totalTopics}`
-                                : "—"}
-                            </td>
-                            <td
-                              className={`text-xs ${
-                                row.paceLabel === "Behind pace"
-                                  ? "text-[var(--amber)] font-medium"
-                                  : "text-[var(--muted)]"
-                              }`}
-                            >
-                              {estText}
-                            </td>
+          {tab === "roadmaps" && (() => {
+            const roadmapRows = data.roadmapBreakdown.filter((r) => r.roadmapId !== null);
+            const personalRow = data.roadmapBreakdown.find((r) => r.roadmapId === null);
+            return (
+              <div className="space-y-3">
+                <div className="sn-card overflow-hidden">
+                  {roadmapRows.length === 0 ? (
+                    <p className="p-4 text-[0.875rem] text-[var(--muted)]">
+                      No active roadmaps yet.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="sn-data-table">
+                        <thead>
+                          <tr>
+                            <th>Roadmap</th>
+                            <th>Progress</th>
+                            <th>Duration</th>
+                            <th>Topics</th>
+                            <th>Velocity / Est.</th>
                           </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                        </thead>
+                        <tbody>
+                          {roadmapRows.map((row) => {
+                            const pct =
+                              row.totalTopics > 0
+                                ? Math.round((row.completedTopics / row.totalTopics) * 100)
+                                : 0;
+                            const remaining = Math.max(0, row.totalTopics - row.completedTopics);
+                            const estText =
+                              remaining === 0 && row.totalTopics > 0
+                                ? "Completed"
+                                : `${row.paceLabel} · ${remaining} left`;
+                            return (
+                              <tr key={row.roadmapId ?? row.name}>
+                                <td>
+                                  <button
+                                    type="button"
+                                    className="sn-btn-quiet px-0 text-[var(--ink)] font-medium gap-2"
+                                    onClick={() => onOpenRoadmap(row.roadmapId!)}
+                                  >
+                                    <span
+                                      className="sn-swatch-dot"
+                                      style={{ backgroundColor: row.color ?? "var(--ink)" }}
+                                      aria-hidden="true"
+                                    />
+                                    <span>{row.name}</span>
+                                  </button>
+                                </td>
+                                <td className="w-44">
+                                  <div className="flex items-center gap-2">
+                                    <div className="sn-meter flex-1">
+                                      <div
+                                        className="sn-meter-fill"
+                                        style={{
+                                          width: `${pct}%`,
+                                          backgroundColor: row.color ?? "var(--accent)",
+                                        }}
+                                      />
+                                    </div>
+                                    <span className="font-mono text-[11px] tabular-nums w-8 text-right">
+                                      {pct}%
+                                    </span>
+                                  </div>
+                                </td>
+                                <td className="font-mono text-xs tabular-nums">
+                                  {(row.totalMinutes / 60).toFixed(1)}h
+                                </td>
+                                <td className="font-mono text-xs tabular-nums">
+                                  {row.totalTopics > 0
+                                    ? `${row.completedTopics}/${row.totalTopics}`
+                                    : "—"}
+                                </td>
+                                <td
+                                  className={`text-xs ${
+                                    row.paceLabel === "Behind pace"
+                                      ? "text-[var(--amber)] font-medium"
+                                      : "text-[var(--muted)]"
+                                  }`}
+                                >
+                                  {estText}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-          )}
+                {personalRow && personalRow.sessionCount > 0 && (
+                  <p className="font-mono text-[11.5px] text-[var(--muted)] tabular-nums px-1">
+                    Personal / Unlinked: {(personalRow.totalMinutes / 60).toFixed(1)}h across{" "}
+                    {personalRow.sessionCount} session{personalRow.sessionCount === 1 ? "" : "s"}
+                  </p>
+                )}
+              </div>
+            );
+          })()}
         </div>
       )}
     </section>

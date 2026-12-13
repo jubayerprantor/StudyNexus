@@ -206,63 +206,73 @@ export function RoadmapDetailView({
     }
   };
 
-  const handleExportStudySheet = () => {
-    const lines: string[] = [];
-    lines.push(`# ${roadmap.name} — Study Sheet`);
-    if (roadmap.description?.trim()) {
-      lines.push("", roadmap.description.trim());
-    }
-    const padText = scratchpad.trim() || roadmap.scratchpad?.trim() || "";
-    if (padText) {
-      lines.push("", "## Scratchpad", "", padText);
-    }
-    for (const ms of milestones) {
-      lines.push("", `## Day ${ms.dayNumber}: ${ms.title}`);
-      if (ms.objective?.trim()) {
-        lines.push("", `> ${ms.objective.trim()}`);
+  const saveMarkdownContent = async (fileName: string, md: string, label: string) => {
+    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+      const savedPath = await api.saveMarkdownFile(fileName, md);
+      if (savedPath) {
+        onNotify(`Saved ${label} to ${savedPath}`);
       }
-      for (const topic of ms.topics) {
-        const mark = topic.done ? "[x]" : "[ ]";
-        lines.push("", `### ${mark} ${topic.title}`);
-        if (topic.notesMarkdown?.trim()) {
-          lines.push("", topic.notesMarkdown.trim());
-        }
-        if (topic.resources.length > 0) {
-          lines.push("", "**Resources:**");
-          for (const res of topic.resources) {
-            lines.push(`- [${res.title}](${res.url})`);
-          }
-        }
-      }
+      return;
     }
-    if (resources.length > 0) {
-      lines.push("", "## Roadmap Resources", "");
-      for (const r of resources) {
-        lines.push(`- [${r.title}](${r.url}) (${r.type})`);
-      }
-    }
-    const md = `${lines.join("\n")}\n`;
     const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${roadmap.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "roadmap"}-study-sheet.md`;
+    a.download = fileName;
     a.click();
     URL.revokeObjectURL(url);
-    onNotify(`Exported "${roadmap.name}" Study Sheet.`);
+    onNotify(`Exported ${label}.`);
+  };
+
+  const handleExportStudySheet = async () => {
+    try {
+      const lines: string[] = [];
+      lines.push(`# ${roadmap.name} — Study Sheet`);
+      if (roadmap.description?.trim()) {
+        lines.push("", roadmap.description.trim());
+      }
+      const padText = scratchpad.trim() || roadmap.scratchpad?.trim() || "";
+      if (padText) {
+        lines.push("", "## Scratchpad", "", padText);
+      }
+      for (const ms of milestones) {
+        lines.push("", `## Day ${ms.dayNumber}: ${ms.title}`);
+        if (ms.objective?.trim()) {
+          lines.push("", `> ${ms.objective.trim()}`);
+        }
+        for (const topic of ms.topics) {
+          const mark = topic.done ? "[x]" : "[ ]";
+          lines.push("", `### ${mark} ${topic.title}`);
+          if (topic.notesMarkdown?.trim()) {
+            lines.push("", topic.notesMarkdown.trim());
+          }
+          if (topic.resources.length > 0) {
+            lines.push("", "**Resources:**");
+            for (const res of topic.resources) {
+              lines.push(`- [${res.title}](${res.url})`);
+            }
+          }
+        }
+      }
+      if (resources.length > 0) {
+        lines.push("", "## Roadmap Resources", "");
+        for (const r of resources) {
+          lines.push(`- [${r.title}](${r.url}) (${r.type})`);
+        }
+      }
+      const md = `${lines.join("\n")}\n`;
+      const fileName = `${roadmap.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "roadmap"}-study-sheet.md`;
+      await saveMarkdownContent(fileName, md, `"${roadmap.name}" Study Sheet`);
+    } catch (err) {
+      onError(formatError(err));
+    }
   };
 
   const handleExportMarkdown = async () => {
     try {
       const md = await api.exportRoadmapMarkdown(roadmap.id);
-      const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${roadmap.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "roadmap"}.md`;
-      a.click();
-      URL.revokeObjectURL(url);
-      onNotify(`Exported "${roadmap.name}" as Markdown.`);
+      const fileName = `${roadmap.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "roadmap"}.md`;
+      await saveMarkdownContent(fileName, md, `"${roadmap.name}" Markdown`);
     } catch (err) {
       onError(formatError(err));
     }
@@ -661,7 +671,7 @@ export function RoadmapDetailView({
             <button
               type="button"
               className="sn-btn sn-btn-primary"
-              onClick={handleExportStudySheet}
+              onClick={() => void handleExportStudySheet()}
             >
               Export Study Sheet (.md)
             </button>

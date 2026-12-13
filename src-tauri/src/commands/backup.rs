@@ -87,6 +87,37 @@ pub fn export_roadmap_markdown(
 }
 
 #[tauri::command]
+pub async fn save_markdown_file(
+    default_name: String,
+    content: String,
+) -> Result<Option<String>, CommandError> {
+    let clean_name = default_name
+        .trim()
+        .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "-");
+    let file_name = if clean_name.is_empty() {
+        "export.md".to_string()
+    } else if clean_name.ends_with(".md") {
+        clean_name
+    } else {
+        format!("{clean_name}.md")
+    };
+
+    let picked = rfd::AsyncFileDialog::new()
+        .set_title("Save Markdown File")
+        .set_file_name(&file_name)
+        .add_filter("Markdown", &["md"])
+        .save_file()
+        .await;
+
+    let Some(handle) = picked else {
+        return Ok(None);
+    };
+    let path = handle.path().to_path_buf();
+    std::fs::write(&path, content.as_bytes()).map_err(err_internal)?;
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
 pub fn get_backup_sync_status<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<BackupSyncStatus, CommandError> {

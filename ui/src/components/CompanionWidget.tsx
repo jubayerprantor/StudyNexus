@@ -22,6 +22,7 @@ interface CompanionWidgetProps {
   onToggleOneOff: (taskId: string, done: boolean) => void;
   onToggleSchedule: (scheduleId: string, date: string, done: boolean) => void;
   onToggleTopic: (topicId: string, done: boolean) => void;
+  onSelectTopic?: (topic: NextUpTopicItem | null) => void;
 }
 
 function formatWidgetClock(totalSeconds: number): string {
@@ -47,6 +48,7 @@ export function CompanionWidget({
   onToggleOneOff,
   onToggleSchedule,
   onToggleTopic,
+  onSelectTopic,
 }: CompanionWidgetProps) {
   const [expanded, setExpanded] = useState(false);
 
@@ -59,7 +61,8 @@ export function CompanionWidget({
     () =>
       (overview?.nextUp ?? []).filter(
         (e): e is NextUpScheduleItem =>
-          e.itemType === "schedule" && (e.kind === "task" || e.kind === "study"),
+          e.itemType === "schedule" &&
+          (e.kind === "task" || e.kind === "work" || e.kind === "study"),
       ),
     [overview?.nextUp],
   );
@@ -228,7 +231,7 @@ export function CompanionWidget({
         </div>
       </header>
 
-      {/* Active Topic Row */}
+      {/* Active Topic Row + Quick Switcher */}
       <div
         className="sn-widget-topic"
         data-tauri-drag-region
@@ -241,9 +244,39 @@ export function CompanionWidget({
           }}
           aria-hidden="true"
         />
-        <span className="truncate text-[0.8125rem] font-medium text-[var(--text-primary)]">
-          {timer?.title || "Personal study session"}
-        </span>
+        {onSelectTopic ? (
+          <select
+            aria-label="Active focus topic"
+            className="min-w-0 flex-1 bg-transparent text-[0.8125rem] font-medium text-[var(--text-primary)] outline-none cursor-pointer truncate"
+            value={timer?.topicId ?? ""}
+            onChange={(e) => {
+              const id = e.target.value;
+              if (!id) {
+                onSelectTopic(null);
+                return;
+              }
+              const match = (overview?.availableTopics ?? []).find((t) => t.topicId === id);
+              if (match) onSelectTopic(match);
+            }}
+          >
+            <option value="" className="bg-[var(--surface)] text-[var(--text-primary)]">
+              Personal study session
+            </option>
+            {(overview?.availableTopics ?? []).map((t) => (
+              <option
+                key={t.topicId}
+                value={t.topicId}
+                className="bg-[var(--surface)] text-[var(--text-primary)]"
+              >
+                {t.title} — {t.roadmapName}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="truncate text-[0.8125rem] font-medium text-[var(--text-primary)]">
+            {timer?.title || "Personal study session"}
+          </span>
+        )}
       </div>
 
       {/* Compact Timer & Primary Controls */}
@@ -284,6 +317,33 @@ export function CompanionWidget({
           )}
         </div>
       </div>
+
+      {/* Thin bottom progress bar */}
+      {(() => {
+        let pct = 0;
+        if (timer && timer.phase !== "idle") {
+          if (timer.mode === "continuous") {
+            pct = timer.isRunning ? 100 : 0;
+          } else if (timer.phaseTargetSecs > 0) {
+            const elapsed = Math.max(0, timer.phaseTargetSecs - displaySecs);
+            pct = Math.min(100, Math.max(0, Math.round((elapsed / timer.phaseTargetSecs) * 100)));
+          }
+        }
+        return (
+          <div
+            className="h-[2px] w-full bg-[var(--border-subtle)] overflow-hidden"
+            aria-hidden="true"
+          >
+            <div
+              className="h-full transition-[width] duration-300"
+              style={{
+                width: `${pct}%`,
+                backgroundColor: timer?.isRunning ? "var(--accent)" : "var(--text-muted)",
+              }}
+            />
+          </div>
+        );
+      })()}
 
       {/* Expanded Checklist: TODAY'S PLAN */}
       {expanded && (

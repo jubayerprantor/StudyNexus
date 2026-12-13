@@ -41,12 +41,12 @@
   --topbar-h: 44px;
   --sidebar-w: 236px;
 
-  /* Heatmap 5-Step Warm Ember Ramp */
-  --heat-0: #222220;
-  --heat-1: #3F291F;
-  --heat-2: #72422B;
-  --heat-3: #AA5C37;
-  --heat-4: #DF7443;
+  /* Heatmap 5-Step Theme-Derived Ramp */
+  --heat-0: color-mix(in srgb, var(--surface) 70%, var(--border-subtle));
+  --heat-1: color-mix(in srgb, var(--accent) 25%, var(--surface));
+  --heat-2: color-mix(in srgb, var(--accent) 50%, var(--surface));
+  --heat-3: color-mix(in srgb, var(--accent) 75%, var(--surface));
+  --heat-4: var(--accent);
 
   /* Curated 8-Swatch Roadmap Palette */
   --swatch-1: #3D6FB3;
@@ -132,12 +132,6 @@
   --amber: #9A5B13;
   --amber-soft: rgba(154, 91, 19, 0.12);
   --overlay: rgba(20, 20, 19, 0.35);
-
-  --heat-0: #E5E1D8;
-  --heat-1: #E9CBC2;
-  --heat-2: #DF9E8E;
-  --heat-3: #D4745D;
-  --heat-4: #C84B31;
 
   /* Component & Sidebar Aliases (explicitly bound to Light tokens) */
   --card-bg: #EAE7DF;

@@ -1,0 +1,75 @@
+name: Notify Discord on Release
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send Discord Release Embed
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG_NAME: ${{ github.event.release.tag_name }}
+          RELEASE_NAME: ${{ github.event.release.name }}
+          RELEASE_URL: ${{ github.event.release.html_url }}
+          RELEASE_BODY: ${{ github.event.release.body }}
+        run: |
+          TITLE="${RELEASE_NAME:-StudyNexus $TAG_NAME}"
+          BODY="${RELEASE_BODY:-No release notes provided.}"
+
+          # Trim changelog if it's huge (Discord embed description limit is 4096 chars)
+          if [ ${#BODY} -gt 2800 ]; then
+            BODY="${BODY:0:2800}...\n\n[Read full changelog on GitHub]($RELEASE_URL)"
+          fi
+
+          # Fetch all uploaded release assets and format download links with file sizes
+          ASSETS_JSON=$(curl -s -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$REPO/releases/tags/$TAG_NAME")
+
+          DOWNLOADS=$(echo "$ASSETS_JSON" | jq -r '
+            .assets
+            | map(select(.name | test("\\.(exe|msi|dmg|AppImage|deb|rpm|zip|tar\\.gz)$")))
+            | map(
+                (if (.name | test("\\.(exe|msi)$")) then "Windows"
+                 elif (.name | test("\\.dmg$")) then "macOS"
+                 elif (.name | test("\\.(AppImage|deb|rpm)$")) then "Linux"
+                 else "Package" end)
+                + ": [" + .name + "](" + .browser_download_url + ") ("
+                + (((.size / 1048576) * 10 | round) / 10 | tostring) + " MB)"
+              )
+            | join("\n")
+          ')
+
+          if [ -z "$DOWNLOADS" ]; then
+            DOWNLOADS="[View all files on GitHub Releases]($RELEASE_URL)"
+          fi
+
+          LINKS="[Website & Demo](https://studynexus.app) • [Full Release]($RELEASE_URL) • [Report a Bug](https://github.com/$REPO/issues)"
+
+          PAYLOAD=$(jq -n \
+            --arg title "$TITLE" \
+            --arg desc "$BODY" \
+            --arg url "$RELEASE_URL" \
+            --arg downloads "$DOWNLOADS" \
+            --arg links "$LINKS" \
+            --arg footer "StudyNexus • $TAG_NAME" \
+            '{
+              embeds: [{
+                title: $title,
+                url: $url,
+                description: $desc,
+                color: 14644291,
+                fields: [
+                  { name: "Downloads", value: $downloads, inline: false },
+                  { name: "Links", value: $links, inline: false }
+                ],
+                footer: { text: $footer },
+                timestamp: (now | todate)
+              }]
+            }')
+
+          curl -f -H "Content-Type: application/json" -d "$PAYLOAD" "$DISCORD_WEBHOOK"

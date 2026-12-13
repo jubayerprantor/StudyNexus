@@ -129,6 +129,7 @@ pub fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> 
         backup::export_backup_json,
         backup::import_backup_json,
         backup::export_roadmap_markdown,
+        backup::save_markdown_file,
         backup::get_backup_sync_status,
         backup::pick_local_sync_folder,
         backup::configure_local_sync,

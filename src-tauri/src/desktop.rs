@@ -12,9 +12,21 @@ use crate::timer::{TimerActionResult, TimerSyncPayload};
 
 pub const TRAY_ID: &str = "main-tray";
 
+static FLOAT_POSITION: std::sync::Mutex<Option<(f64, f64)>> = std::sync::Mutex::new(None);
+
+fn remember_float_position<R: Runtime>(win: &tauri::WebviewWindow<R>) {
+    if let (Ok(pos), Ok(scale)) = (win.outer_position(), win.scale_factor()) {
+        let s = scale.max(0.5);
+        if let Ok(mut guard) = FLOAT_POSITION.lock() {
+            *guard = Some((f64::from(pos.x) / s, f64::from(pos.y) / s));
+        }
+    }
+}
+
 /// Closes the Companion Widget (if open) and shows/focuses the main StudyNexus window.
 pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
     if let Some(float_win) = app.get_webview_window("float") {
+        remember_float_position(&float_win);
         let _ = float_win.close();
         let _ = app.emit("float:state", false);
     }
@@ -28,6 +40,11 @@ pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
 /// Hides the main window (preserving state/scroll) and opens or focuses the
 /// frameless always-on-top Floating Companion Widget.
 pub fn open_float_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    let monitor = app
+        .get_webview_window("main")
+        .and_then(|w| w.current_monitor().ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten());
+
     if let Some(main_win) = app.get_webview_window("main") {
         let _ = main_win.hide();
     }
@@ -41,7 +58,17 @@ pub fn open_float_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         return Ok(());
     }
 
-    WebviewWindowBuilder::new(
+    let saved_pos = FLOAT_POSITION.lock().ok().and_then(|g| *g);
+    let default_pos = monitor.map(|m| {
+        let scale = m.scale_factor().max(0.5);
+        let area = m.work_area();
+        let lx = f64::from(area.position.x) / scale;
+        let ly = f64::from(area.position.y) / scale;
+        let lw = f64::from(area.size.width) / scale;
+        ((lx + lw - 364.0 - 16.0).max(lx), ly + 16.0)
+    });
+
+    let mut builder = WebviewWindowBuilder::new(
         app,
         "float",
         WebviewUrl::App("index.html?window=float".into()),
@@ -53,8 +80,13 @@ pub fn open_float_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     .maximizable(false)
     .minimizable(false)
     .skip_taskbar(true)
-    .always_on_top(true)
-    .build()?;
+    .always_on_top(true);
+
+    if let Some((x, y)) = saved_pos.or(default_pos) {
+        builder = builder.position(x, y);
+    }
+
+    builder.build()?;
     let _ = app.emit("float:state", true);
     Ok(())
 }

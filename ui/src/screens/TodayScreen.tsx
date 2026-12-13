@@ -1,6 +1,7 @@
 import { useId, useMemo, useState, type FormEvent } from "react";
 import {
   CURATED_SWATCHES,
+  type NextUpScheduleItem,
   type NextUpTopicItem,
   type OverallStats,
   type QuoteOutput,
@@ -8,6 +9,7 @@ import {
   type SettingsRecord,
   type TimerMode,
   type TimerSyncPayload,
+  type TimetableIcsItem,
   type TodayOverview,
 } from "../types";
 
@@ -193,7 +195,18 @@ export function TodayScreen({
   const scheduleItems = useMemo(
     () =>
       (overview?.nextUp ?? []).filter(
-        (e) => e.itemType === "schedule" || e.itemType === "ics",
+        (e): e is NextUpScheduleItem | TimetableIcsItem =>
+          e.itemType === "ics" ||
+          (e.itemType === "schedule" && (e.kind === "class" || e.kind === "event")),
+      ),
+    [overview?.nextUp],
+  );
+  const taskScheduleItems = useMemo(
+    () =>
+      (overview?.nextUp ?? []).filter(
+        (e): e is NextUpScheduleItem =>
+          e.itemType === "schedule" &&
+          (e.kind === "task" || e.kind === "work" || e.kind === "study"),
       ),
     [overview?.nextUp],
   );
@@ -737,11 +750,47 @@ export function TodayScreen({
           {(planFilter === "all" || planFilter === "tasks") && (
             <div className="sn-plan-section">
               <div className="sn-plan-section-title">Tasks</div>
-              {activeTasks.length === 0 && completedTasks.length === 0 ? (
+              {taskScheduleItems.length > 0 && (
+                <ul className="space-y-1.5 mb-2">
+                  {taskScheduleItems.map((entry) => {
+                    if (entry.itemType !== "schedule") return null;
+                    const date = overview?.todayDate ?? "";
+                    return (
+                      <li key={`sched-task-${entry.id}`} className="sn-plan-row items-start">
+                        <button
+                          type="button"
+                          className="sn-chk-btn -mt-1.5"
+                          aria-label={`Mark ${entry.title} done`}
+                          aria-pressed={entry.done}
+                          onClick={() =>
+                            onToggleSchedule(entry.id, date, !entry.done, entry.title)
+                          }
+                        >
+                          <span className="sn-chk-box" />
+                        </button>
+                        <div className="min-w-0 flex-1">
+                          <div
+                            className={`text-[13px] font-medium leading-snug ${
+                              entry.done ? "line-through text-[var(--muted)]" : "text-[var(--ink)]"
+                            }`}
+                          >
+                            {entry.title}
+                          </div>
+                          <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
+                            {entry.startTime}–{entry.endTime}
+                            {entry.roadmapName ? ` · ${entry.roadmapName}` : ""}
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {taskScheduleItems.length === 0 && activeTasks.length === 0 && completedTasks.length === 0 ? (
                 <p className="text-[12px] text-[var(--muted)] mb-1">
                   A blank slate for today.
                 </p>
-              ) : activeTasks.length === 0 ? (
+              ) : activeTasks.length === 0 && completedTasks.length === 0 ? null : activeTasks.length === 0 ? (
                 <p className="text-[12px] text-[var(--muted)] mb-1">
                   All tasks completed.
                 </p>

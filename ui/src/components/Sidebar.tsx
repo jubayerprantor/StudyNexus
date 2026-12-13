@@ -1,5 +1,6 @@
 import { api } from "../api";
 import type { AppScreen, RoadmapSummary } from "../types";
+import { APP_DISPLAY_VERSION } from "../version";
 
 const PRIMARY_NAV: { id: AppScreen; label: string }[] = [
   { id: "today", label: "Today" },
@@ -183,7 +184,7 @@ export function Sidebar({
             title="View releases on GitHub"
             onClick={() => void api.openExternalUrl("https://github.com/jubayerprantor/StudyNexus/releases")}
           >
-            v0.1.0
+            {APP_DISPLAY_VERSION}
           </button>
         </div>
       </div>

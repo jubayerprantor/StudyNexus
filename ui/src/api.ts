@@ -264,6 +264,8 @@ export const api = {
     invoke<BackupImportSummary>("import_backup_json", { rawJson, mode }),
   exportRoadmapMarkdown: (roadmapId: string) =>
     invoke<string>("export_roadmap_markdown", { roadmapId }),
+  saveMarkdownFile: (defaultName: string, content: string) =>
+    invoke<string | null>("save_markdown_file", { defaultName, content }),
   getBackupSyncStatus: () => invoke<BackupSyncStatus>("get_backup_sync_status"),
   pickLocalSyncFolder: () => invoke<string | null>("pick_local_sync_folder"),
   configureLocalSync: (enabled: boolean, dir?: string | null) =>

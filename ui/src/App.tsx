@@ -868,6 +868,19 @@ export function App() {
             .then(() => refreshData())
             .catch((err) => setErrorBanner(formatError(err)))
         }
+        onSelectTopic={(topic) => {
+          if (!topic) {
+            void runTimerCommand(() =>
+              api.timerConfigureSession({
+                roadmapId: null,
+                topicId: null,
+                title: "Personal study session",
+              }),
+            );
+          } else {
+            void handleFocusTopic(topic);
+          }
+        }}
       />
     );
   }
