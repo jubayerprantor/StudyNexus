@@ -100,7 +100,7 @@ StudyNexus/
 │       └── utils/        # Formatting & .sntheme runtime token applier
 ├── .github/
 │   ├── assets/           # GitHub social preview banner
-│   └── workflows/        # Cross-platform Tauri release workflow
+│   └── workflows/        # Cross-platform Tauri release & Discord notification workflows
 ├── FEATURES.md           # Complete user & feature guide
 └── README.md
 ```

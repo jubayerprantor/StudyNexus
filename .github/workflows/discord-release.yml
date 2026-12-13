@@ -18,15 +18,20 @@ jobs:
           RELEASE_URL: ${{ github.event.release.html_url }}
           RELEASE_BODY: ${{ github.event.release.body }}
         run: |
+          if [ -z "$DISCORD_WEBHOOK" ]; then
+            echo "Error: DISCORD_RELEASE_WEBHOOK secret is not set." >&2
+            exit 1
+          fi
+
           TITLE="${RELEASE_NAME:-StudyNexus $TAG_NAME}"
           BODY="${RELEASE_BODY:-No release notes provided.}"
 
           # Trim changelog if it's huge (Discord embed description limit is 4096 chars)
           if [ ${#BODY} -gt 2800 ]; then
-            BODY="${BODY:0:2800}...\n\n[Read full changelog on GitHub]($RELEASE_URL)"
+            BODY="${BODY:0:2800}..."$'\n\n'"[Read full changelog on GitHub]($RELEASE_URL)"
           fi
 
-          # Fetch all uploaded release assets and format download links with file sizes
+          # Fetch all uploaded release assets and format compact download links (must stay <= 1024 chars)
           ASSETS_JSON=$(curl -s -H "Authorization: Bearer $GH_TOKEN" \
             "https://api.github.com/repos/$REPO/releases/tags/$TAG_NAME")
 
@@ -37,15 +42,16 @@ jobs:
                 (if (.name | test("\\.(exe|msi)$")) then "Windows"
                  elif (.name | test("\\.dmg$")) then "macOS"
                  elif (.name | test("\\.(AppImage|deb|rpm)$")) then "Linux"
-                 else "Package" end)
-                + ": [" + .name + "](" + .browser_download_url + ") ("
-                + (((.size / 1048576) * 10 | round) / 10 | tostring) + " MB)"
+                 else "Archive" end) as $os
+                | (if (.name | test("\\.tar\\.gz$")) then ".tar.gz"
+                   else "." + (.name | split(".") | last) end) as $ext
+                | "\($os): [\($ext)](\(.browser_download_url)) (\((((.size / 1048576) * 10 | round) / 10 | tostring)) MB)"
               )
             | join("\n")
           ')
 
-          if [ -z "$DOWNLOADS" ]; then
-            DOWNLOADS="[View all files on GitHub Releases]($RELEASE_URL)"
+          if [ -z "$DOWNLOADS" ] || [ ${#DOWNLOADS} -gt 1024 ]; then
+            DOWNLOADS="[View all downloads on GitHub Releases]($RELEASE_URL)"
           fi
 
           LINKS="[Website & Demo](https://studynexus.app) • [Full Release]($RELEASE_URL) • [Report a Bug](https://github.com/$REPO/issues)"
@@ -72,4 +78,4 @@ jobs:
               }]
             }')
 
-          curl -f -H "Content-Type: application/json" -d "$PAYLOAD" "$DISCORD_WEBHOOK"
+          curl --fail-with-body -sS -H "Content-Type: application/json" -d "$PAYLOAD" "$DISCORD_WEBHOOK"

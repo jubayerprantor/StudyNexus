@@ -21,8 +21,8 @@ The **Today** view is split by a `1px` hairline into an unboxed **Focus Timer** 
 - **Adjusting time before start:** Clicking `+5 min` / `+10 min` (configurable quick increment) before starting adjusts the session duration immediately and preserves that duration when you click **Start session**.
 
 ### One-Off Tasks, `.ics` Classes & Auto-Cleanup
-- **Classes & Events:** Displays both manual recurring routines and today's expanded `.ics` calendar classes chronologically (all-day events first, `.ics` items shown read-only).
-- Add quick daily tasks directly inside **TODAY'S PLAN** (or from **Timetable → Add → One-off Task**).
+- **Classes & Events:** Displays manual `Class` / `Event` routines and today's expanded `.ics` calendar classes chronologically (all-day events first, `.ics` items shown read-only).
+- **Tasks:** Combines dated one-off tasks with `Task`, `Study`, and `Work` timetable routines in one place. Add quick daily tasks directly inside **TODAY'S PLAN** (or from **Timetable → Add → One-off Task**).
 - Checked-off tasks collapse into a **Completed (N)** drawer at the bottom of the Tasks list to keep the rail uncluttered.
 - **Manual cleanup:** Hover any one-off task and click `×` to delete it, or click **Clear** on the **Completed (N)** header to remove all completed one-off tasks at once.
 - **Automatic cleanup:** In **Settings → General**, set **Auto-clear completed tasks** to `Next day` (default), `After 7 days`, or `Never`. Cleanup runs automatically on startup and day rollover in your configured timezone, strictly scoped to completed one-off tasks (never touching Roadmap topics or Timetable classes).
@@ -42,7 +42,7 @@ StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full work
 
 - **Switching modes:** Click the **Widget** icon in the top-right titlebar tab, use the System Tray menu, or press `Ctrl+Shift+Space`. The main window hides (preserving its exact state and scroll position) and the always-on-top **Companion Widget** appears.
 - **Returning to Main:** Click `×` on the widget header or press `Ctrl+Shift+Space` again to dock back into the main window.
-- **Compact state:** Drag the frameless widget anywhere on screen. It shows the live monospace timer, active topic name with its `8px × 8px` roadmap color swatch, **Play / Pause**, and **Stop & Log**.
+- **Compact state:** Opens top-right on your active monitor (DPI-aware) and remembers its dragged position during the session. Shows the live monospace timer, a `2px` elapsed progress bar, an inline topic switcher with its `8px × 8px` roadmap color swatch, **Play / Pause**, and **Stop & Log**.
 - **Expanded checklist:** Click the expand chevron (`v`) to reveal **TODAY'S PLAN** underneath. Checking off tasks or roadmap goals in the widget syncs live with SQLite and the main window.
 - **Theme switcher & Tray:** Use the Sun/Moon icon in the widget header to flip themes on the fly. Closing or minimizing to the tray keeps StudyNexus running quietly in the background (`Start minimized to tray` and `Launch at startup` are configurable in **Settings → Desktop**).
 
@@ -66,7 +66,7 @@ StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full work
 ### Roadmap `Study Sheet` Overview
 - Toggle between **List** and **Study Sheet** at the top of any Roadmap detail view.
 - **Study Sheet** automatically compiles the roadmap scratchpad, every topic's Markdown/KaTeX notes, and all attached resource links in milestone order into one clean, readable document.
-- Click **Export Study Sheet (.md)** to save the compiled Markdown document anywhere on disk.
+- Click **Export Study Sheet (.md)** (or **Export Markdown**) to open the native **Save As** dialog and write the `.md` file to your chosen folder (the saved path is shown in the confirmation toast).
 
 ---
 
@@ -88,9 +88,9 @@ StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full work
 - Titlebar visibility toggles (**Show streak counter** / **Show earned freeze bank**) are UI-only and never alter backend streak math.
 
 ### Analytics (`Overview` · `Patterns` · `Roadmaps`)
-- **Overview:** Focus Rhythm contribution heatmap (`3M | 6M | 1Y`), Active Days / Best Month / Momentum strip, **30-day consistency %** across planned non-rest days, Overarching Goal progress, Comparative Analysis vs. last month, and All-Time Completion (`Roadmaps | Milestones | Topics`).
+- **Overview:** Focus Rhythm contribution heatmap (`3M | 6M | 1Y`, dynamically theme-derived from your active `.sntheme` accent), Active Days / Best Month / Momentum strip, **30-day consistency %** across planned non-rest days, Overarching Goal progress, Comparative Analysis vs. last month, and All-Time Completion (`Roadmaps | Milestones | Topics`).
 - **Patterns:** Peak Hours vertical stem chart, Mon–Sun Weekly Pattern dot matrix, Session Quality duration distribution (`0-15m`, `15-30m`, `30-60m`, `60m+`), and Routine Adherence (Planned vs. Actual).
-- **Roadmaps:** Per-roadmap breakdown bars and Roadmap Velocity (estimated completion date and ahead/behind pace).
+- **Roadmaps:** Per-roadmap breakdown bars and Roadmap Velocity (estimated completion date and ahead/behind pace), with unlinked personal study time summarized cleanly below the table.
 
 ### Logs (`All` · `Personal` · `Roadmaps`)
 - High-density hairline table with monospace timestamps and durations, inline `Today's Total` and `Past 7 Days` summary strip, category filtering, and quick session deletion.

@@ -74,7 +74,7 @@ pub fn open_float_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         WebviewUrl::App("index.html?window=float".into()),
     )
     .title("StudyNexus Companion")
-    .inner_size(364.0, 118.0)
+    .inner_size(364.0, 132.0)
     .decorations(false)
     .resizable(false)
     .maximizable(false)
@@ -96,7 +96,7 @@ pub fn set_float_expanded<R: Runtime>(app: &AppHandle<R>, expanded: bool) -> Res
     let Some(win) = app.get_webview_window("float") else {
         return Ok(());
     };
-    let height = if expanded { 408.0 } else { 118.0 };
+    let height = if expanded { 420.0 } else { 132.0 };
     win.set_size(tauri::LogicalSize::new(364.0, height))
         .map_err(|e| e.to_string())
 }

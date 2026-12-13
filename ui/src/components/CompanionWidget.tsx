@@ -232,11 +232,7 @@ export function CompanionWidget({
       </header>
 
       {/* Active Topic Row + Quick Switcher */}
-      <div
-        className="sn-widget-topic"
-        data-tauri-drag-region
-        onMouseDown={handleDragMouseDown}
-      >
+      <div className="sn-widget-topic">
         <span
           className="sn-widget-swatch"
           style={{
@@ -331,7 +327,7 @@ export function CompanionWidget({
         }
         return (
           <div
-            className="h-[2px] w-full bg-[var(--border-subtle)] overflow-hidden"
+            className="h-[2px] w-full shrink-0 bg-[var(--border-subtle)] overflow-hidden"
             aria-hidden="true"
           >
             <div
