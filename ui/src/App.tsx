@@ -28,6 +28,7 @@ import type {
   TodayOverview,
 } from "./types";
 import { formatError } from "./utils/format";
+import { playCompletionChime } from "./utils/chime";
 import { applyThemeToDocument, resolveThemeState } from "./utils/theme";
 
 interface ToastItem {
@@ -232,6 +233,7 @@ export function App() {
   const toastSeqRef = useRef(0);
   const toastTimersRef = useRef<Map<number, number>>(new Map());
   const zoomRef = useRef<number>(1.0);
+  const completionChimeEnabledRef = useRef<boolean>(true);
 
   const lastBlurMsRef = useRef<number>(0);
 
@@ -398,6 +400,7 @@ export function App() {
         if (!mounted) return;
         setCustomThemes(installed);
         zoomRef.current = prefs.zoomFactor;
+        completionChimeEnabledRef.current = prefs.completionChimeEnabled ?? true;
         const darkPref = prefs.defaultDarkTheme || "dark";
         const lightPref = prefs.defaultLightTheme || "light";
         setDefaultDarkTheme(darkPref);
@@ -443,6 +446,7 @@ export function App() {
             unlistenPrefs = await api.onDesktopPrefsChanged((prefs) => {
               if (!mounted) return;
               zoomRef.current = prefs.zoomFactor;
+              completionChimeEnabledRef.current = prefs.completionChimeEnabled ?? true;
               if (prefs.defaultDarkTheme) setDefaultDarkTheme(prefs.defaultDarkTheme);
               if (prefs.defaultLightTheme) setDefaultLightTheme(prefs.defaultLightTheme);
             });
@@ -471,6 +475,9 @@ export function App() {
         });
         unlistenLogged = await api.onSessionLogged((logged) => {
           if (!mounted) return;
+          if (completionChimeEnabledRef.current) {
+            playCompletionChime();
+          }
           pushToast(`Logged ${logged.durationMinutes}m — ${logged.title}`);
           void refreshData();
         });
@@ -735,9 +742,9 @@ export function App() {
   );
 
   const handleCreateOneOff = useCallback(
-    async (title: string) => {
+    async (title: string, time?: string | null) => {
       try {
-        await api.createOneOffTask(title);
+        await api.createOneOffTask(title, time ?? null);
         await refreshData();
         pushToast(`Added "${title}"`);
       } catch (err) {
@@ -1043,6 +1050,9 @@ export function App() {
             onDeleteOneOff={(id, label) => void handleDeleteOneOff(id, label)}
             onClearCompletedOneOffs={() => void handleClearCompletedOneOffs()}
             onCreateFirstRoadmap={handleCreateFirstRoadmap}
+            onDataChanged={refreshData}
+            onNotify={pushToast}
+            onError={setErrorBanner}
           />
         )}
 
@@ -1090,6 +1100,7 @@ export function App() {
         {screen === "logs" && (
           <LogsScreen
             roadmaps={roadmaps}
+            todayDate={overview?.todayDate}
             refreshSignal={dataVersion}
             onDataChanged={refreshData}
             onNotify={pushToast}
@@ -1137,6 +1148,8 @@ export function App() {
         onStopTimer={() => void runTimerCommand(api.timerStop)}
         onAddTime={(mins) => void runTimerCommand(() => api.timerAddTime(mins))}
         onSkipBreak={() => void runTimerCommand(api.timerSkipBreak)}
+        theme={baseTheme}
+        onToggleTheme={toggleBaseTheme}
         onExitFullscreen={() => setFullscreenFocus(false)}
       />
 

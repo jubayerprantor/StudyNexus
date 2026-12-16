@@ -118,6 +118,45 @@ pub async fn save_markdown_file(
 }
 
 #[tauri::command]
+pub async fn save_logs_file(
+    default_name: String,
+    content: String,
+    format: String,
+) -> Result<Option<String>, CommandError> {
+    let ext = if format.eq_ignore_ascii_case("csv") {
+        "csv"
+    } else {
+        "md"
+    };
+    let filter_label = if ext == "csv" { "CSV" } else { "Markdown" };
+    let clean_name = default_name
+        .trim()
+        .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "-");
+    let suffix = format!(".{ext}");
+    let file_name = if clean_name.is_empty() {
+        format!("studynexus-logs{suffix}")
+    } else if clean_name.ends_with(&suffix) {
+        clean_name
+    } else {
+        format!("{clean_name}{suffix}")
+    };
+
+    let picked = rfd::AsyncFileDialog::new()
+        .set_title("Export Study Logs")
+        .set_file_name(&file_name)
+        .add_filter(filter_label, &[ext])
+        .save_file()
+        .await;
+
+    let Some(handle) = picked else {
+        return Ok(None);
+    };
+    let path = handle.path().to_path_buf();
+    std::fs::write(&path, content.as_bytes()).map_err(err_internal)?;
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
 pub fn get_backup_sync_status<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<BackupSyncStatus, CommandError> {

@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, TimeZone, Utc};
 use rusqlite::{params, types::Value, Connection, OptionalExtension, Row};
 use studynexus_core::streak::{
     derive_stats_with_policy, local_date_in_tz, parse_timezone, SessionDayRecord,
@@ -10,7 +10,7 @@ use studynexus_core::streak::{
 
 use super::models::{
     AnalyticsOverview, HeatmapDay, LogSessionInput, OverallStats, RoadmapAnalyticsRow,
-    SessionFilter, SessionRecord,
+    SessionFilter, SessionRecord, UpdateSessionInput,
 };
 use super::settings_repo::{get_settings, list_streak_policy_entries};
 use super::{
@@ -193,6 +193,168 @@ pub fn list_sessions(
     Ok(rows)
 }
 
+/// Updates an existing study session, recomputing `local_date` via `local_date_in_tz`
+/// when `occurred_at` or `local_date` changes.
+pub fn update_session(
+    conn: &mut Connection,
+    session_id: &str,
+    input: UpdateSessionInput,
+) -> Result<SessionRecord, DbError> {
+    let settings = get_settings(conn)?;
+    let tz = parse_timezone(&settings.timezone)?;
+    let now = now_utc_rfc3339();
+    let tx = conn.transaction()?;
+
+    let existing = tx
+        .query_row(
+            "SELECT id, roadmap_id, subject_id, topic_id, title, mode,
+                    duration_minutes, interruptions, notes, local_date, created_at, updated_at
+             FROM session WHERE id = ?1",
+            params![session_id],
+            map_session_row,
+        )
+        .optional()?
+        .ok_or_else(|| DbError::NotFound(format!("session '{session_id}'")))?;
+
+    let title = match input.title {
+        Some(t) => {
+            let trimmed = t.trim().to_string();
+            if trimmed.is_empty() {
+                return Err(DbError::Validation("session title cannot be empty".into()));
+            }
+            trimmed
+        }
+        None => existing.title,
+    };
+
+    let duration_minutes = match input.duration_minutes {
+        Some(m) => {
+            if m < 1 {
+                return Err(DbError::Validation(
+                    "duration_minutes must be at least 1".into(),
+                ));
+            }
+            m
+        }
+        None => existing.duration_minutes,
+    };
+
+    let mode = match input.mode {
+        Some(m) => {
+            validate_timer_style(&m)?;
+            m
+        }
+        None => existing.mode,
+    };
+
+    let (roadmap_id, subject_id) = match input.roadmap_id {
+        Some(None) => (None, None),
+        Some(Some(rid)) => {
+            let trimmed = rid.trim().to_string();
+            if trimmed.is_empty() {
+                (None, None)
+            } else {
+                let roadmap_subject: Option<Option<String>> = tx
+                    .query_row(
+                        "SELECT subject_id FROM roadmap WHERE id = ?1",
+                        params![trimmed],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                let subj = roadmap_subject
+                    .ok_or_else(|| DbError::NotFound(format!("roadmap '{trimmed}'")))?;
+                promote_roadmap_if_inactive(&tx, &trimmed, &now)?;
+                (Some(trimmed), subj)
+            }
+        }
+        None => (existing.roadmap_id, existing.subject_id),
+    };
+
+    let topic_id = match input.topic_id {
+        Some(None) => None,
+        Some(Some(tid)) => {
+            let trimmed = tid.trim().to_string();
+            if trimmed.is_empty() {
+                None
+            } else {
+                let topic_exists: Option<String> = tx
+                    .query_row(
+                        "SELECT id FROM topic WHERE id = ?1",
+                        params![trimmed],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                if topic_exists.is_none() {
+                    return Err(DbError::NotFound(format!("topic '{trimmed}'")));
+                }
+                Some(trimmed)
+            }
+        }
+        None => existing.topic_id,
+    };
+
+    let notes = match input.notes {
+        Some(None) => None,
+        Some(Some(s)) => {
+            let t = s.trim();
+            if t.is_empty() {
+                None
+            } else {
+                Some(t.to_string())
+            }
+        }
+        None => existing.notes,
+    };
+
+    let (local_date, created_at) = if let Some(dt) = input.occurred_at {
+        let d = local_date_in_tz(dt, tz).format("%Y-%m-%d").to_string();
+        (d, dt.to_rfc3339())
+    } else if let Some(ref date_str) = input.local_date {
+        let parsed = NaiveDate::parse_from_str(date_str.trim(), "%Y-%m-%d").map_err(|_| {
+            DbError::Validation(format!("invalid date '{}' (expected YYYY-MM-DD)", date_str))
+        })?;
+        let dt_local = parsed
+            .and_hms_opt(12, 0, 0)
+            .and_then(|ndt| tz.from_local_datetime(&ndt).earliest())
+            .ok_or_else(|| DbError::Validation("failed to resolve local date in timezone".into()))?;
+        let dt_utc = dt_local.with_timezone(&Utc);
+        let d = local_date_in_tz(dt_utc, tz).format("%Y-%m-%d").to_string();
+        (d, dt_utc.to_rfc3339())
+    } else {
+        (existing.local_date, existing.created_at)
+    };
+
+    tx.execute(
+        "UPDATE session
+         SET roadmap_id = ?2, subject_id = ?3, topic_id = ?4, title = ?5, mode = ?6,
+             duration_minutes = ?7, notes = ?8, local_date = ?9, created_at = ?10, updated_at = ?11
+         WHERE id = ?1",
+        params![
+            session_id,
+            roadmap_id,
+            subject_id,
+            topic_id,
+            title,
+            mode,
+            duration_minutes,
+            notes,
+            local_date,
+            created_at,
+            now
+        ],
+    )?;
+
+    let updated = tx.query_row(
+        "SELECT id, roadmap_id, subject_id, topic_id, title, mode,
+                duration_minutes, interruptions, notes, local_date, created_at, updated_at
+         FROM session WHERE id = ?1",
+        params![session_id],
+        map_session_row,
+    )?;
+    tx.commit()?;
+    Ok(updated)
+}
+
 /// Deletes a session. Freezes are derived deterministically from session history.
 pub fn delete_session(conn: &mut Connection, session_id: &str) -> Result<(), DbError> {
     let tx = conn.transaction()?;
@@ -211,6 +373,20 @@ pub fn delete_session(conn: &mut Connection, session_id: &str) -> Result<(), DbE
     tx.execute("DELETE FROM session WHERE id = ?1", params![session_id])?;
     tx.commit()?;
     Ok(())
+}
+
+/// Deletes multiple sessions in a single transaction.
+pub fn bulk_delete_sessions(conn: &mut Connection, session_ids: &[String]) -> Result<usize, DbError> {
+    if session_ids.is_empty() {
+        return Ok(0);
+    }
+    let tx = conn.transaction()?;
+    let mut deleted = 0usize;
+    for id in session_ids {
+        deleted += tx.execute("DELETE FROM session WHERE id = ?1", params![id])?;
+    }
+    tx.commit()?;
+    Ok(deleted)
 }
 
 /// Derives totals, current/display/longest streak, monthly freezes, and all-time

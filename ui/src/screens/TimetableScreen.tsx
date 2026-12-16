@@ -16,10 +16,12 @@ import {
   type NextUpScheduleItem,
   type RoadmapSummary,
   type ScheduleKind,
+  type ScheduleRecord,
   type SettingsRecord,
   type TimetableDayEntry,
   type TimetableWeekView,
 } from "../types";
+import { useDelayedDelete } from "../utils/delayedDelete";
 import { formatClockTime, formatError } from "../utils/format";
 
 interface TimetableScreenProps {
@@ -67,16 +69,43 @@ export function TimetableScreen({
   const [addKind, setAddKind] = useState<"routine" | "task">("routine");
   const [weekOffset, setWeekOffset] = useState(0);
   const [weekView, setWeekView] = useState<TimetableWeekView | null>(null);
+  const [schedules, setSchedules] = useState<ScheduleRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedItem, setSelectedItem] = useState<SelectedTimetableItem | null>(null);
-  const [confirmDeleteSelected, setConfirmDeleteSelected] = useState(false);
+
+  // Inline edit for selected Schedule / One-off Task
+  const [editingSelected, setEditingSelected] = useState(false);
+  const [editTitle, setEditTitle] = useState("");
+  const [editKind, setEditKind] = useState<ScheduleKind>("class");
+  const [editStart, setEditStart] = useState("09:00");
+  const [editEnd, setEditEnd] = useState("10:00");
+  const [editRoadmapId, setEditRoadmapId] = useState("");
+  const [editSchedMode, setEditSchedMode] = useState<"weekday" | "date">("weekday");
+  const [editSchedWeekday, setEditSchedWeekday] = useState(1);
+  const [editSchedDate, setEditSchedDate] = useState("");
+  const [editTaskDate, setEditTaskDate] = useState("");
+  const [editTaskTime, setEditTaskTime] = useState("");
+
+  // Bulk select mode
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedBulkKeys, setSelectedBulkKeys] = useState<Set<string>>(() => new Set());
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+
+  const { hiddenIds: hiddenEntryIds, scheduleDelete: scheduleEntryDelete } = useDelayedDelete(
+    onNotify,
+    onError,
+  );
 
   const loadWeek = useCallback(
     async (offset: number) => {
       try {
         setLoading(true);
-        const data = await api.getTimetableWeek(offset);
+        const [data, allSchedules] = await Promise.all([
+          api.getTimetableWeek(offset),
+          api.listSchedules(),
+        ]);
         setWeekView(data);
+        setSchedules(allSchedules);
         setSelectedItem((prev) => {
           if (!prev) return null;
           const day = data.days.find((d) => d.date === prev.date);
@@ -145,14 +174,13 @@ export function TimetableScreen({
       try {
         await api.deleteSchedule(item.id);
         setSelectedItem(null);
-        setConfirmDeleteSelected(false);
+        setEditingSelected(false);
         await reloadAll();
-        onNotify(`Removed routine "${item.title}"`);
       } catch (err) {
         onError(formatError(err));
       }
     },
-    [onError, onNotify, reloadAll],
+    [onError, reloadAll],
   );
 
   const handleDeleteOneOff = useCallback(
@@ -160,15 +188,107 @@ export function TimetableScreen({
       try {
         await api.deleteOneOffTask(item.id);
         setSelectedItem(null);
-        setConfirmDeleteSelected(false);
+        setEditingSelected(false);
         await reloadAll();
-        onNotify(`Removed task "${item.title}"`);
       } catch (err) {
         onError(formatError(err));
       }
     },
-    [onError, onNotify, reloadAll],
+    [onError, reloadAll],
   );
+
+  const startEditSelected = useCallback(() => {
+    if (!selectedItem) return;
+    if (selectedItem.entry.itemType === "schedule") {
+      const rec = schedules.find((s) => s.id === selectedItem.entry.id);
+      setEditTitle(selectedItem.entry.title);
+      setEditKind((selectedItem.entry.kind as ScheduleKind) || "class");
+      setEditStart(selectedItem.entry.startTime);
+      setEditEnd(selectedItem.entry.endTime);
+      setEditRoadmapId(selectedItem.entry.roadmapId ?? "");
+      if (rec?.date) {
+        setEditSchedMode("date");
+        setEditSchedDate(rec.date);
+        setEditSchedWeekday(1);
+      } else {
+        setEditSchedMode("weekday");
+        setEditSchedWeekday(rec?.dayOfWeek ?? 1);
+        setEditSchedDate(selectedItem.date);
+      }
+      setEditingSelected(true);
+    } else if (selectedItem.entry.itemType === "oneOff") {
+      setEditTitle(selectedItem.entry.title);
+      setEditTaskDate(selectedItem.entry.date);
+      setEditTaskTime(selectedItem.entry.time ?? "");
+      setEditingSelected(true);
+    }
+  }, [schedules, selectedItem]);
+
+  const handleSaveSelectedEdit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!selectedItem) return;
+    const trimmed = editTitle.trim();
+    if (!trimmed) return;
+    try {
+      if (selectedItem.entry.itemType === "schedule") {
+        await api.updateSchedule(selectedItem.entry.id, {
+          title: trimmed,
+          kind: editKind,
+          startTime: editStart,
+          endTime: editEnd,
+          roadmapId: editRoadmapId || null,
+          ...(editSchedMode === "date"
+            ? { date: editSchedDate, dayOfWeek: null }
+            : { dayOfWeek: editSchedWeekday, date: null }),
+        });
+      } else if (selectedItem.entry.itemType === "oneOff") {
+        await api.updateOneOffTask(selectedItem.entry.id, {
+          title: trimmed,
+          date: editTaskDate || undefined,
+          time: editTaskTime.trim() ? editTaskTime.trim() : null,
+        });
+      }
+      setEditingSelected(false);
+      await reloadAll();
+      onNotify(`Updated "${trimmed}"`);
+    } catch (err) {
+      onError(formatError(err));
+    }
+  };
+
+  const handleMoveOneOffTomorrow = async (item: NextUpOneOffItem) => {
+    try {
+      await api.moveOneOffTaskToTomorrow(item.id);
+      setSelectedItem(null);
+      setEditingSelected(false);
+      await reloadAll();
+      onNotify(`Moved "${item.title}" to tomorrow`);
+    } catch (err) {
+      onError(formatError(err));
+    }
+  };
+
+  const handleBulkDeleteSelected = async () => {
+    const scheduleIds: string[] = [];
+    const oneOffIds: string[] = [];
+    for (const key of selectedBulkKeys) {
+      const [kind, id] = key.split(":");
+      if (kind === "schedule" && id) scheduleIds.push(id);
+      if (kind === "oneOff" && id) oneOffIds.push(id);
+    }
+    if (scheduleIds.length === 0 && oneOffIds.length === 0) return;
+    try {
+      const count = await api.bulkDeleteTimetableItems(scheduleIds, oneOffIds);
+      setSelectedBulkKeys(new Set());
+      setSelectMode(false);
+      setConfirmBulkDelete(false);
+      setSelectedItem(null);
+      await reloadAll();
+      onNotify(`Deleted ${count} timetable item${count === 1 ? "" : "s"}.`);
+    } catch (err) {
+      onError(formatError(err));
+    }
+  };
 
   const headingId = useId();
   const visibleDays =
@@ -246,6 +366,18 @@ export function TimetableScreen({
             >
               Next &rarr;
             </button>
+            <button
+              type="button"
+              className="sn-btn"
+              aria-pressed={selectMode}
+              onClick={() => {
+                setSelectMode((v) => !v);
+                setSelectedBulkKeys(new Set());
+                setConfirmBulkDelete(false);
+              }}
+            >
+              {selectMode ? "Done selecting" : "Select"}
+            </button>
           </div>
         )}
       </header>
@@ -309,12 +441,16 @@ export function TimetableScreen({
                   </div>
 
                   <div className="sn-tt-body">
-                    {col.entries.length === 0 ? (
+                    {col.entries.filter((e) => !hiddenEntryIds.has(`${e.itemType}:${e.id}`)).length === 0 ? (
                       <p className="text-[0.75rem] text-[var(--muted)] py-2">
                         Open day
                       </p>
                     ) : (
-                      col.entries.map((entry) => {
+                      col.entries
+                        .filter((e) => !hiddenEntryIds.has(`${e.itemType}:${e.id}`))
+                        .map((entry) => {
+                        const bulkKey = `${entry.itemType}:${entry.id}`;
+                        const isBulkSelected = selectedBulkKeys.has(bulkKey);
                         const isSelected =
                           selectedItem?.date === col.date &&
                           selectedItem.entry.itemType === entry.itemType &&
@@ -351,14 +487,24 @@ export function TimetableScreen({
                             type="button"
                             className="sn-tt-entry"
                             data-done={isDone}
-                            data-selected={isSelected}
+                            data-selected={selectMode ? isBulkSelected : isSelected}
                             style={
                               entryColor
                                 ? ({ "--entry-color": entryColor } as CSSProperties)
                                 : undefined
                             }
                             onClick={() => {
-                              setConfirmDeleteSelected(false);
+                              if (selectMode) {
+                                if (entry.itemType === "ics") return;
+                                setSelectedBulkKeys((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(bulkKey)) next.delete(bulkKey);
+                                  else next.add(bulkKey);
+                                  return next;
+                                });
+                                return;
+                              }
+                              setEditingSelected(false);
                               setSelectedItem(
                                 isSelected ? null : { entry, date: col.date },
                               );
@@ -381,12 +527,53 @@ export function TimetableScreen({
           ) : null}
 
           {/* Bottom Event Inspector */}
-      {selectedItem && (
+      {selectMode && (
+        <div className="sn-card p-3 mb-4 flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs font-mono tabular-nums text-[var(--muted)]">
+            {selectedBulkKeys.size} item{selectedBulkKeys.size === 1 ? "" : "s"} selected (click blocks to toggle; .ics events are read-only)
+          </span>
+          <div className="flex items-center gap-2">
+            {confirmBulkDelete ? (
+              <>
+                <span className="text-xs text-[var(--danger)]">
+                  Delete {selectedBulkKeys.size} selected?
+                </span>
+                <button
+                  type="button"
+                  className="sn-btn sn-btn-danger"
+                  onClick={() => void handleBulkDeleteSelected()}
+                >
+                  Confirm delete
+                </button>
+                <button
+                  type="button"
+                  className="sn-btn"
+                  onClick={() => setConfirmBulkDelete(false)}
+                >
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="sn-btn sn-btn-danger"
+                disabled={selectedBulkKeys.size === 0}
+                onClick={() => setConfirmBulkDelete(true)}
+              >
+                Delete selected ({selectedBulkKeys.size})
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {selectedItem && !hiddenEntryIds.has(`${selectedItem.entry.itemType}:${selectedItem.entry.id}`) && (
         <div
-          className="sn-card p-5 mb-6 flex flex-wrap items-center justify-between gap-4"
+          className="sn-card p-5 mb-6 space-y-4"
           role="region"
           aria-label="Selected schedule item"
         >
+          <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
               <span
@@ -418,9 +605,10 @@ export function TimetableScreen({
             <div className="text-sm font-semibold text-[var(--ink)] break-words">
               {selectedItem.entry.title}
             </div>
-            {selectedItem.entry.itemType === "ics" && selectedItem.entry.location && (
+            {selectedItem.entry.itemType === "ics" && (
               <div className="text-xs text-[var(--muted)] break-words">
-                Location: {selectedItem.entry.location}
+                {selectedItem.entry.location ? `Location: ${selectedItem.entry.location} · ` : ""}
+                Synced from .ics feed (read-only)
               </div>
             )}
           </div>
@@ -449,38 +637,46 @@ export function TimetableScreen({
                   {selectedItem.entry.done ? "Mark incomplete" : "Mark complete"}
                 </button>
 
-                {confirmDeleteSelected ? (
-                  <>
-                    <button
-                      type="button"
-                      className="sn-btn sn-btn-danger"
-                      onClick={() => {
-                        if (selectedItem.entry.itemType === "schedule") {
-                          void handleDeleteSchedule(selectedItem.entry);
-                        } else if (selectedItem.entry.itemType === "oneOff") {
-                          void handleDeleteOneOff(selectedItem.entry);
-                        }
-                      }}
-                    >
-                      Confirm delete
-                    </button>
-                    <button
-                      type="button"
-                      className="sn-btn"
-                      onClick={() => setConfirmDeleteSelected(false)}
-                    >
-                      Cancel
-                    </button>
-                  </>
-                ) : (
+                <button
+                  type="button"
+                  className="sn-btn"
+                  onClick={startEditSelected}
+                >
+                  Edit
+                </button>
+
+                {selectedItem.entry.itemType === "oneOff" && (
                   <button
                     type="button"
-                    className="sn-btn sn-btn-danger"
-                    onClick={() => setConfirmDeleteSelected(true)}
+                    className="sn-btn"
+                    onClick={() =>
+                      void handleMoveOneOffTomorrow(selectedItem.entry as NextUpOneOffItem)
+                    }
                   >
-                    Delete
+                    Move to tomorrow
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  className="sn-btn sn-btn-danger"
+                  onClick={() => {
+                    const entry = selectedItem.entry;
+                    setSelectedItem(null);
+                    setEditingSelected(false);
+                    if (entry.itemType === "schedule") {
+                      scheduleEntryDelete(`schedule:${entry.id}`, entry.title, () =>
+                        handleDeleteSchedule(entry),
+                      );
+                    } else if (entry.itemType === "oneOff") {
+                      scheduleEntryDelete(`oneOff:${entry.id}`, entry.title, () =>
+                        handleDeleteOneOff(entry),
+                      );
+                    }
+                  }}
+                >
+                  Delete
+                </button>
               </>
             )}
 
@@ -489,12 +685,181 @@ export function TimetableScreen({
               className="sn-btn"
               onClick={() => {
                 setSelectedItem(null);
-                setConfirmDeleteSelected(false);
+                setEditingSelected(false);
               }}
             >
               Close
             </button>
           </div>
+          </div>
+
+          {editingSelected && selectedItem.entry.itemType === "schedule" && (
+            <form
+              onSubmit={(e) => void handleSaveSelectedEdit(e)}
+              className="grid grid-cols-1 gap-3 border-t border-[var(--border)] pt-4 sm:grid-cols-6 items-end"
+            >
+              <div>
+                <label className="section-lbl mb-1 block">Kind</label>
+                <select
+                  className="sn-input"
+                  value={editKind}
+                  onChange={(e) => setEditKind(e.target.value as ScheduleKind)}
+                >
+                  <option value="class">Class</option>
+                  <option value="study">Study</option>
+                  <option value="task">Task</option>
+                  <option value="event">Event</option>
+                  <option value="work">Work</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="section-lbl mb-1 block">Title</label>
+                <input
+                  type="text"
+                  className="sn-input"
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  required
+                />
+              </div>
+              <div>
+                <label className="section-lbl mb-1 block">Start</label>
+                <input
+                  type="time"
+                  className="sn-input tabular-nums"
+                  value={editStart}
+                  onChange={(e) => setEditStart(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="section-lbl mb-1 block">End</label>
+                <input
+                  type="time"
+                  className="sn-input tabular-nums"
+                  value={editEnd}
+                  onChange={(e) => setEditEnd(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="section-lbl mb-1 block">
+                  {editSchedMode === "weekday" ? "Weekday" : "Date"}
+                </label>
+                <div className="flex items-center gap-2">
+                  {editSchedMode === "weekday" ? (
+                    <select
+                      className="sn-input flex-1"
+                      value={editSchedWeekday}
+                      onChange={(e) => setEditSchedWeekday(Number(e.target.value))}
+                    >
+                      {WEEKDAY_OPTIONS.map((wd) => (
+                        <option key={wd.value} value={wd.value}>
+                          {wd.label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="date"
+                      className="sn-input flex-1 tabular-nums"
+                      value={editSchedDate}
+                      onChange={(e) => setEditSchedDate(e.target.value)}
+                      required
+                    />
+                  )}
+                  <button
+                    type="button"
+                    className="sn-btn shrink-0"
+                    title="Switch between recurring weekday and specific date"
+                    onClick={() =>
+                      setEditSchedMode((m) => (m === "weekday" ? "date" : "weekday"))
+                    }
+                  >
+                    {editSchedMode === "weekday" ? "Date" : "Weekly"}
+                  </button>
+                </div>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="section-lbl mb-1 block">Roadmap (optional)</label>
+                <select
+                  className="sn-input"
+                  value={editRoadmapId}
+                  onChange={(e) => setEditRoadmapId(e.target.value)}
+                >
+                  <option value="">Personal study (unlinked)</option>
+                  {roadmaps
+                    .filter((r) => !r.archivedAt)
+                    .map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2 flex items-center justify-end gap-2">
+                <button type="submit" className="sn-btn sn-btn-primary">
+                  Save
+                </button>
+                <button
+                  type="button"
+                  className="sn-btn"
+                  onClick={() => setEditingSelected(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+
+          {editingSelected && selectedItem.entry.itemType === "oneOff" && (
+            <form
+              onSubmit={(e) => void handleSaveSelectedEdit(e)}
+              className="grid grid-cols-1 gap-3 border-t border-[var(--border)] pt-4 sm:grid-cols-4 items-end"
+            >
+              <div className="sm:col-span-2">
+                <label className="section-lbl mb-1 block">Title</label>
+                <input
+                  type="text"
+                  className="sn-input"
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  required
+                />
+              </div>
+              <div>
+                <label className="section-lbl mb-1 block">Date</label>
+                <input
+                  type="date"
+                  className="sn-input tabular-nums"
+                  value={editTaskDate}
+                  onChange={(e) => setEditTaskDate(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="flex items-end gap-2">
+                <div className="flex-1">
+                  <label className="section-lbl mb-1 block">Time</label>
+                  <input
+                    type="time"
+                    className="sn-input tabular-nums"
+                    value={editTaskTime}
+                    onChange={(e) => setEditTaskTime(e.target.value)}
+                  />
+                </div>
+                <button type="submit" className="sn-btn sn-btn-primary">
+                  Save
+                </button>
+                <button
+                  type="button"
+                  className="sn-btn"
+                  onClick={() => setEditingSelected(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
         </div>
       )}
         </>
@@ -502,29 +867,36 @@ export function TimetableScreen({
 
       {ttTab === "add" && (
         <div className="sn-screen-scroll-pane">
-          <div className="inline-flex items-center border border-[var(--border)] rounded-[var(--radius-md)] overflow-hidden mb-5">
-            <button
-              type="button"
-              className={`px-3.5 min-h-[44px] text-xs font-medium cursor-pointer ${
-                addKind === "routine"
-                  ? "bg-[var(--surface-active)] text-[var(--text-main)]"
-                  : "text-[var(--muted)] hover:text-[var(--text-main)]"
-              }`}
-              onClick={() => setAddKind("routine")}
-            >
-              Routine
-            </button>
-            <button
-              type="button"
-              className={`px-3.5 min-h-[44px] text-xs font-medium cursor-pointer border-l border-[var(--border)] ${
-                addKind === "task"
-                  ? "bg-[var(--surface-active)] text-[var(--text-main)]"
-                  : "text-[var(--muted)] hover:text-[var(--text-main)]"
-              }`}
-              onClick={() => setAddKind("task")}
-            >
-              One-off Task
-            </button>
+          <div className="mb-5">
+            <div className="inline-flex items-center border border-[var(--border)] rounded-[var(--radius-md)] overflow-hidden">
+              <button
+                type="button"
+                className={`px-3.5 min-h-[44px] text-xs font-medium cursor-pointer ${
+                  addKind === "routine"
+                    ? "bg-[var(--surface-active)] text-[var(--text-main)]"
+                    : "text-[var(--muted)] hover:text-[var(--text-main)]"
+                }`}
+                onClick={() => setAddKind("routine")}
+              >
+                Routine
+              </button>
+              <button
+                type="button"
+                className={`px-3.5 min-h-[44px] text-xs font-medium cursor-pointer border-l border-[var(--border)] ${
+                  addKind === "task"
+                    ? "bg-[var(--surface-active)] text-[var(--text-main)]"
+                    : "text-[var(--muted)] hover:text-[var(--text-main)]"
+                }`}
+                onClick={() => setAddKind("task")}
+              >
+                One-off Task
+              </button>
+            </div>
+            <p className="mt-1.5 text-xs text-[var(--muted)]">
+              {addKind === "routine"
+                ? "Repeating or timed schedule block. For multi-topic study syllabi, use Roadmaps."
+                : "Single dated checklist item shown in Today's Tasks."}
+            </p>
           </div>
 
           {addKind === "routine" ? (
@@ -685,6 +1057,11 @@ function AddRoutinePanel({
                 <option value="event">Event</option>
                 <option value="work">Work</option>
               </select>
+              <p className="mt-1 text-[11px] text-[var(--muted)]">
+                {kind === "class" || kind === "event"
+                  ? "Timed block shown in Today's Classes & Events."
+                  : "Checkable item shown in Today's Tasks."}
+              </p>
             </div>
 
             <div className="sm:col-span-2">
@@ -1015,6 +1392,10 @@ function CalendarSourcesPanel({
   const [importingFile, setImportingFile] = useState(false);
   const [busySourceId, setBusySourceId] = useState<string | null>(null);
   const [confirmDeleteSourceId, setConfirmDeleteSourceId] = useState<string | null>(null);
+  const [editingSourceId, setEditingSourceId] = useState<string | null>(null);
+  const [editSourceName, setEditSourceName] = useState("");
+  const [editSourceUrl, setEditSourceUrl] = useState("");
+  const [editSourceColor, setEditSourceColor] = useState<string>(CURATED_SWATCHES[2].hex);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -1168,6 +1549,24 @@ function CalendarSourcesPanel({
                         {src.active ? "Visible" : "Hidden"}
                       </button>
 
+                      <button
+                        type="button"
+                        className="sn-btn"
+                        disabled={isBusy}
+                        onClick={() => {
+                          if (editingSourceId === src.id) {
+                            setEditingSourceId(null);
+                          } else {
+                            setEditingSourceId(src.id);
+                            setEditSourceName(src.name);
+                            setEditSourceUrl(src.icalUrl ?? "");
+                            setEditSourceColor(src.color);
+                          }
+                        }}
+                      >
+                        {editingSourceId === src.id ? "Close" : "Edit"}
+                      </button>
+
                       {src.sourceKind === "url" && (
                         <button
                           type="button"
@@ -1212,6 +1611,75 @@ function CalendarSourcesPanel({
                         </button>
                       )}
                     </div>
+                    {editingSourceId === src.id && (
+                      <form
+                        className="mt-3 w-full grid grid-cols-1 gap-3 border-t border-[var(--border)] pt-3 sm:grid-cols-3 items-end"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const trimmedName = editSourceName.trim();
+                          if (!trimmedName) return;
+                          void (async () => {
+                            try {
+                              setBusySourceId(src.id);
+                              await api.updateCalendarSource(src.id, {
+                                name: trimmedName,
+                                color: editSourceColor,
+                                ...(src.sourceKind === "url" && editSourceUrl.trim()
+                                  ? { icalUrl: editSourceUrl.trim() }
+                                  : {}),
+                              });
+                              setEditingSourceId(null);
+                              await onUpdated();
+                              onNotify(`Updated feed "${trimmedName}"`);
+                            } catch (err) {
+                              onError(formatError(err));
+                            } finally {
+                              setBusySourceId(null);
+                            }
+                          })();
+                        }}
+                      >
+                        <div>
+                          <label className="section-lbl mb-1 block">Name</label>
+                          <input
+                            type="text"
+                            className="sn-input"
+                            value={editSourceName}
+                            onChange={(e) => setEditSourceName(e.target.value)}
+                            required
+                          />
+                        </div>
+                        {src.sourceKind === "url" && (
+                          <div>
+                            <label className="section-lbl mb-1 block">URL</label>
+                            <input
+                              type="url"
+                              className="sn-input"
+                              value={editSourceUrl}
+                              onChange={(e) => setEditSourceUrl(e.target.value)}
+                              required
+                            />
+                          </div>
+                        )}
+                        <div className="flex items-center gap-2">
+                          <select
+                            aria-label="Feed color"
+                            className="sn-input"
+                            value={editSourceColor}
+                            onChange={(e) => setEditSourceColor(e.target.value)}
+                          >
+                            {CURATED_SWATCHES.map((sw) => (
+                              <option key={sw.hex} value={sw.hex}>
+                                {sw.name}
+                              </option>
+                            ))}
+                          </select>
+                          <button type="submit" className="sn-btn sn-btn-primary" disabled={isBusy}>
+                            Save
+                          </button>
+                        </div>
+                      </form>
+                    )}
                   </li>
                 );
               })}

@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useId,
   useMemo,
@@ -6,6 +7,7 @@ import {
   useState,
   type ChangeEvent,
   type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { api } from "../api";
 import type {
@@ -92,9 +94,9 @@ export function SettingsScreen({
   const [timezone, setTimezone] = useState("UTC");
   const [timeFormat, setTimeFormat] = useState<"12h" | "24h">("24h");
   const [defaultTimerStyle, setDefaultTimerStyle] = useState<TimerMode>("focus");
-  const [focusDurationMins, setFocusDurationMins] = useState(25);
-  const [breakDurationMins, setBreakDurationMins] = useState(5);
-  const [timerIncrementMins, setTimerIncrementMins] = useState(5);
+  const [focusDurationMins, setFocusDurationMins] = useState("25");
+  const [breakDurationMins, setBreakDurationMins] = useState("5");
+  const [timerIncrementMins, setTimerIncrementMins] = useState("5");
   const [strictFocus, setStrictFocus] = useState(false);
   const [autoConsumeFreeze, setAutoConsumeFreeze] = useState(true);
   const [autoStartPomodoro, setAutoStartPomodoro] = useState(false);
@@ -102,8 +104,8 @@ export function SettingsScreen({
   const [customQuoteText, setCustomQuoteText] = useState("");
   const [customQuoteAuthor, setCustomQuoteAuthor] = useState("");
   const [dashboardMetric, setDashboardMetric] = useState<"topics" | "milestones">("topics");
-  const [dailyGoalMinutes, setDailyGoalMinutes] = useState(120);
-  const [yearlyGoalHours, setYearlyGoalHours] = useState(300);
+  const [dailyGoalMinutes, setDailyGoalMinutes] = useState("120");
+  const [yearlyGoalHours, setYearlyGoalHours] = useState("300");
   const [completedTaskRetention, setCompletedTaskRetention] =
     useState<CompletedTaskRetention>("next_day");
   const [saving, setSaving] = useState(false);
@@ -120,8 +122,10 @@ export function SettingsScreen({
   const themeInputRef = useRef<HTMLInputElement>(null);
 
   const [desktopPrefs, setDesktopPrefs] = useState<DesktopPrefs | null>(null);
-  const [shortcutDraft, setShortcutDraft] = useState("Ctrl+Shift+Space");
+  const [recordingShortcut, setRecordingShortcut] = useState(false);
   const [busyDesktop, setBusyDesktop] = useState(false);
+  const [autoSaveState, setAutoSaveState] = useState<"Saved" | "Saving…">("Saved");
+  const autoSaveTimerRef = useRef<number | null>(null);
   const [diagnostics, setDiagnostics] = useState<DiagnosticsInfo | null>(null);
   const [syncStatus, setSyncStatus] = useState<BackupSyncStatus | null>(null);
   const [busySync, setBusySync] = useState(false);
@@ -129,7 +133,7 @@ export function SettingsScreen({
 
   const [policyState, setPolicyState] = useState<StreakPolicyState | null>(null);
   const [streakMode, setStreakMode] = useState<"standard" | "strict" | "flexible">("standard");
-  const [minDailyMinutes, setMinDailyMinutes] = useState(15);
+  const [minDailyMinutes, setMinDailyMinutes] = useState("15");
   const [restWeekdays, setRestWeekdays] = useState<number[]>([]);
 
   function syncDraftFromSettings(src: SettingsRecord) {
@@ -138,9 +142,9 @@ export function SettingsScreen({
     setTimezone(src.timezone);
     setTimeFormat(src.timeFormat);
     setDefaultTimerStyle(src.defaultTimerStyle);
-    setFocusDurationMins(src.focusDurationMins);
-    setBreakDurationMins(src.breakDurationMins);
-    setTimerIncrementMins(src.timerIncrementMins);
+    setFocusDurationMins(String(src.focusDurationMins));
+    setBreakDurationMins(String(src.breakDurationMins));
+    setTimerIncrementMins(String(src.timerIncrementMins));
     setStrictFocus(src.strictFocus);
     setAutoConsumeFreeze(src.autoConsumeFreeze);
     setAutoStartPomodoro(src.autoStartPomodoro);
@@ -148,8 +152,8 @@ export function SettingsScreen({
     setCustomQuoteText(src.customQuoteText ?? "");
     setCustomQuoteAuthor(src.customQuoteAuthor ?? "");
     setDashboardMetric(src.dashboardMetric);
-    setDailyGoalMinutes(src.dailyGoalMinutes);
-    setYearlyGoalHours(src.yearlyGoalHours);
+    setDailyGoalMinutes(String(src.dailyGoalMinutes));
+    setYearlyGoalHours(String(src.yearlyGoalHours));
     setCompletedTaskRetention(src.completedTaskRetention ?? "next_day");
   }
 
@@ -171,12 +175,11 @@ export function SettingsScreen({
       .then(([prefs, diag, sync, pol]) => {
         if (!active) return;
         setDesktopPrefs(prefs);
-        setShortcutDraft(prefs.widgetShortcut);
         setDiagnostics(diag);
         setSyncStatus(sync);
         setPolicyState(pol);
         setStreakMode(pol.streakMode);
-        setMinDailyMinutes(pol.minDailyMinutes);
+        setMinDailyMinutes(String(pol.minDailyMinutes));
         setRestWeekdays(pol.restWeekdays);
       })
       .catch(() => {
@@ -187,7 +190,6 @@ export function SettingsScreen({
         .onDesktopPrefsChanged((prefs) => {
           if (active) {
             setDesktopPrefs(prefs);
-            setShortcutDraft(prefs.widgetShortcut);
           }
         })
         .then((fn) => {
@@ -216,17 +218,52 @@ export function SettingsScreen({
     };
   }, []);
 
-  const isDirty = useMemo(() => {
+  const parsedNumeric = useMemo(() => {
+    const parsePos = (raw: string, min: number, max: number): number | null => {
+      if (!raw.trim()) return null;
+      const n = Number(raw);
+      if (!Number.isFinite(n)) return null;
+      const rounded = Math.round(n);
+      if (rounded < min || rounded > max) return null;
+      return rounded;
+    };
+    return {
+      focus: parsePos(focusDurationMins, 1, 360),
+      brk: parsePos(breakDurationMins, 1, 120),
+      inc: parsePos(timerIncrementMins, 1, 60),
+      daily: parsePos(dailyGoalMinutes, 1, 1440),
+      yearly: parsePos(yearlyGoalHours, 1, 8760),
+      minDaily: parsePos(minDailyMinutes, 10, 240),
+    };
+  }, [
+    breakDurationMins,
+    dailyGoalMinutes,
+    focusDurationMins,
+    minDailyMinutes,
+    timerIncrementMins,
+    yearlyGoalHours,
+  ]);
+
+  const isSettingsDirty = useMemo(() => {
     if (!settings) return false;
+    if (
+      parsedNumeric.focus === null ||
+      parsedNumeric.brk === null ||
+      parsedNumeric.inc === null ||
+      parsedNumeric.daily === null ||
+      parsedNumeric.yearly === null
+    ) {
+      return false;
+    }
     return (
       name !== (settings.name ?? "") ||
       nickname !== (settings.nickname ?? "") ||
       timezone !== settings.timezone ||
       timeFormat !== settings.timeFormat ||
       defaultTimerStyle !== settings.defaultTimerStyle ||
-      focusDurationMins !== settings.focusDurationMins ||
-      breakDurationMins !== settings.breakDurationMins ||
-      timerIncrementMins !== settings.timerIncrementMins ||
+      parsedNumeric.focus !== settings.focusDurationMins ||
+      parsedNumeric.brk !== settings.breakDurationMins ||
+      parsedNumeric.inc !== settings.timerIncrementMins ||
       strictFocus !== settings.strictFocus ||
       autoConsumeFreeze !== settings.autoConsumeFreeze ||
       autoStartPomodoro !== settings.autoStartPomodoro ||
@@ -234,44 +271,41 @@ export function SettingsScreen({
       customQuoteText !== (settings.customQuoteText ?? "") ||
       customQuoteAuthor !== (settings.customQuoteAuthor ?? "") ||
       dashboardMetric !== settings.dashboardMetric ||
-      dailyGoalMinutes !== settings.dailyGoalMinutes ||
-      yearlyGoalHours !== settings.yearlyGoalHours ||
-      completedTaskRetention !== (settings.completedTaskRetention ?? "next_day") ||
-      (policyState !== null &&
-        (streakMode !== policyState.streakMode ||
-          minDailyMinutes !== policyState.minDailyMinutes ||
-          JSON.stringify([...restWeekdays].sort()) !==
-            JSON.stringify([...policyState.restWeekdays].sort())))
+      parsedNumeric.daily !== settings.dailyGoalMinutes ||
+      parsedNumeric.yearly !== settings.yearlyGoalHours ||
+      completedTaskRetention !== (settings.completedTaskRetention ?? "next_day")
     );
   }, [
     autoConsumeFreeze,
     autoStartPomodoro,
-    breakDurationMins,
     completedTaskRetention,
     customQuoteAuthor,
     customQuoteText,
-    dailyGoalMinutes,
     dashboardMetric,
     defaultTimerStyle,
-    focusDurationMins,
-    minDailyMinutes,
     name,
     nickname,
-    policyState,
-    restWeekdays,
+    parsedNumeric,
     settings,
     showQuote,
-    streakMode,
     strictFocus,
     timeFormat,
-    timerIncrementMins,
     timezone,
-    yearlyGoalHours,
   ]);
 
+  const isPolicyDirty = useMemo(() => {
+    if (!policyState) return false;
+    return (
+      streakMode !== policyState.streakMode ||
+      (parsedNumeric.minDaily ?? policyState.minDailyMinutes) !== policyState.minDailyMinutes ||
+      JSON.stringify([...restWeekdays].sort()) !==
+        JSON.stringify([...policyState.restWeekdays].sort())
+    );
+  }, [parsedNumeric.minDaily, policyState, restWeekdays, streakMode]);
+
   useEffect(() => {
-    onDirtyChange?.(isDirty);
-  }, [isDirty, onDirtyChange]);
+    onDirtyChange?.(isPolicyDirty);
+  }, [isPolicyDirty, onDirtyChange]);
 
   const timezones = useMemo(() => getAvailableTimezones(timezone), [timezone]);
 
@@ -294,24 +328,23 @@ export function SettingsScreen({
   const importModeId = useId();
   const importFileId = useId();
   const freezeCapId = useId();
-  const shortcutId = useId();
   const themeSelectId = useId();
   const defaultDarkId = useId();
   const defaultLightId = useId();
 
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
+  const commitSettings = useCallback(async () => {
+    if (!settings) return;
     try {
-      setSaving(true);
+      setAutoSaveState("Saving…");
       await api.updateSettings({
         name: name.trim() || null,
         nickname: nickname.trim() || null,
         timezone,
         timeFormat,
         defaultTimerStyle,
-        focusDurationMins: Math.max(1, Number(focusDurationMins) || 25),
-        breakDurationMins: Math.max(1, Number(breakDurationMins) || 5),
-        timerIncrementMins: Math.max(1, Number(timerIncrementMins) || 5),
+        focusDurationMins: parsedNumeric.focus ?? settings.focusDurationMins,
+        breakDurationMins: parsedNumeric.brk ?? settings.breakDurationMins,
+        timerIncrementMins: parsedNumeric.inc ?? settings.timerIncrementMins,
         strictFocus,
         autoConsumeFreeze: streakMode !== "strict",
         autoStartPomodoro,
@@ -319,21 +352,69 @@ export function SettingsScreen({
         customQuoteText: customQuoteText.trim() || null,
         customQuoteAuthor: customQuoteAuthor.trim() || null,
         dashboardMetric,
-        dailyGoalMinutes: Math.max(1, Number(dailyGoalMinutes) || 120),
-        yearlyGoalHours: Math.max(1, Number(yearlyGoalHours) || 300),
+        dailyGoalMinutes: parsedNumeric.daily ?? settings.dailyGoalMinutes,
+        yearlyGoalHours: parsedNumeric.yearly ?? settings.yearlyGoalHours,
         completedTaskRetention,
       });
+      await onSaved();
+      setAutoSaveState("Saved");
+    } catch (err) {
+      setAutoSaveState("Saved");
+      onError(formatError(err));
+    }
+  }, [
+    autoStartPomodoro,
+    completedTaskRetention,
+    customQuoteAuthor,
+    customQuoteText,
+    dashboardMetric,
+    defaultTimerStyle,
+    name,
+    nickname,
+    onError,
+    onSaved,
+    parsedNumeric,
+    settings,
+    showQuote,
+    streakMode,
+    strictFocus,
+    timeFormat,
+    timezone,
+  ]);
+
+  useEffect(() => {
+    if (!isSettingsDirty) return;
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+    }
+    setAutoSaveState("Saving…");
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      void commitSettings();
+    }, 400);
+    return () => {
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+    };
+  }, [commitSettings, isSettingsDirty]);
+
+  async function handleApplyPolicy(e: FormEvent) {
+    e.preventDefault();
+    try {
+      setSaving(true);
       const nextPolicy = await api.updateStreakPolicy({
         streakMode,
-        minDailyMinutes: Math.max(10, Number(minDailyMinutes) || 15),
+        minDailyMinutes: Math.max(10, parsedNumeric.minDaily ?? 15),
         restWeekdays,
       });
       setPolicyState(nextPolicy);
       setStreakMode(nextPolicy.streakMode);
-      setMinDailyMinutes(nextPolicy.minDailyMinutes);
+      setMinDailyMinutes(String(nextPolicy.minDailyMinutes));
       setRestWeekdays(nextPolicy.restWeekdays);
       await onSaved();
-      onNotify("Settings saved.");
+      onNotify("Streak policy updated.");
     } catch (err) {
       onError(formatError(err));
     } finally {
@@ -341,39 +422,21 @@ export function SettingsScreen({
     }
   }
 
-  const saveFooter = (
-    <div className="pt-3.5 border-t border-[var(--border)] flex flex-wrap items-center gap-3">
-      <button type="submit" className="sn-btn sn-btn-primary" disabled={saving}>
-        {saving ? "Saving…" : "Save settings"}
-      </button>
-      {isDirty && settings && (
-        <>
-          <button
-            type="button"
-            className="sn-btn"
-            disabled={saving}
-            onClick={() => syncDraftFromSettings(settings)}
-          >
-            Discard changes
-          </button>
-          <span className="text-[0.8125rem] text-[var(--amber)] font-medium">
-            Unsaved changes
-          </span>
-        </>
-      )}
-    </div>
-  );
-
   return (
     <section className="sn-screen-fit" aria-labelledby={headingId}>
-      <header className="pb-2.5">
-        <p className="sn-kicker">Settings</p>
-        <h1 id={headingId} className="sn-page-title mt-1">
-          Preferences &amp; defaults
-        </h1>
-        <p className="mt-1 text-[0.8125rem] text-[var(--muted)]">
-          Stored locally in SQLite. Timezone changes immediately recalculate week and streak boundaries.
-        </p>
+      <header className="pb-2.5 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="sn-kicker">Settings</p>
+          <h1 id={headingId} className="sn-page-title mt-1">
+            Preferences &amp; defaults
+          </h1>
+          <p className="mt-1 text-[0.8125rem] text-[var(--muted)]">
+            Stored locally in SQLite. Settings auto-save; Streak Policy changes use Apply.
+          </p>
+        </div>
+        <span className="inline-flex items-center rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 font-mono text-[11px] text-[var(--muted)]">
+          {autoSaveState}
+        </span>
       </header>
 
       <div role="tablist" aria-label="Settings sections" className="sn-mode-bar mb-4">
@@ -401,7 +464,7 @@ export function SettingsScreen({
 
       <div className="sn-settings-body">
         {settingsTab === "general" && (
-          <form onSubmit={(e) => void handleSubmit(e)} className="sn-settings-form">
+          <div className="sn-settings-form">
             <div className="sn-settings-grid">
               {/* LEFT COLUMN: PROFILE */}
               <section className="min-w-0" aria-label="Profile">
@@ -497,13 +560,17 @@ export function SettingsScreen({
                     </label>
                     <input
                       id={dailyId}
-                      type="number"
-                      min={1}
-                      max={1440}
+                      type="text"
+                      inputMode="numeric"
                       required
                       className="sn-input tabular-nums"
                       value={dailyGoalMinutes}
-                      onChange={(e) => setDailyGoalMinutes(Number(e.target.value))}
+                      onChange={(e) => setDailyGoalMinutes(e.target.value.replace(/\D+/g, ""))}
+                      onBlur={() => {
+                        if (!dailyGoalMinutes.trim() && settings) {
+                          setDailyGoalMinutes(String(settings.dailyGoalMinutes));
+                        }
+                      }}
                     />
                   </div>
 
@@ -513,13 +580,17 @@ export function SettingsScreen({
                     </label>
                     <input
                       id={yearlyId}
-                      type="number"
-                      min={1}
-                      max={8760}
+                      type="text"
+                      inputMode="numeric"
                       required
                       className="sn-input tabular-nums"
                       value={yearlyGoalHours}
-                      onChange={(e) => setYearlyGoalHours(Number(e.target.value))}
+                      onChange={(e) => setYearlyGoalHours(e.target.value.replace(/\D+/g, ""))}
+                      onBlur={() => {
+                        if (!yearlyGoalHours.trim() && settings) {
+                          setYearlyGoalHours(String(settings.yearlyGoalHours));
+                        }
+                      }}
                     />
                   </div>
 
@@ -560,13 +631,11 @@ export function SettingsScreen({
                 </div>
               </section>
             </div>
-
-            {saveFooter}
-          </form>
+          </div>
         )}
 
         {settingsTab === "focus" && (
-          <form onSubmit={(e) => void handleSubmit(e)} className="sn-settings-form">
+          <div className="sn-settings-form">
             <div className="sn-settings-grid">
               {/* LEFT COLUMN: TIMER DEFAULTS */}
               <section className="min-w-0" aria-label="Timer defaults">
@@ -594,13 +663,17 @@ export function SettingsScreen({
                     </label>
                     <input
                       id={incId}
-                      type="number"
-                      min={1}
-                      max={60}
+                      type="text"
+                      inputMode="numeric"
                       required
                       className="sn-input tabular-nums"
                       value={timerIncrementMins}
-                      onChange={(e) => setTimerIncrementMins(Number(e.target.value))}
+                      onChange={(e) => setTimerIncrementMins(e.target.value.replace(/\D+/g, ""))}
+                      onBlur={() => {
+                        if (!timerIncrementMins.trim() && settings) {
+                          setTimerIncrementMins(String(settings.timerIncrementMins));
+                        }
+                      }}
                     />
                   </div>
 
@@ -610,13 +683,17 @@ export function SettingsScreen({
                     </label>
                     <input
                       id={focusId}
-                      type="number"
-                      min={1}
-                      max={360}
+                      type="text"
+                      inputMode="numeric"
                       required
                       className="sn-input tabular-nums"
                       value={focusDurationMins}
-                      onChange={(e) => setFocusDurationMins(Number(e.target.value))}
+                      onChange={(e) => setFocusDurationMins(e.target.value.replace(/\D+/g, ""))}
+                      onBlur={() => {
+                        if (!focusDurationMins.trim() && settings) {
+                          setFocusDurationMins(String(settings.focusDurationMins));
+                        }
+                      }}
                     />
                   </div>
 
@@ -626,13 +703,17 @@ export function SettingsScreen({
                     </label>
                     <input
                       id={breakId}
-                      type="number"
-                      min={1}
-                      max={120}
+                      type="text"
+                      inputMode="numeric"
                       required
                       className="sn-input tabular-nums"
                       value={breakDurationMins}
-                      onChange={(e) => setBreakDurationMins(Number(e.target.value))}
+                      onChange={(e) => setBreakDurationMins(e.target.value.replace(/\D+/g, ""))}
+                      onBlur={() => {
+                        if (!breakDurationMins.trim() && settings) {
+                          setBreakDurationMins(String(settings.breakDurationMins));
+                        }
+                      }}
                     />
                   </div>
                 </div>
@@ -722,9 +803,7 @@ export function SettingsScreen({
                 </div>
               </section>
             </div>
-
-            {saveFooter}
-          </form>
+          </div>
         )}
 
         {settingsTab === "desktop" && (
@@ -765,35 +844,142 @@ export function SettingsScreen({
               </div>
 
               <div className="mt-3">
-                <label
-                  htmlFor={shortcutId}
-                  className="block text-[0.75rem] text-[var(--muted)] mb-1"
-                >
+                <div className="block text-[0.75rem] text-[var(--muted)] mb-1">
                   Companion widget global shortcut
-                </label>
+                </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    id={shortcutId}
-                    type="text"
-                    className="sn-input flex-1 min-w-[180px] font-mono text-[0.8125rem]"
-                    placeholder="Ctrl+Shift+Space"
+                  <button
+                    type="button"
+                    className={`sn-btn font-mono text-[0.8125rem] min-w-[180px] justify-center ${
+                      recordingShortcut ? "sn-btn-primary" : ""
+                    }`}
                     disabled={busyDesktop || !desktopPrefs}
-                    value={shortcutDraft}
-                    onChange={(e) => setShortcutDraft(e.target.value)}
-                  />
+                    onClick={() => setRecordingShortcut((r) => !r)}
+                    onBlur={() => setRecordingShortcut(false)}
+                    onKeyDown={(e: ReactKeyboardEvent<HTMLButtonElement>) => {
+                      if (!recordingShortcut) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (e.key === "Escape") {
+                        setRecordingShortcut(false);
+                        return;
+                      }
+                      const modifierOnly = ["Control", "Shift", "Alt", "Meta"].includes(e.key);
+                      if (modifierOnly) return;
+                      if (!e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) return;
+                      const parts: string[] = [];
+                      if (e.ctrlKey) parts.push("Ctrl");
+                      if (e.altKey) parts.push("Alt");
+                      if (e.shiftKey) parts.push("Shift");
+                      if (e.metaKey) parts.push("Super");
+                      const keyLabel =
+                        e.key === " "
+                          ? "Space"
+                          : e.key.length === 1
+                            ? e.key.toUpperCase()
+                            : e.key;
+                      parts.push(keyLabel);
+                      const combo = parts.join("+");
+                      setRecordingShortcut(false);
+                      void updateDesktopPref({ widgetShortcut: combo });
+                    }}
+                  >
+                    {recordingShortcut
+                      ? "Click, then press keys… (Esc cancels)"
+                      : desktopPrefs?.widgetShortcut || "Ctrl+Shift+Space"}
+                  </button>
                   <button
                     type="button"
                     className="sn-btn"
                     disabled={
                       busyDesktop ||
                       !desktopPrefs ||
-                      shortcutDraft.trim() === desktopPrefs.widgetShortcut
+                      desktopPrefs.widgetShortcut === "Ctrl+Shift+Space"
                     }
-                    onClick={() => void updateDesktopPref({ widgetShortcut: shortcutDraft })}
+                    onClick={() =>
+                      void updateDesktopPref({ widgetShortcut: "Ctrl+Shift+Space" })
+                    }
                   >
-                    Apply shortcut
+                    Reset
                   </button>
                 </div>
+              </div>
+
+              <div className="sn-settings-divider space-y-3" aria-label="Notifications and reminders">
+                <h3 className="sn-settings-heading">Notifications</h3>
+                <div>
+                  <label className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                    Class &amp; .ics event pre-reminder
+                  </label>
+                  <select
+                    className="sn-input max-w-[14rem]"
+                    disabled={busyDesktop || !desktopPrefs}
+                    value={desktopPrefs?.classReminderMinutes ?? 10}
+                    onChange={(e) =>
+                      void updateDesktopPref({ classReminderMinutes: Number(e.target.value) })
+                    }
+                  >
+                    <option value={0}>Off</option>
+                    <option value={5}>5 minutes before</option>
+                    <option value={10}>10 minutes before</option>
+                    <option value={15}>15 minutes before</option>
+                  </select>
+                </div>
+
+                <label className="flex items-center gap-2.5 text-sm cursor-pointer min-h-[44px]">
+                  <input
+                    type="checkbox"
+                    checked={desktopPrefs?.taskRemindersEnabled ?? true}
+                    disabled={busyDesktop || !desktopPrefs}
+                    onChange={(e) =>
+                      void updateDesktopPref({ taskRemindersEnabled: e.target.checked })
+                    }
+                  />
+                  <span>Timed one-off task reminders (Windows popup)</span>
+                </label>
+
+                <div className="space-y-1">
+                  <label className="flex items-center gap-2.5 text-sm cursor-pointer min-h-[44px]">
+                    <input
+                      type="checkbox"
+                      checked={desktopPrefs?.streakNudgeEnabled ?? false}
+                      disabled={busyDesktop || !desktopPrefs}
+                      onChange={(e) =>
+                        void updateDesktopPref({ streakNudgeEnabled: e.target.checked })
+                      }
+                    />
+                    <span>Daily streak reminder</span>
+                  </label>
+                  <p className="pl-6 text-xs text-[var(--muted)]">
+                    Desktop notification at {desktopPrefs?.streakNudgeTime ?? "20:00"} if you haven&apos;t hit today&apos;s streak minimum yet.
+                  </p>
+                  {(desktopPrefs?.streakNudgeEnabled ?? false) && (
+                    <div className="pl-6 pt-1 flex items-center gap-2">
+                      <label className="text-xs text-[var(--muted)]">Reminder time</label>
+                      <input
+                        type="time"
+                        className="sn-input w-[116px] tabular-nums"
+                        disabled={busyDesktop || !desktopPrefs}
+                        value={desktopPrefs?.streakNudgeTime ?? "20:00"}
+                        onChange={(e) =>
+                          void updateDesktopPref({ streakNudgeTime: e.target.value })
+                        }
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <label className="flex items-center gap-2.5 text-sm cursor-pointer min-h-[44px]">
+                  <input
+                    type="checkbox"
+                    checked={desktopPrefs?.completionChimeEnabled ?? true}
+                    disabled={busyDesktop || !desktopPrefs}
+                    onChange={(e) =>
+                      void updateDesktopPref({ completionChimeEnabled: e.target.checked })
+                    }
+                  />
+                  <span>Play subtle completion chime on focus/break end</span>
+                </label>
               </div>
             </section>
 
@@ -940,6 +1126,58 @@ export function SettingsScreen({
                 </button>
               </div>
 
+              {customThemes.length > 0 && (
+                <div className="mt-3 space-y-1.5">
+                  <div className="text-[0.75rem] text-[var(--muted)]">
+                    Installed custom packs
+                  </div>
+                  <ul className="max-h-56 overflow-y-auto divide-y divide-[var(--border)] rounded-[var(--radius-md)] border border-[var(--border)]">
+                    {customThemes.map((t) => {
+                      const isActive = t.id === activeThemeId;
+                      return (
+                        <li
+                          key={t.id}
+                          className="flex min-h-[44px] items-center justify-between gap-2 px-3 py-1 text-xs"
+                        >
+                          <span className="truncate">
+                            <span className="font-medium text-[var(--ink)]">{t.name}</span>{" "}
+                            <span className="text-[var(--muted)]">({t.base})</span>
+                          </span>
+                          {isActive ? (
+                            <span className="inline-flex min-h-[44px] items-center font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--accent)]">
+                              Active
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="sn-btn-quiet text-[var(--danger)]"
+                              disabled={busyDesktop}
+                              onClick={() => {
+                                void (async () => {
+                                  try {
+                                    setBusyDesktop(true);
+                                    const updated = await api.deleteCustomTheme(t.fileName);
+                                    setDesktopPrefs(updated);
+                                    await onRefreshThemes();
+                                    onNotify(`Deleted theme "${t.name}".`);
+                                  } catch (err) {
+                                    onError(formatError(err));
+                                  } finally {
+                                    setBusyDesktop(false);
+                                  }
+                                })();
+                              }}
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+
               <div className="sn-settings-divider">
                 <div className="flex items-center justify-between gap-2 mb-1.5">
                   <span className="text-[0.75rem] text-[var(--muted)]">Interface zoom</span>
@@ -1004,7 +1242,7 @@ export function SettingsScreen({
         )}
 
         {settingsTab === "streaks" && (
-          <form onSubmit={(e) => void handleSubmit(e)} className="sn-settings-form">
+          <form onSubmit={(e) => void handleApplyPolicy(e)} className="sn-settings-form">
             <div className="sn-settings-grid">
               <div className="min-w-0">
                 <h2 className="sn-settings-heading">Titlebar visibility</h2>
@@ -1090,14 +1328,17 @@ export function SettingsScreen({
                   </label>
                   <input
                     id={freezeCapId}
-                    type="number"
-                    min={10}
-                    max={240}
+                    type="text"
+                    inputMode="numeric"
                     className="sn-input tabular-nums"
                     value={minDailyMinutes}
-                    onChange={(e) =>
-                      setMinDailyMinutes(Math.max(10, Number(e.target.value) || 10))
-                    }
+                    onChange={(e) => setMinDailyMinutes(e.target.value.replace(/\D+/g, ""))}
+                    onBlur={() => {
+                      const n = Number(minDailyMinutes);
+                      if (!minDailyMinutes.trim() || Number.isNaN(n) || n < 10) {
+                        setMinDailyMinutes(String(Math.max(10, policyState?.minDailyMinutes ?? 15)));
+                      }
+                    }}
                   />
                 </div>
 
@@ -1142,7 +1383,29 @@ export function SettingsScreen({
               </div>
             </div>
 
-            {saveFooter}
+            <div className="pt-3.5 border-t border-[var(--border)] flex flex-wrap items-center gap-3">
+              <button
+                type="submit"
+                className="sn-btn sn-btn-primary"
+                disabled={saving || !isPolicyDirty}
+              >
+                {saving ? "Applying…" : "Apply streak policy"}
+              </button>
+              {isPolicyDirty && policyState && (
+                <button
+                  type="button"
+                  className="sn-btn"
+                  disabled={saving}
+                  onClick={() => {
+                    setStreakMode(policyState.streakMode);
+                    setMinDailyMinutes(String(policyState.minDailyMinutes));
+                    setRestWeekdays(policyState.restWeekdays);
+                  }}
+                >
+                  Reset
+                </button>
+              )}
+            </div>
           </form>
         )}
 
@@ -1551,13 +1814,9 @@ export function SettingsScreen({
       setBusyDesktop(true);
       const next = await api.updateDesktopPrefs(patch);
       setDesktopPrefs(next);
-      setShortcutDraft(next.widgetShortcut);
       onNotify("Desktop preference updated.");
     } catch (err) {
       onError(formatError(err));
-      if (desktopPrefs) {
-        setShortcutDraft(desktopPrefs.widgetShortcut);
-      }
     } finally {
       setBusyDesktop(false);
     }

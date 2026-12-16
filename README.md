@@ -8,12 +8,12 @@ An offline-first, local-first desktop study workspace built with **Tauri v2**, *
 
 ## Key Features
 
-- **Today & Focus Timer:** Focus, Pomodoro, and Continuous modes with Strict Focus fullscreen mode, monotonic crash-recovery checkpoints, merged `.ics` classes + one-off tasks in `TODAY'S PLAN`, and keyboard shortcuts (`Ctrl+K`, `Ctrl/Cmd + / - / 0 / Scroll`, `Ctrl+Shift+Space`).
-- **Floating Companion Widget:** Mutually exclusive `Main <-> Widget` mode with a compact live timer bar, expandable `TODAY'S PLAN` checklist synced live with the main window, theme toggle, and System Tray integration.
-- **Roadmaps, Per-Topic Notes & Study Sheet:** Milestone and topic tracking (with 1-click quick-log when checking off topics without a timer), Markdown table import, slide-out per-topic **Markdown + offline KaTeX** notes drawer, titled resource links, and a compiled **Study Sheet** view with 1-click `.md` export.
-- **Timetable, Analytics & Logs:** Weekly schedule with recurring routines, local/remote `.ics` feed sync (`RRULE` expansion), earned-freeze streak & scheduled rest-day tracking (`Standard` / `Strict` / `Flexible`), heatmaps/patterns/velocity analytics, and searchable session logs.
-- **Custom Themes (`.sntheme`):** Portable JSON token packs with **Default Dark** / **Default Light** preferences, flash-free startup, live sync across both windows, and optional backup/cloud theme sync.
-- **Dual Automatic Backup:** Manual JSON export/restore plus automated compressed snapshots to a **Local Sync Folder** (7-snapshot rotation) and/or **Google Drive (`drive.appdata`)** via OAuth 2.0 PKCE.
+- **Today & Focus Timer:** Focus, Pomodoro, and Continuous modes with Strict Focus fullscreen mode (with quick Light/Dark toggle), `>= 60s` Reset safeguard, monotonic crash-recovery checkpoints, merged `.ics` classes + inline-editable one-off tasks (`Move to tomorrow`, 5s **Undo** delete) in `TODAY'S PLAN`, completion chime, and keyboard shortcuts (`Ctrl+K`, `Ctrl/Cmd + / - / 0 / Scroll`, Click-to-Record widget shortcut).
+- **Floating Companion Widget:** Mutually exclusive `Main <-> Widget` mode with a compact live timer bar, `2px` progress bar, inline topic switcher, expandable `TODAY'S PLAN` checklist synced live with the main window, theme toggle, and System Tray integration.
+- **Roadmaps, Notes & Study Sheet:** Milestone and topic tracking (`Move to Day...`, logged-time badges, 1-click quick-log when checking off topics without a timer), Markdown table import, slide-out per-topic **Markdown + offline KaTeX** notes drawer, dedicated **Notes & Resources** sub-tab (custom resource types & icons), and a compiled **Study Sheet** view with native Save As `.md` export.
+- **Timetable, Reminders, Analytics & Logs:** Weekly schedule with inline editing, **Select** bulk delete, local/remote `.ics` feed sync (`RRULE` expansion + 60-minute background auto-refresh), Windows Class/Task/Daily Streak reminder popups, earned-freeze streak & scheduled rest-day tracking (`Standard` / `Strict` / `Flexible`), heatmaps/patterns/velocity analytics, and session logs with **`+ Log session`**, inline edit, bulk delete, and native Save As CSV/MD export.
+- **Custom Themes (`.sntheme`):** Portable JSON token packs with **Default Dark** / **Default Light** preferences, custom pack deletion, flash-free startup, live sync across both windows, and optional backup/cloud theme sync.
+- **Dual Automatic Backup & Auto-Save Settings:** Auto-saved preferences, manual JSON export/restore, plus automated compressed snapshots to a **Local Sync Folder** (7-snapshot rotation) and/or **Google Drive (`drive.appdata`)** via OAuth 2.0 PKCE.
 
 For detailed instructions on how every feature works and how to use it, see **[FEATURES.md](FEATURES.md)**.
 
@@ -24,7 +24,7 @@ For detailed instructions on how every feature works and how to use it, see **[F
 - **Desktop Shell & Backend:** Tauri v2, Rust, `rusqlite` (bundled SQLite with WAL mode & schema migrations), `tokio`, `reqwest`, `keyring`, `flate2`
 - **Core Domain Crate:** `studynexus-core` (timer state machine, streak/freeze calculation, `.ics` & `RRULE` recurrence engine)
 - **Frontend:** React 19, TypeScript, Vite, Tailwind CSS, offline KaTeX (`.woff2` bundled)
-- **Native Plugins:** `single-instance`, `autostart`, `global-shortcut`, `notification`, `log` (with local sanitized crash reports)
+- **Native Plugins:** `single-instance`, `autostart`, `global-shortcut`, `notification` (timer & class/task/streak reminders), `log` (`logs/studynexus.log` + local sanitized crash reports)
 
 ---
 
@@ -94,10 +94,10 @@ StudyNexus/
 │   └── tests/            # Database, repository, IPC, and timer recovery tests
 ├── ui/                   # React 19 + TypeScript + Vite + offline KaTeX frontend
 │   └── src/
-│       ├── components/   # BrandMark, SplashScreen, Titlebar, Sidebar, CommandPalette, CompanionWidget, TopicDrawer, Study Sheet
+│       ├── components/   # BrandMark, SplashScreen, Titlebar, Sidebar, CommandPalette, CompanionWidget, FocusSanctuary, TopicDrawer, Study Sheet
 │       ├── screens/      # Today, Roadmaps, Timetable, Analytics, Logs, Settings
 │       ├── styles/       # Matte architectural hairline theme tokens & layout CSS
-│       └── utils/        # Formatting & .sntheme runtime token applier
+│       └── utils/        # Formatting, .sntheme applier, completion chime & 5s delayed-delete undo
 ├── .github/
 │   ├── assets/           # GitHub social preview banner
 │   └── workflows/        # Cross-platform Tauri release & Discord notification workflows

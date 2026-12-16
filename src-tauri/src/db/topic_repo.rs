@@ -23,21 +23,30 @@ pub(crate) fn map_topic_row(row: &Row<'_>) -> Result<TopicRecord, rusqlite::Erro
         completed_at: row.get(5)?,
         notes_markdown: row.get(6)?,
         resources,
+        logged_minutes: 0,
         created_at: row.get(8)?,
         updated_at: row.get(9)?,
     })
 }
 
 fn fetch_topic(conn: &Connection, topic_id: &str) -> Result<TopicRecord, DbError> {
-    conn.query_row(
-        "SELECT id, milestone_id, title, done, position, completed_at,
-                notes_markdown, resources_json, created_at, updated_at
-         FROM topic WHERE id = ?1",
+    let mut topic = conn
+        .query_row(
+            "SELECT id, milestone_id, title, done, position, completed_at,
+                    notes_markdown, resources_json, created_at, updated_at
+             FROM topic WHERE id = ?1",
+            params![topic_id],
+            map_topic_row,
+        )
+        .optional()?
+        .ok_or_else(|| DbError::NotFound(format!("topic '{topic_id}'")))?;
+    let logged_minutes: i64 = conn.query_row(
+        "SELECT COALESCE(SUM(duration_minutes), 0) FROM session WHERE topic_id = ?1",
         params![topic_id],
-        map_topic_row,
-    )
-    .optional()?
-    .ok_or_else(|| DbError::NotFound(format!("topic '{topic_id}'")))
+        |r| r.get(0),
+    )?;
+    topic.logged_minutes = logged_minutes;
+    Ok(topic)
 }
 
 /// Toggles a topic's completion state and recalculates its parent milestone status.
@@ -288,4 +297,82 @@ pub fn reorder_topics(
     drop(out_stmt);
     tx.commit()?;
     Ok(updated)
+}
+
+/// Moves a topic to another milestone within the same roadmap, preserving completion,
+/// notes, and resources, and recalculates both source and target milestone statuses.
+pub fn move_topic_to_milestone(
+    conn: &mut Connection,
+    topic_id: &str,
+    target_milestone_id: &str,
+) -> Result<TopicRecord, DbError> {
+    let now = now_utc_rfc3339();
+    let tx = conn.transaction()?;
+
+    let current: Option<(String, String)> = tx
+        .query_row(
+            "SELECT t.milestone_id, m.roadmap_id
+             FROM topic t
+             JOIN milestone m ON m.id = t.milestone_id
+             WHERE t.id = ?1",
+            params![topic_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let (source_milestone_id, source_roadmap_id) =
+        current.ok_or_else(|| DbError::NotFound(format!("topic '{topic_id}'")))?;
+
+    let target_roadmap_id: Option<String> = tx
+        .query_row(
+            "SELECT roadmap_id FROM milestone WHERE id = ?1",
+            params![target_milestone_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let target_roadmap_id = target_roadmap_id
+        .ok_or_else(|| DbError::NotFound(format!("milestone '{target_milestone_id}'")))?;
+
+    if source_roadmap_id != target_roadmap_id {
+        return Err(DbError::Validation(
+            "cannot move a topic to a milestone in a different roadmap".into(),
+        ));
+    }
+
+    if source_milestone_id == target_milestone_id {
+        tx.commit()?;
+        return fetch_topic(conn, topic_id);
+    }
+
+    let next_pos: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(position) + 1, 0) FROM topic WHERE milestone_id = ?1",
+        params![target_milestone_id],
+        |r| r.get(0),
+    )?;
+
+    tx.execute(
+        "UPDATE topic SET milestone_id = ?2, position = ?3, updated_at = ?4 WHERE id = ?1",
+        params![topic_id, target_milestone_id, next_pos, now],
+    )?;
+
+    // Re-sequence remaining topics in the source milestone cleanly.
+    let mut src_stmt = tx.prepare(
+        "SELECT id FROM topic WHERE milestone_id = ?1 ORDER BY position ASC, created_at ASC",
+    )?;
+    let remaining_ids: Vec<String> = src_stmt
+        .query_map(params![source_milestone_id], |r| r.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(src_stmt);
+
+    for (pos, id) in remaining_ids.iter().enumerate() {
+        tx.execute(
+            "UPDATE topic SET position = ?2 WHERE id = ?1",
+            params![id, pos as i64],
+        )?;
+    }
+
+    recalculate_milestone_status(&tx, &source_milestone_id, &now, true)?;
+    recalculate_milestone_status(&tx, target_milestone_id, &now, true)?;
+
+    tx.commit()?;
+    fetch_topic(conn, topic_id)
 }

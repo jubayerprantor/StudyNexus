@@ -256,7 +256,7 @@ export function CompanionWidget({
             }}
           >
             <option value="" className="bg-[var(--surface)] text-[var(--text-primary)]">
-              Personal study session
+              Personal study (unlinked)
             </option>
             {(overview?.availableTopics ?? []).map((t) => (
               <option

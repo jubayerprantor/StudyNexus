@@ -7,6 +7,7 @@ import {
   type TimerMode,
   type TopicRecord,
 } from "../types";
+import { useDelayedDelete } from "../utils/delayedDelete";
 import { formatDuration, formatError } from "../utils/format";
 import { MarkdownMath } from "./MarkdownMath";
 import { TopicDrawer } from "./TopicDrawer";
@@ -19,6 +20,80 @@ interface RoadmapDetailViewProps {
   onTopicChecked?: (topic: { topicId: string; roadmapId?: string | null; title: string }) => void;
   onNotify: (message: string, undo?: () => void | Promise<void>) => void;
   onError: (message: string) => void;
+}
+
+const PRESET_RESOURCE_TYPES = new Set(["link", "video", "youtube", "book", "doc"]);
+
+function ResourceTypeIcon({ type }: { type: string }) {
+  const kind = type.trim().toLowerCase();
+  const common = {
+    width: 12,
+    height: 12,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.9,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    "aria-hidden": true as const,
+  };
+
+  if (kind === "youtube") {
+    return (
+      <svg {...common}>
+        <rect x="2.5" y="5" width="19" height="14" rx="4" />
+        <polygon points="10 9 16 12 10 15 10 9" fill="currentColor" stroke="none" />
+      </svg>
+    );
+  }
+  if (kind === "video") {
+    return (
+      <svg {...common}>
+        <polygon points="6 4 20 12 6 20 6 4" />
+      </svg>
+    );
+  }
+  if (kind === "book") {
+    return (
+      <svg {...common}>
+        <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+        <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+      </svg>
+    );
+  }
+  if (kind === "doc") {
+    return (
+      <svg {...common}>
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+        <polyline points="14 2 14 8 20 8" />
+        <line x1="8" y1="13" x2="16" y2="13" />
+        <line x1="8" y1="17" x2="13" y2="17" />
+      </svg>
+    );
+  }
+  if (kind === "link") {
+    return (
+      <svg {...common}>
+        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...common}>
+      <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
+      <line x1="7" y1="7" x2="7.01" y2="7" />
+    </svg>
+  );
+}
+
+function ResourceTypeBadge({ type }: { type: string }) {
+  return (
+    <span className="section-lbl inline-flex min-w-[6.25rem] flex-none items-center justify-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border)] px-2 py-0.5 text-[10px]">
+      <ResourceTypeIcon type={type} />
+      <span className="truncate max-w-[6rem]">{type}</span>
+    </span>
+  );
 }
 
 export function RoadmapDetailView({
@@ -35,10 +110,10 @@ export function RoadmapDetailView({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmDeleteMsId, setConfirmDeleteMsId] = useState<string | null>(null);
   const [confirmDeleteTopicId, setConfirmDeleteTopicId] = useState<string | null>(null);
-  const [confirmDeleteResId, setConfirmDeleteResId] = useState<string | null>(null);
   const [showHeaderActions, setShowHeaderActions] = useState(false);
   const [expandedTopicMenuId, setExpandedTopicMenuId] = useState<string | null>(null);
-  const [detailTab, setDetailTab] = useState<"list" | "study-sheet">("list");
+  const [detailTab, setDetailTab] = useState<"list" | "notes" | "study-sheet">("list");
+  const [scratchpadMode, setScratchpadMode] = useState<"write" | "preview">("write");
   const [drawerState, setDrawerState] = useState<{
     topicId: string;
     milestoneTitle: string;
@@ -72,10 +147,21 @@ export function RoadmapDetailView({
   const scratchpadTimerRef = useRef<number | null>(null);
   const scratchpadDirtyRef = useRef(false);
 
-  // Add resource
+  // Add / edit resource
   const [resTitle, setResTitle] = useState("");
   const [resUrl, setResUrl] = useState("");
   const [resType, setResType] = useState("link");
+  const [resCustomType, setResCustomType] = useState("");
+  const [editingResId, setEditingResId] = useState<string | null>(null);
+  const [editResTitle, setEditResTitle] = useState("");
+  const [editResUrl, setEditResUrl] = useState("");
+  const [editResType, setEditResType] = useState("link");
+  const [editResCustomType, setEditResCustomType] = useState("");
+
+  const { hiddenIds: hiddenResIds, scheduleDelete: scheduleResDelete } = useDelayedDelete(
+    onNotify,
+    onError,
+  );
 
   const headingId = useId();
   const scratchpadId = useId();
@@ -483,19 +569,53 @@ export function RoadmapDetailView({
     e.preventDefault();
     const title = resTitle.trim();
     const url = resUrl.trim();
-    if (!title || !url) return;
+    const resolvedType = resType === "__custom__" ? resCustomType.trim() : resType;
+    if (!title || !url || !resolvedType) return;
     try {
       await api.addResource({
         roadmapId: roadmap.id,
         title,
         url,
-        type: resType,
+        type: resolvedType,
       });
       setResTitle("");
       setResUrl("");
       setResType("link");
+      setResCustomType("");
       await loadDetail();
       onNotify(`Added resource "${title}"`);
+    } catch (err) {
+      onError(formatError(err));
+    }
+  };
+
+  const handleSaveResourceEdit = async (e: FormEvent, resourceId: string) => {
+    e.preventDefault();
+    const title = editResTitle.trim();
+    const url = editResUrl.trim();
+    const resolvedType = editResType === "__custom__" ? editResCustomType.trim() : editResType;
+    if (!title || !url || !resolvedType) return;
+    try {
+      await api.updateResource(resourceId, {
+        title,
+        url,
+        type: resolvedType,
+      });
+      setEditingResId(null);
+      await loadDetail();
+      onNotify(`Updated resource "${title}"`);
+    } catch (err) {
+      onError(formatError(err));
+    }
+  };
+
+  const handleMoveTopicToMilestone = async (topicId: string, targetMilestoneId: string) => {
+    if (!targetMilestoneId) return;
+    try {
+      await api.moveTopicToMilestone(topicId, targetMilestoneId);
+      setExpandedTopicMenuId(null);
+      await Promise.all([loadDetail(), onDataChanged()]);
+      onNotify("Moved topic to selected day");
     } catch (err) {
       onError(formatError(err));
     }
@@ -652,6 +772,15 @@ export function RoadmapDetailView({
         <button
           type="button"
           role="tab"
+          aria-selected={detailTab === "notes"}
+          className="sn-mode-tab"
+          onClick={() => setDetailTab("notes")}
+        >
+          Notes &amp; Resources
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={detailTab === "study-sheet"}
           className="sn-mode-tab"
           onClick={() => setDetailTab("study-sheet")}
@@ -681,6 +810,29 @@ export function RoadmapDetailView({
             <section aria-label="Scratchpad notes" className="border-b border-[var(--border)] pb-6">
               <h2 className="sn-settings-heading">Scratchpad</h2>
               <MarkdownMath content={scratchpad.trim() || roadmap.scratchpad?.trim() || ""} />
+            </section>
+          )}
+
+          {resources.filter((r) => !hiddenResIds.has(r.id)).length > 0 && (
+            <section aria-label="Roadmap resources" className="border-b border-[var(--border)] pb-6">
+              <h2 className="sn-settings-heading">Roadmap Resources</h2>
+              <ul className="mt-2 space-y-1.5">
+                {resources
+                  .filter((r) => !hiddenResIds.has(r.id))
+                  .map((r) => (
+                    <li key={`sheet-res-${r.id}`} className="flex flex-wrap items-center gap-2 text-sm">
+                      <ResourceTypeBadge type={r.type} />
+                      <button
+                        type="button"
+                        className="text-[var(--accent)] hover:underline cursor-pointer text-left"
+                        title={r.url}
+                        onClick={() => handleOpenExternal(r.url)}
+                      >
+                        ↗ {r.title}
+                      </button>
+                    </li>
+                  ))}
+              </ul>
             </section>
           )}
 
@@ -1001,6 +1153,7 @@ export function RoadmapDetailView({
                         <h3 className="text-base font-semibold">{ms.title}</h3>
                         <span className="text-xs text-[var(--muted)] tabular">
                           {ms.status} · {doneCount}/{ms.topics.length} topics · {ms.durationDays}d
+                          {ms.loggedMinutes > 0 ? ` · ${formatDuration(ms.loggedMinutes)} logged` : ""}
                         </span>
                       </div>
                       {ms.objective && (
@@ -1104,13 +1257,20 @@ export function RoadmapDetailView({
                                 </button>
                               </form>
                             ) : (
-                              <span
-                                className={
-                                  topic.done ? "line-through text-[var(--muted)]" : undefined
-                                }
-                              >
-                                {topic.title}
-                              </span>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span
+                                  className={
+                                    topic.done ? "line-through text-[var(--muted)]" : undefined
+                                  }
+                                >
+                                  {topic.title}
+                                </span>
+                                {topic.loggedMinutes > 0 && (
+                                  <span className="font-mono text-[11px] text-[var(--muted)] tabular">
+                                    {formatDuration(topic.loggedMinutes)}
+                                  </span>
+                                )}
+                              </div>
                             )}
                           </div>
 
@@ -1248,6 +1408,27 @@ export function RoadmapDetailView({
                                 >
                                   Down
                                 </button>
+                                {milestones.length > 1 && (
+                                  <select
+                                    aria-label={`Move ${topic.title} to day`}
+                                    className="sn-input py-1 px-2 text-xs min-h-[28px] w-auto"
+                                    value=""
+                                    onChange={(e) =>
+                                      void handleMoveTopicToMilestone(topic.id, e.target.value)
+                                    }
+                                  >
+                                    <option value="" disabled>
+                                      Move to Day...
+                                    </option>
+                                    {milestones
+                                      .filter((m) => m.id !== ms.id)
+                                      .map((m) => (
+                                        <option key={m.id} value={m.id}>
+                                          Day {m.dayNumber} · {m.title}
+                                        </option>
+                                      ))}
+                                  </select>
+                                )}
                                 {confirmDeleteTopicId === topic.id ? (
                                   <>
                                     <button
@@ -1334,77 +1515,198 @@ export function RoadmapDetailView({
           </div>
         )}
       </div>
+      </>)}
 
-      {/* SCRATCHPAD */}
-      <div className="mb-6 border-b border-[var(--border)] pb-6">
-        <div className="mb-2 flex items-baseline justify-between">
-          <label htmlFor={scratchpadId} className="section-lbl">
-            Scratchpad
-          </label>
+      {detailTab === "notes" && (
+      <div className="space-y-6 pb-8">
+      {/* ROADMAP SCRATCHPAD */}
+      <div className="border-b border-[var(--border)] pb-6">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-3">
+            <label htmlFor={scratchpadId} className="section-lbl">
+              Roadmap Scratchpad
+            </label>
+            <div role="tablist" aria-label="Scratchpad mode" className="sn-mode-bar border-b-0">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={scratchpadMode === "write"}
+                className="sn-mode-tab"
+                onClick={() => setScratchpadMode("write")}
+              >
+                Write
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={scratchpadMode === "preview"}
+                className="sn-mode-tab"
+                onClick={() => {
+                  if (scratchpadDirtyRef.current) {
+                    void flushScratchpad(scratchpad);
+                  }
+                  setScratchpadMode("preview");
+                }}
+              >
+                Preview
+              </button>
+            </div>
+          </div>
           <span className="text-xs text-[var(--muted)]">{scratchpadStatus}</span>
         </div>
-        <textarea
-          id={scratchpadId}
-          className="sn-textarea"
-          placeholder="Notes, key concepts, or formulas for this roadmap..."
-          value={scratchpad}
-          onChange={(e) => handleScratchpadChange(e.target.value)}
-          onBlur={() => void flushScratchpad(scratchpad)}
-        />
+        {scratchpadMode === "write" ? (
+          <textarea
+            id={scratchpadId}
+            className="sn-textarea min-h-[12rem]"
+            placeholder="Notes, key concepts, or formulas for this roadmap (Markdown & KaTeX supported)..."
+            value={scratchpad}
+            onChange={(e) => handleScratchpadChange(e.target.value)}
+            onBlur={() => void flushScratchpad(scratchpad)}
+          />
+        ) : (
+          <div className="min-h-[12rem] rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] p-4">
+            {scratchpad.trim() ? (
+              <MarkdownMath content={scratchpad} />
+            ) : (
+              <p className="text-sm text-[var(--muted)]">
+                Nothing in the roadmap scratchpad yet.
+              </p>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* RESOURCES */}
+      {/* ROADMAP RESOURCES */}
       <div>
-        <h2 className="section-lbl mb-3">Resources</h2>
-        {resources.length === 0 ? (
-          <p className="py-2 text-sm text-[var(--muted)]">No resources added yet.</p>
+        <h2 className="section-lbl mb-3">Roadmap Resources</h2>
+        {resources.filter((r) => !hiddenResIds.has(r.id)).length === 0 ? (
+          <p className="py-2 text-sm text-[var(--muted)]">No roadmap resources added yet.</p>
         ) : (
           <ul>
-            {resources.map((r) => (
-              <li key={r.id} className="sn-nextup-row">
-                <span className="section-lbl w-14 flex-none">{r.type}</span>
-                <div className="min-w-0 flex-1">
-                  <a
-                    href={r.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex min-h-[44px] items-center underline"
-                  >
-                    {r.title}
-                  </a>
-                  <p className="truncate text-xs text-[var(--muted)]">{r.url}</p>
-                </div>
-                {confirmDeleteResId === r.id ? (
-                  <div className="flex flex-wrap gap-2 shrink-0">
-                    <button
-                      type="button"
-                      className="sn-btn sn-btn-danger"
-                      onClick={() => {
-                        setConfirmDeleteResId(null);
-                        void handleDeleteResource(r.id);
-                      }}
+            {resources
+              .filter((r) => !hiddenResIds.has(r.id))
+              .map((r) => (
+                <li key={r.id} className="sn-nextup-row items-center gap-3">
+                  {editingResId === r.id ? (
+                    <form
+                      onSubmit={(e) => void handleSaveResourceEdit(e, r.id)}
+                      className="grid flex-1 grid-cols-1 gap-2 py-1 md:grid-cols-[1.2fr_2fr_150px_auto_auto]"
                     >
-                      Confirm remove
-                    </button>
-                    <button
-                      type="button"
-                      className="sn-btn"
-                      onClick={() => setConfirmDeleteResId(null)}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    className="sn-btn sn-btn-danger"
-                    onClick={() => setConfirmDeleteResId(r.id)}
-                  >
-                    Remove
-                  </button>
-                )}
-              </li>
-            ))}
+                      <input
+                        type="text"
+                        className="sn-input"
+                        value={editResTitle}
+                        onChange={(e) => setEditResTitle(e.target.value)}
+                        aria-label="Edit resource title"
+                        required
+                      />
+                      <input
+                        type="url"
+                        className="sn-input"
+                        value={editResUrl}
+                        onChange={(e) => setEditResUrl(e.target.value)}
+                        aria-label="Edit resource URL"
+                        required
+                      />
+                      {editResType === "__custom__" ? (
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="text"
+                            autoFocus
+                            className="sn-input flex-1 min-w-0"
+                            placeholder="Custom type…"
+                            value={editResCustomType}
+                            onChange={(e) => setEditResCustomType(e.target.value)}
+                            aria-label="Custom resource type"
+                            required
+                          />
+                          <button
+                            type="button"
+                            className="sn-btn-quiet shrink-0 px-2"
+                            title="Back to preset types"
+                            aria-label="Back to preset types"
+                            onClick={() => {
+                              setEditResType("link");
+                              setEditResCustomType("");
+                            }}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ) : (
+                        <select
+                          className="sn-input"
+                          value={editResType}
+                          onChange={(e) => setEditResType(e.target.value)}
+                          aria-label="Edit resource type"
+                        >
+                          <option value="link">Link</option>
+                          <option value="video">Video</option>
+                          <option value="youtube">YouTube</option>
+                          <option value="book">Book</option>
+                          <option value="doc">Doc</option>
+                          <option value="__custom__">Custom…</option>
+                        </select>
+                      )}
+                      <button type="submit" className="sn-btn sn-btn-primary">
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        className="sn-btn"
+                        onClick={() => setEditingResId(null)}
+                      >
+                        Cancel
+                      </button>
+                    </form>
+                  ) : (
+                    <>
+                      <ResourceTypeBadge type={r.type} />
+                      <div className="min-w-0 flex-1">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenExternal(r.url)}
+                          className="block max-w-full truncate text-left text-sm font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                          title={r.url}
+                        >
+                          {r.title}
+                        </button>
+                        <p className="truncate font-mono text-xs text-[var(--muted)]">{r.url}</p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          className="sn-btn"
+                          onClick={() => {
+                            const lower = r.type.trim().toLowerCase();
+                            setEditingResId(r.id);
+                            setEditResTitle(r.title);
+                            setEditResUrl(r.url);
+                            if (PRESET_RESOURCE_TYPES.has(lower)) {
+                              setEditResType(lower);
+                              setEditResCustomType("");
+                            } else {
+                              setEditResType("__custom__");
+                              setEditResCustomType(r.type);
+                            }
+                          }}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="sn-btn sn-btn-danger"
+                          onClick={() =>
+                            scheduleResDelete(r.id, r.title, () => handleDeleteResource(r.id))
+                          }
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </li>
+              ))}
           </ul>
         )}
 
@@ -1416,7 +1718,7 @@ export function RoadmapDetailView({
           <h3 id={resFormId} className="section-lbl">
             Add resource link
           </h3>
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_1fr_130px_auto]">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-[1.2fr_2fr_150px_auto]">
             <div>
               <label htmlFor={resTitleId} className="section-lbl mb-1 block">
                 Title
@@ -1452,17 +1754,46 @@ export function RoadmapDetailView({
               <label htmlFor={resTypeId} className="section-lbl mb-1 block">
                 Type
               </label>
-              <select
-                id={resTypeId}
-                className="sn-input"
-                value={resType}
-                onChange={(e) => setResType(e.target.value)}
-              >
-                <option value="link">Link</option>
-                <option value="video">Video</option>
-                <option value="book">Book</option>
-                <option value="doc">Doc</option>
-              </select>
+              {resType === "__custom__" ? (
+                <div className="flex items-center gap-1">
+                  <input
+                    id={resTypeId}
+                    type="text"
+                    autoFocus
+                    className="sn-input flex-1 min-w-0"
+                    placeholder="Custom type…"
+                    value={resCustomType}
+                    onChange={(e) => setResCustomType(e.target.value)}
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="sn-btn-quiet shrink-0 px-2"
+                    title="Back to preset types"
+                    aria-label="Back to preset types"
+                    onClick={() => {
+                      setResType("link");
+                      setResCustomType("");
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              ) : (
+                <select
+                  id={resTypeId}
+                  className="sn-input"
+                  value={resType}
+                  onChange={(e) => setResType(e.target.value)}
+                >
+                  <option value="link">Link</option>
+                  <option value="video">Video</option>
+                  <option value="youtube">YouTube</option>
+                  <option value="book">Book</option>
+                  <option value="doc">Doc</option>
+                  <option value="__custom__">Custom…</option>
+                </select>
+              )}
             </div>
             <div className="flex items-end">
               <button type="submit" className="sn-btn w-full md:w-auto">
@@ -1472,7 +1803,8 @@ export function RoadmapDetailView({
           </div>
         </form>
       </div>
-      </>)}
+      </div>
+      )}
 
       <TopicDrawer
         topic={activeDrawerTopic}

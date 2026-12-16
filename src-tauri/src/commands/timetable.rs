@@ -7,7 +7,7 @@ use tauri::{AppHandle, Emitter, Runtime, State};
 
 use crate::db::models::{
     AddIcsFileInput, AddIcsUrlInput, CalendarSourceRecord, CreateScheduleInput, ScheduleRecord,
-    TimetableWeekView,
+    TimetableWeekView, UpdateCalendarSourceInput, UpdateScheduleInput,
 };
 use crate::db::{timetable_repo, today_repo};
 use crate::state::AppState;
@@ -46,12 +46,42 @@ pub fn create_schedule(
 }
 
 #[tauri::command]
+pub fn update_schedule<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    schedule_id: String,
+    input: UpdateScheduleInput,
+) -> Result<ScheduleRecord, CommandError> {
+    let updated = {
+        let db = state.lock_db()?;
+        timetable_repo::update_schedule(db.conn(), &schedule_id, input)?
+    };
+    let _ = app.emit("data:changed", ());
+    Ok(updated)
+}
+
+#[tauri::command]
 pub fn delete_schedule(
     state: State<'_, AppState>,
     schedule_id: String,
 ) -> Result<(), CommandError> {
     let db = state.lock_db()?;
     Ok(timetable_repo::delete_schedule(db.conn(), &schedule_id)?)
+}
+
+#[tauri::command]
+pub fn bulk_delete_timetable_items<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    schedule_ids: Vec<String>,
+    one_off_ids: Vec<String>,
+) -> Result<usize, CommandError> {
+    let deleted = {
+        let mut db = state.lock_db()?;
+        timetable_repo::bulk_delete_timetable_items(db.conn_mut(), &schedule_ids, &one_off_ids)?
+    };
+    let _ = app.emit("data:changed", ());
+    Ok(deleted)
 }
 
 #[tauri::command]
@@ -140,6 +170,24 @@ pub async fn refresh_ics_source(
         &raw_ics,
         Utc::now(),
     )?)
+}
+
+#[tauri::command]
+pub fn update_calendar_source<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    source_id: String,
+    mut input: UpdateCalendarSourceInput,
+) -> Result<CalendarSourceRecord, CommandError> {
+    if let Some(ref url) = input.ical_url {
+        input.ical_url = Some(normalize_ics_url(url)?);
+    }
+    let updated = {
+        let db = state.lock_db()?;
+        timetable_repo::update_calendar_source(db.conn(), &source_id, input)?
+    };
+    let _ = app.emit("data:changed", ());
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -239,4 +287,81 @@ async fn fetch_ics_over_http(url: &str) -> Result<String, CommandError> {
         code: "validation",
         message: "calendar feed is not valid UTF-8 text".into(),
     })
+}
+
+/// Spawns a background thread that refreshes active URL `.ics` feeds 15 seconds after startup
+/// and every 60 minutes thereafter. Keeps cached events intact and logs warnings when offline.
+pub fn spawn_ics_auto_refresh<R: Runtime>(
+    app: AppHandle<R>,
+    db: std::sync::Arc<std::sync::Mutex<crate::db::Database>>,
+) {
+    std::thread::Builder::new()
+        .name("studynexus-ics-sync".into())
+        .spawn(move || {
+            std::thread::sleep(Duration::from_secs(15));
+            loop {
+                let active_url_sources: Vec<(String, String, String)> = {
+                    let Ok(guard) = db.lock() else {
+                        std::thread::sleep(Duration::from_secs(3600));
+                        continue;
+                    };
+                    timetable_repo::list_calendar_sources(guard.conn())
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|s| s.active && s.source_kind == "url")
+                        .filter_map(|s| s.ical_url.map(|u| (s.id, s.name, u)))
+                        .collect()
+                };
+
+                let mut any_updated = false;
+                for (source_id, name, raw_url) in active_url_sources {
+                    let Ok(url) = normalize_ics_url(&raw_url) else {
+                        continue;
+                    };
+                    match tauri::async_runtime::block_on(fetch_ics_over_http(&url)) {
+                        Ok(raw_ics) => {
+                            let saved = {
+                                let Ok(guard) = db.lock() else {
+                                    continue;
+                                };
+                                timetable_repo::update_ics_source_raw(
+                                    guard.conn(),
+                                    &source_id,
+                                    &raw_ics,
+                                    Utc::now(),
+                                )
+                            };
+                            match saved {
+                                Ok(rec) => {
+                                    any_updated = true;
+                                    tauri_plugin_log::log::info!(
+                                        "Auto-refreshed .ics feed '{}' ({} events)",
+                                        rec.name,
+                                        rec.event_count
+                                    );
+                                }
+                                Err(err) => {
+                                    tauri_plugin_log::log::warn!(
+                                        "Failed saving auto-refreshed .ics feed '{name}': {err}"
+                                    );
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            tauri_plugin_log::log::warn!(
+                                "Skipped auto-refresh for .ics feed '{name}': {}",
+                                err.message
+                            );
+                        }
+                    }
+                }
+
+                if any_updated {
+                    let _ = app.emit("data:changed", ());
+                }
+
+                std::thread::sleep(Duration::from_secs(3600));
+            }
+        })
+        .ok();
 }

@@ -8,7 +8,7 @@ use studynexus_core::parser::parse_markdown_table;
 use super::models::{
     AddResourceInput, CreateMilestoneInput, CreateRoadmapInput, CreateSubjectInput,
     MilestoneWithTopics, ResourceRecord, RoadmapDetail, RoadmapListFilter, RoadmapSummary,
-    SubjectRecord, TopicRecord, UpdateMilestoneInput, UpdateRoadmapInput,
+    SubjectRecord, TopicRecord, UpdateMilestoneInput, UpdateResourceInput, UpdateRoadmapInput,
 };
 use super::topic_repo::map_topic_row;
 use super::{
@@ -182,6 +182,7 @@ pub fn get_roadmap(conn: &Connection, roadmap_id: &str) -> Result<RoadmapDetail,
                 status: row.get(5)?,
                 completed_at: row.get(6)?,
                 duration_days: row.get(7)?,
+                logged_minutes: 0,
                 created_at: row.get(8)?,
                 updated_at: row.get(9)?,
                 topics: Vec::new(),
@@ -201,8 +202,24 @@ pub fn get_roadmap(conn: &Connection, roadmap_id: &str) -> Result<RoadmapDetail,
         .query_map(params![roadmap_id], map_topic_row)?
         .collect::<Result<Vec<_>, _>>()?;
 
+    let mut mins_stmt = conn.prepare(
+        "SELECT topic_id, COALESCE(SUM(duration_minutes), 0)
+         FROM session
+         WHERE roadmap_id = ?1 AND topic_id IS NOT NULL
+         GROUP BY topic_id",
+    )?;
+    let mut topic_minutes_map: HashMap<String, i64> = HashMap::new();
+    let mins_rows = mins_stmt.query_map(params![roadmap_id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+    })?;
+    for row in mins_rows {
+        let (tid, mins) = row?;
+        topic_minutes_map.insert(tid, mins);
+    }
+
     let mut by_milestone: HashMap<String, Vec<TopicRecord>> = HashMap::new();
-    for topic in topics {
+    for mut topic in topics {
+        topic.logged_minutes = topic_minutes_map.get(&topic.id).copied().unwrap_or(0);
         by_milestone
             .entry(topic.milestone_id.clone())
             .or_default()
@@ -210,6 +227,7 @@ pub fn get_roadmap(conn: &Connection, roadmap_id: &str) -> Result<RoadmapDetail,
     }
     for ms in &mut milestones {
         if let Some(list) = by_milestone.remove(&ms.id) {
+            ms.logged_minutes = list.iter().map(|t| t.logged_minutes).sum();
             ms.topics = list;
         }
     }
@@ -636,6 +654,7 @@ pub fn add_milestone(
             completed_at: t_completed,
             notes_markdown: None,
             resources: Vec::new(),
+            logged_minutes: 0,
             created_at: now.clone(),
             updated_at: now.clone(),
         });
@@ -651,6 +670,7 @@ pub fn add_milestone(
         status: status.to_string(),
         completed_at,
         duration_days,
+        logged_minutes: 0,
         created_at: now.clone(),
         updated_at: now,
         topics: created_topics,
@@ -810,6 +830,82 @@ pub fn add_resource(
         url: url.to_string(),
         resource_type: resource_type.to_string(),
         created_at: now.clone(),
+        updated_at: now,
+    })
+}
+
+/// Updates an existing roadmap resource link (title, url, and/or type).
+pub fn update_resource(
+    conn: &Connection,
+    resource_id: &str,
+    input: UpdateResourceInput,
+) -> Result<ResourceRecord, DbError> {
+    let existing = conn
+        .query_row(
+            "SELECT id, roadmap_id, title, url, type, created_at, updated_at
+             FROM resource WHERE id = ?1",
+            params![resource_id],
+            |row| {
+                Ok(ResourceRecord {
+                    id: row.get(0)?,
+                    roadmap_id: row.get(1)?,
+                    title: row.get(2)?,
+                    url: row.get(3)?,
+                    resource_type: row.get(4)?,
+                    created_at: row.get(5)?,
+                    updated_at: row.get(6)?,
+                })
+            },
+        )
+        .optional()?
+        .ok_or_else(|| DbError::NotFound(format!("resource '{resource_id}'")))?;
+
+    let title = match input.title {
+        Some(t) => {
+            let trimmed = t.trim().to_string();
+            if trimmed.is_empty() {
+                return Err(DbError::Validation("resource title cannot be empty".into()));
+            }
+            trimmed
+        }
+        None => existing.title,
+    };
+
+    let url = match input.url {
+        Some(u) => {
+            let trimmed = u.trim().to_string();
+            if trimmed.is_empty() {
+                return Err(DbError::Validation("resource url cannot be empty".into()));
+            }
+            trimmed
+        }
+        None => existing.url,
+    };
+
+    let resource_type = match input.resource_type {
+        Some(rt) => {
+            let trimmed = rt.trim().to_string();
+            if trimmed.is_empty() {
+                return Err(DbError::Validation("resource type cannot be empty".into()));
+            }
+            trimmed
+        }
+        None => existing.resource_type,
+    };
+
+    let now = now_utc_rfc3339();
+    conn.execute(
+        "UPDATE resource SET title = ?2, url = ?3, type = ?4, updated_at = ?5 WHERE id = ?1",
+        params![resource_id, title, url, resource_type, now],
+    )?;
+
+    Ok(ResourceRecord {
+        id: existing.id,
+        roadmap_id: existing.roadmap_id,
+        title,
+        url,
+        resource_type,
+        created_at: existing.created_at,
         updated_at: now,
     })
 }

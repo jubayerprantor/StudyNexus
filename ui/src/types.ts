@@ -219,6 +219,7 @@ export interface TopicRecord {
   completedAt: string | null;
   notesMarkdown: string | null;
   resources: TopicResource[];
+  loggedMinutes: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -232,6 +233,7 @@ export interface MilestoneWithTopics {
   status: "pending" | "partial" | "completed" | "missed";
   completedAt: string | null;
   durationDays: number;
+  loggedMinutes: number;
   createdAt: string;
   updatedAt: string;
   topics: TopicRecord[];
@@ -389,6 +391,11 @@ export interface DesktopPrefs {
   syncThemes: boolean;
   defaultDarkTheme: string;
   defaultLightTheme: string;
+  classReminderMinutes: number;
+  taskRemindersEnabled: boolean;
+  streakNudgeEnabled: boolean;
+  streakNudgeTime: string;
+  completionChimeEnabled: boolean;
 }
 
 export interface StreakPolicyRecord {

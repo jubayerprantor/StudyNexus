@@ -141,6 +141,10 @@ export const api = {
     url: string;
     type: string;
   }) => invoke<ResourceRecord>("add_resource", { input }),
+  updateResource: (
+    resourceId: string,
+    input: { title?: string; url?: string; type?: string },
+  ) => invoke<ResourceRecord>("update_resource", { resourceId, input }),
   deleteResource: (resourceId: string) =>
     invoke<void>("delete_resource", { resourceId }),
 
@@ -154,6 +158,8 @@ export const api = {
     invoke<void>("delete_topic", { topicId }),
   reorderTopics: (milestoneId: string, orderedIds: string[]) =>
     invoke<TopicRecord[]>("reorder_topics", { milestoneId, orderedIds }),
+  moveTopicToMilestone: (topicId: string, targetMilestoneId: string) =>
+    invoke<TopicRecord>("move_topic_to_milestone", { topicId, targetMilestoneId }),
   updateTopicNotes: (topicId: string, notesMarkdown: string | null) =>
     invoke<TopicRecord>("update_topic_notes", { topicId, notesMarkdown }),
   updateTopicResources: (topicId: string, resources: TopicResource[]) =>
@@ -174,8 +180,23 @@ export const api = {
     invoke<SessionRecord[]>("list_sessions", {
       filter: typeof filter === "number" ? { limit: filter } : filter,
     }),
+  updateSession: (
+    sessionId: string,
+    input: {
+      title?: string;
+      durationMinutes?: number;
+      roadmapId?: string | null;
+      topicId?: string | null;
+      notes?: string | null;
+      mode?: TimerMode;
+      localDate?: string;
+      occurredAt?: string;
+    },
+  ) => invoke<SessionRecord>("update_session", { sessionId, input }),
   deleteSession: (sessionId: string) =>
     invoke<void>("delete_session", { sessionId }),
+  bulkDeleteSessions: (sessionIds: string[]) =>
+    invoke<number>("bulk_delete_sessions", { sessionIds }),
   logSession: (input: {
     roadmapId?: string | null;
     subjectId?: string | null;
@@ -185,12 +206,21 @@ export const api = {
     durationMinutes: number;
     interruptions?: number;
     notes?: string | null;
+    occurredAt?: string;
   }) => invoke<SessionRecord>("log_session", { input }),
 
   createOneOffTask: (title: string, time?: string | null, date?: string | null) =>
     invoke<NextUpOneOffItem>("create_one_off_task", {
       input: { title, time: time ?? null, date: date ?? null },
     }),
+  updateOneOffTask: (
+    taskId: string,
+    input: { title?: string; date?: string; time?: string | null },
+  ) => invoke<NextUpOneOffItem>("update_one_off_task", { taskId, input }),
+  moveOneOffTaskToTomorrow: (taskId: string) =>
+    invoke<NextUpOneOffItem>("move_one_off_task_to_tomorrow", { taskId }),
+  moveUnfinishedTasksToTomorrow: () =>
+    invoke<number>("move_unfinished_tasks_to_tomorrow"),
   toggleOneOffTask: (taskId: string, done: boolean) =>
     invoke<NextUpOneOffItem>("toggle_one_off_task", { taskId, done }),
   deleteOneOffTask: (taskId: string) =>
@@ -213,14 +243,33 @@ export const api = {
     roadmapId?: string | null;
     color?: string | null;
   }) => invoke<ScheduleRecord[]>("create_schedule", { input }),
+  updateSchedule: (
+    scheduleId: string,
+    input: {
+      title?: string;
+      kind?: ScheduleKind;
+      dayOfWeek?: number | null;
+      date?: string | null;
+      startTime?: string;
+      endTime?: string;
+      roadmapId?: string | null;
+      color?: string | null;
+    },
+  ) => invoke<ScheduleRecord>("update_schedule", { scheduleId, input }),
   deleteSchedule: (scheduleId: string) =>
     invoke<void>("delete_schedule", { scheduleId }),
+  bulkDeleteTimetableItems: (scheduleIds: string[], oneOffIds: string[]) =>
+    invoke<number>("bulk_delete_timetable_items", { scheduleIds, oneOffIds }),
 
   listCalendarSources: () => invoke<CalendarSourceRecord[]>("list_calendar_sources"),
   addIcsFileSource: (input: { name: string; rawIcs: string; color?: string | null }) =>
     invoke<CalendarSourceRecord>("add_ics_file_source", { input }),
   addIcsUrlSource: (input: { name: string; icalUrl: string; color?: string | null }) =>
     invoke<CalendarSourceRecord>("add_ics_url_source", { input }),
+  updateCalendarSource: (
+    sourceId: string,
+    input: { name?: string; icalUrl?: string; color?: string; active?: boolean },
+  ) => invoke<CalendarSourceRecord>("update_calendar_source", { sourceId, input }),
   refreshIcsSource: (sourceId: string) =>
     invoke<CalendarSourceRecord>("refresh_ics_source", { sourceId }),
   toggleCalendarSource: (sourceId: string, active: boolean) =>
@@ -254,6 +303,8 @@ export const api = {
   listCustomThemes: () => invoke<InstalledTheme[]>("list_custom_themes"),
   installCustomTheme: (fileName: string, rawJson: string) =>
     invoke<InstalledTheme>("install_custom_theme", { fileName, rawJson }),
+  deleteCustomTheme: (fileName: string) =>
+    invoke<DesktopPrefs>("delete_custom_theme", { fileName }),
   openThemesFolder: () => invoke<void>("open_themes_folder"),
   getStarterThemeTemplate: () => invoke<string>("get_starter_theme_template"),
   getDiagnosticsInfo: () => invoke<DiagnosticsInfo>("get_diagnostics_info"),
@@ -266,6 +317,8 @@ export const api = {
     invoke<string>("export_roadmap_markdown", { roadmapId }),
   saveMarkdownFile: (defaultName: string, content: string) =>
     invoke<string | null>("save_markdown_file", { defaultName, content }),
+  saveLogsFile: (defaultName: string, content: string, format: "csv" | "md") =>
+    invoke<string | null>("save_logs_file", { defaultName, content, format }),
   getBackupSyncStatus: () => invoke<BackupSyncStatus>("get_backup_sync_status"),
   pickLocalSyncFolder: () => invoke<string | null>("pick_local_sync_folder"),
   configureLocalSync: (enabled: boolean, dir?: string | null) =>

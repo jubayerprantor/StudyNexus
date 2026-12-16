@@ -160,6 +160,8 @@ pub struct TopicRecord {
     pub notes_markdown: Option<String>,
     #[serde(default)]
     pub resources: Vec<TopicResource>,
+    #[serde(default)]
+    pub logged_minutes: i64,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -183,6 +185,8 @@ pub struct MilestoneWithTopics {
     pub status: String,
     pub completed_at: Option<String>,
     pub duration_days: i64,
+    #[serde(default)]
+    pub logged_minutes: i64,
     pub created_at: String,
     pub updated_at: String,
     pub topics: Vec<TopicRecord>,
@@ -320,6 +324,15 @@ pub struct AddResourceInput {
     pub resource_type: String,
 }
 
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateResourceInput {
+    pub title: Option<String>,
+    pub url: Option<String>,
+    #[serde(rename = "type")]
+    pub resource_type: Option<String>,
+}
+
 // ---------------------------------------------------------------------------
 // Sessions & Stats
 // ---------------------------------------------------------------------------
@@ -354,6 +367,22 @@ pub struct LogSessionInput {
     pub interruptions: i64,
     pub notes: Option<String>,
     /// Optional explicit UTC timestamp (used by tests and importers; defaults to now).
+    pub occurred_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateSessionInput {
+    pub title: Option<String>,
+    pub duration_minutes: Option<i64>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub roadmap_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub topic_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub notes: Option<Option<String>>,
+    pub mode: Option<String>,
+    pub local_date: Option<String>,
     pub occurred_at: Option<DateTime<Utc>>,
 }
 
@@ -543,6 +572,15 @@ pub struct CreateOneOffTaskInput {
     pub date: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateOneOffTaskInput {
+    pub title: Option<String>,
+    pub date: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub time: Option<Option<String>>,
+}
+
 // ---------------------------------------------------------------------------
 // Timetable Schedules & .ics Calendar Sources
 // ---------------------------------------------------------------------------
@@ -576,6 +614,32 @@ pub struct CreateScheduleInput {
     pub end_time: String,
     pub roadmap_id: Option<String>,
     pub color: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateScheduleInput {
+    pub title: Option<String>,
+    pub kind: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub day_of_week: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub date: Option<Option<String>>,
+    pub start_time: Option<String>,
+    pub end_time: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub roadmap_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub color: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCalendarSourceInput {
+    pub name: Option<String>,
+    pub ical_url: Option<String>,
+    pub color: Option<String>,
+    pub active: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

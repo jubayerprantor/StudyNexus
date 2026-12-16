@@ -56,8 +56,18 @@ pub fn run() {
             let db_arc = state.db_arc();
             let timer = state.timer.clone();
             app.manage(state);
-            timer.spawn_worker(app.handle().clone(), db_arc);
+            timer.spawn_worker(app.handle().clone(), db_arc.clone());
+            desktop::spawn_reminder_worker(app.handle().clone(), db_arc.clone());
+            commands::timetable::spawn_ics_auto_refresh(app.handle().clone(), db_arc);
             desktop::setup_tray(app)?;
+
+            tauri_plugin_log::log::info!(
+                "StudyNexus v{} initialized on {} ({}); db={}",
+                env!("CARGO_PKG_VERSION"),
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+                db_path.display()
+            );
 
             let prefs = desktop::load_stored_prefs(&app_data_dir);
             let _ = desktop::apply_global_shortcut(app.handle(), &prefs.widget_shortcut);
@@ -110,6 +120,7 @@ pub fn run() {
 
     app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {
+            tauri_plugin_log::log::info!("StudyNexus shutting down; checkpointing timer.");
             if let Some(state) = app_handle.try_state::<AppState>() {
                 let db = state.db_arc();
                 let _ = state.timer.checkpoint_and_shutdown(&db);

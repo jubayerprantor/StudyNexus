@@ -261,6 +261,11 @@ impl TimerService {
 
         let notify = crate::desktop::should_notify_completion(app);
         if let Some(ref session) = logged {
+            tauri_plugin_log::log::info!(
+                "Timer session logged: '{}' ({}m)",
+                session.title,
+                session.duration_minutes
+            );
             let _ = app.emit("timer:session-logged", session);
             if notify {
                 crate::desktop::send_native_notification(
@@ -389,6 +394,28 @@ impl TimerService {
             let _ = apply_events_and_checkpoint(db, &state_snapshot, &events)?;
         }
         Ok(payload)
+    }
+
+    /// Syncs updated focus/break durations and auto-start settings into the timer runtime
+    /// immediately (updating idle target display without disrupting an active session).
+    pub fn sync_from_settings(
+        &self,
+        settings: &crate::db::models::SettingsRecord,
+    ) -> Result<TimerSyncPayload, DbError> {
+        let now_ms = self.now_ms();
+        let mut rt = self
+            .inner
+            .lock()
+            .map_err(|_| DbError::Validation("timer mutex poisoned".into()))?;
+        rt.state.config.auto_start_pomodoro = settings.auto_start_pomodoro;
+        let focus_secs = (settings.focus_duration_mins.max(1) as u64) * 60;
+        let break_secs = (settings.break_duration_mins.max(1) as u64) * 60;
+        rt.state.config.focus_duration_secs = focus_secs;
+        rt.state.config.break_duration_secs = break_secs;
+        if rt.state.phase == TimerPhase::Idle && rt.state.config.mode != TimerMode::Continuous {
+            rt.state.phase_target_secs = focus_secs;
+        }
+        Ok(payload_from_runtime(&rt, now_ms))
     }
 
     /// Starts or resumes the timer, loading current duration settings when starting from idle.

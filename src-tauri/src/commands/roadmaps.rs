@@ -6,7 +6,7 @@ use tauri::State;
 use crate::db::models::{
     AddResourceInput, CreateMilestoneInput, CreateRoadmapInput, CreateSubjectInput,
     MilestoneWithTopics, ResourceRecord, RoadmapDetail, RoadmapListFilter, RoadmapSummary,
-    SubjectRecord, UpdateMilestoneInput, UpdateRoadmapInput,
+    SubjectRecord, UpdateMilestoneInput, UpdateResourceInput, UpdateRoadmapInput,
 };
 use crate::db::roadmap_repo;
 use crate::state::AppState;
@@ -162,6 +162,20 @@ pub fn add_resource(
 ) -> Result<ResourceRecord, CommandError> {
     let db = state.lock_db()?;
     Ok(roadmap_repo::add_resource(db.conn(), input)?)
+}
+
+#[tauri::command]
+pub fn update_resource(
+    state: State<'_, AppState>,
+    resource_id: String,
+    input: UpdateResourceInput,
+) -> Result<ResourceRecord, CommandError> {
+    let db = state.lock_db()?;
+    Ok(roadmap_repo::update_resource(
+        db.conn(),
+        &resource_id,
+        input,
+    )?)
 }
 
 #[tauri::command]

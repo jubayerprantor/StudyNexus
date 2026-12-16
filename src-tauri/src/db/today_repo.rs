@@ -8,7 +8,7 @@ use studynexus_core::streak::parse_timezone;
 
 use super::models::{
     CreateOneOffTaskInput, NextUpEntry, NextUpOneOffItem, NextUpScheduleItem, NextUpTopicItem,
-    TodayOverview, WeekDaySummary, WeekSegment,
+    TodayOverview, UpdateOneOffTaskInput, WeekDaySummary, WeekSegment,
 };
 use super::settings_repo::get_settings;
 use super::timetable_repo::expand_active_ics_for_range;
@@ -307,6 +307,123 @@ pub fn toggle_one_off_task(
         },
     )
     .map_err(DbError::Sqlite)
+}
+
+/// Updates an existing one-off task's title, date, and/or optional time.
+pub fn update_one_off_task(
+    conn: &Connection,
+    task_id: &str,
+    input: UpdateOneOffTaskInput,
+) -> Result<NextUpOneOffItem, DbError> {
+    let existing = conn
+        .query_row(
+            "SELECT id, title, date, time, completed_at FROM one_off_task WHERE id = ?1",
+            params![task_id],
+            |row| {
+                let completed: Option<String> = row.get(4)?;
+                Ok(NextUpOneOffItem {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    date: row.get(2)?,
+                    time: row.get(3)?,
+                    done: completed.is_some(),
+                })
+            },
+        )
+        .optional()?
+        .ok_or_else(|| DbError::NotFound(format!("one_off_task '{task_id}'")))?;
+
+    let title = match input.title {
+        Some(t) => {
+            let trimmed = t.trim().to_string();
+            if trimmed.is_empty() {
+                return Err(DbError::Validation("task title cannot be empty".into()));
+            }
+            trimmed
+        }
+        None => existing.title,
+    };
+
+    let date = match input.date {
+        Some(d) => {
+            let trimmed = d.trim().to_string();
+            NaiveDate::parse_from_str(&trimmed, "%Y-%m-%d").map_err(|_| {
+                DbError::Validation(format!("invalid date '{trimmed}' (expected YYYY-MM-DD)"))
+            })?;
+            trimmed
+        }
+        None => existing.date,
+    };
+
+    let time = match input.time {
+        Some(None) => None,
+        Some(Some(t)) => {
+            let trimmed = t.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        }
+        None => existing.time,
+    };
+
+    let now = now_utc_rfc3339();
+    conn.execute(
+        "UPDATE one_off_task SET title = ?2, date = ?3, time = ?4, updated_at = ?5 WHERE id = ?1",
+        params![task_id, title, date, time, now],
+    )?;
+
+    Ok(NextUpOneOffItem {
+        id: existing.id,
+        title,
+        date,
+        time,
+        done: existing.done,
+    })
+}
+
+/// Moves a single one-off task to tomorrow (`today + 1` in the user's configured timezone).
+pub fn move_one_off_task_to_tomorrow(
+    conn: &Connection,
+    task_id: &str,
+    now_utc: DateTime<Utc>,
+) -> Result<NextUpOneOffItem, DbError> {
+    let settings = get_settings(conn)?;
+    let tz = parse_timezone(&settings.timezone)?;
+    let tomorrow = (now_utc.with_timezone(&tz).date_naive() + Duration::days(1))
+        .format("%Y-%m-%d")
+        .to_string();
+    update_one_off_task(
+        conn,
+        task_id,
+        UpdateOneOffTaskInput {
+            date: Some(tomorrow),
+            ..Default::default()
+        },
+    )
+}
+
+/// Moves all unfinished one-off tasks scheduled for today (or earlier) to tomorrow.
+pub fn move_unfinished_tasks_to_tomorrow(
+    conn: &Connection,
+    now_utc: DateTime<Utc>,
+) -> Result<usize, DbError> {
+    let settings = get_settings(conn)?;
+    let tz = parse_timezone(&settings.timezone)?;
+    let today_date = now_utc.with_timezone(&tz).date_naive();
+    let today = today_date.format("%Y-%m-%d").to_string();
+    let tomorrow = (today_date + Duration::days(1))
+        .format("%Y-%m-%d")
+        .to_string();
+    let now = now_utc_rfc3339();
+    let moved = conn.execute(
+        "UPDATE one_off_task
+         SET date = ?1, updated_at = ?2
+         WHERE date = ?3 AND completed_at IS NULL",
+        params![tomorrow, now, today],
+    )?;
+    Ok(moved)
 }
 
 /// Deletes a one-off task.

@@ -5,6 +5,7 @@ use tauri::State;
 
 use crate::db::models::{
     AnalyticsOverview, LogSessionInput, OverallStats, SessionFilter, SessionRecord,
+    UpdateSessionInput,
 };
 use crate::db::session_repo;
 use crate::state::AppState;
@@ -33,9 +34,35 @@ pub fn list_sessions(
 }
 
 #[tauri::command]
+pub fn update_session(
+    state: State<'_, AppState>,
+    session_id: String,
+    input: UpdateSessionInput,
+) -> Result<SessionRecord, CommandError> {
+    let mut db = state.lock_db()?;
+    Ok(session_repo::update_session(
+        db.conn_mut(),
+        &session_id,
+        input,
+    )?)
+}
+
+#[tauri::command]
 pub fn delete_session(state: State<'_, AppState>, session_id: String) -> Result<(), CommandError> {
     let mut db = state.lock_db()?;
     Ok(session_repo::delete_session(db.conn_mut(), &session_id)?)
+}
+
+#[tauri::command]
+pub fn bulk_delete_sessions(
+    state: State<'_, AppState>,
+    session_ids: Vec<String>,
+) -> Result<usize, CommandError> {
+    let mut db = state.lock_db()?;
+    Ok(session_repo::bulk_delete_sessions(
+        db.conn_mut(),
+        &session_ids,
+    )?)
 }
 
 #[tauri::command]

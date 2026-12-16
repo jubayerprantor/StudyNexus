@@ -14,6 +14,7 @@ use studynexus_core::streak::parse_timezone;
 use super::models::{
     CalendarSourceRecord, CreateScheduleInput, NextUpOneOffItem, NextUpScheduleItem,
     ScheduleRecord, TimetableDayColumn, TimetableDayEntry, TimetableIcsItem, TimetableWeekView,
+    UpdateCalendarSourceInput, UpdateScheduleInput,
 };
 use super::settings_repo::get_settings;
 use super::{new_id, normalize_curated_color, now_utc_rfc3339, to_sqlite_bool, DbError};
@@ -136,6 +137,152 @@ pub fn create_schedule(
     Ok(records)
 }
 
+/// Updates an existing manual schedule entry (title, kind, weekday/date, times, roadmap, color).
+pub fn update_schedule(
+    conn: &Connection,
+    schedule_id: &str,
+    input: UpdateScheduleInput,
+) -> Result<ScheduleRecord, DbError> {
+    let existing = get_schedule_by_id(conn, schedule_id)?;
+
+    let title = match input.title {
+        Some(t) => {
+            let trimmed = t.trim().to_string();
+            if trimmed.is_empty() {
+                return Err(DbError::Validation("schedule title cannot be empty".into()));
+            }
+            trimmed
+        }
+        None => existing.title,
+    };
+
+    let kind = match input.kind {
+        Some(ref k) => validate_kind(k)?.to_string(),
+        None => existing.kind,
+    };
+
+    let start_time = match input.start_time {
+        Some(ref st) => validate_hhmm(st, "start time")?,
+        None => existing.start_time,
+    };
+    let end_time = match input.end_time {
+        Some(ref et) => validate_hhmm(et, "end time")?,
+        None => existing.end_time,
+    };
+    if end_time < start_time {
+        return Err(DbError::Validation(
+            "end time cannot be earlier than start time".into(),
+        ));
+    }
+
+    let roadmap_id = match input.roadmap_id {
+        Some(None) => None,
+        Some(Some(rid)) => {
+            let trimmed = rid.trim().to_string();
+            if trimmed.is_empty() {
+                None
+            } else {
+                let exists: Option<String> = conn
+                    .query_row("SELECT id FROM roadmap WHERE id = ?1", params![trimmed], |r| {
+                        r.get(0)
+                    })
+                    .optional()?;
+                if exists.is_none() {
+                    return Err(DbError::NotFound(format!("roadmap '{trimmed}'")));
+                }
+                Some(trimmed)
+            }
+        }
+        None => existing.roadmap_id,
+    };
+
+    let color = match input.color {
+        Some(None) => None,
+        Some(Some(c)) => {
+            let trimmed = c.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(normalize_curated_color(trimmed)?)
+            }
+        }
+        None => {
+            // Keep existing explicit color column from DB rather than coalesced roadmap color
+            conn.query_row(
+                "SELECT color FROM schedule WHERE id = ?1",
+                params![schedule_id],
+                |r| r.get(0),
+            )?
+        }
+    };
+
+    let day_of_week = match input.day_of_week {
+        Some(None) => None,
+        Some(Some(d)) => {
+            if !(0..=6).contains(&d) {
+                return Err(DbError::Validation(format!(
+                    "invalid dayOfWeek '{d}' (expected 0..6 for Sun..Sat)"
+                )));
+            }
+            Some(d)
+        }
+        None => existing.day_of_week,
+    };
+
+    let date = match input.date {
+        Some(None) => None,
+        Some(Some(d)) => {
+            let trimmed = d.trim().to_string();
+            if trimmed.is_empty() {
+                None
+            } else {
+                NaiveDate::parse_from_str(&trimmed, "%Y-%m-%d").map_err(|_| {
+                    DbError::Validation(format!("invalid date '{trimmed}' (expected YYYY-MM-DD)"))
+                })?;
+                Some(trimmed)
+            }
+        }
+        None => existing.date,
+    };
+
+    let (final_day, final_date) = match (day_of_week, date) {
+        (Some(d), None) => (Some(d), None),
+        (None, Some(dt)) => (None, Some(dt)),
+        (Some(_), Some(_)) => {
+            return Err(DbError::Validation(
+                "schedule cannot have both dayOfWeek and date".into(),
+            ));
+        }
+        (None, None) => {
+            return Err(DbError::Validation(
+                "choose at least one weekday or a specific date".into(),
+            ));
+        }
+    };
+
+    let now = now_utc_rfc3339();
+    conn.execute(
+        "UPDATE schedule
+         SET roadmap_id = ?2, title = ?3, kind = ?4, day_of_week = ?5, date = ?6,
+             start_time = ?7, end_time = ?8, color = ?9, updated_at = ?10
+         WHERE id = ?1",
+        params![
+            schedule_id,
+            roadmap_id,
+            title,
+            kind,
+            final_day,
+            final_date,
+            start_time,
+            end_time,
+            color,
+            now
+        ],
+    )?;
+
+    get_schedule_by_id(conn, schedule_id)
+}
+
 /// Deletes a manual schedule entry (and cascades its completion rows).
 pub fn delete_schedule(conn: &Connection, schedule_id: &str) -> Result<(), DbError> {
     let deleted = conn.execute("DELETE FROM schedule WHERE id = ?1", params![schedule_id])?;
@@ -143,6 +290,27 @@ pub fn delete_schedule(conn: &Connection, schedule_id: &str) -> Result<(), DbErr
         return Err(DbError::NotFound(format!("schedule '{schedule_id}'")));
     }
     Ok(())
+}
+
+/// Bulk-deletes manual schedule entries and one-off tasks in a single transaction.
+pub fn bulk_delete_timetable_items(
+    conn: &mut Connection,
+    schedule_ids: &[String],
+    one_off_ids: &[String],
+) -> Result<usize, DbError> {
+    if schedule_ids.is_empty() && one_off_ids.is_empty() {
+        return Ok(0);
+    }
+    let tx = conn.transaction()?;
+    let mut deleted = 0usize;
+    for id in schedule_ids {
+        deleted += tx.execute("DELETE FROM schedule WHERE id = ?1", params![id])?;
+    }
+    for id in one_off_ids {
+        deleted += tx.execute("DELETE FROM one_off_task WHERE id = ?1", params![id])?;
+    }
+    tx.commit()?;
+    Ok(deleted)
 }
 
 /// Lists all saved `.ics` calendar sources with cached event counts.
@@ -276,6 +444,57 @@ pub fn get_calendar_source_url(conn: &Connection, source_id: &str) -> Result<Str
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .ok_or_else(|| DbError::Validation("calendar source has no saved URL".into()))
+}
+
+/// Updates metadata (name, color, URL, active) on an `.ics` calendar source.
+pub fn update_calendar_source(
+    conn: &Connection,
+    source_id: &str,
+    input: UpdateCalendarSourceInput,
+) -> Result<CalendarSourceRecord, DbError> {
+    let existing = get_calendar_source_by_id(conn, source_id)?;
+    let name = match input.name {
+        Some(n) => {
+            let trimmed = n.trim().to_string();
+            if trimmed.is_empty() {
+                return Err(DbError::Validation("calendar source name cannot be empty".into()));
+            }
+            trimmed
+        }
+        None => existing.name,
+    };
+
+    let color = match input.color {
+        Some(ref c) if !c.trim().is_empty() => normalize_curated_color(c)?,
+        _ => existing.color,
+    };
+
+    let active = input.active.unwrap_or(existing.active);
+    let ical_url = match input.ical_url {
+        Some(u) => {
+            if existing.source_kind != "url" {
+                return Err(DbError::Validation(
+                    "only URL-subscribed calendars can change URL".into(),
+                ));
+            }
+            let trimmed = u.trim().to_string();
+            if trimmed.is_empty() {
+                return Err(DbError::Validation("calendar URL cannot be empty".into()));
+            }
+            Some(trimmed)
+        }
+        None => existing.ical_url,
+    };
+
+    let now = now_utc_rfc3339();
+    conn.execute(
+        "UPDATE calendar_source
+         SET name = ?2, ical_url = ?3, color = ?4, active = ?5, updated_at = ?6
+         WHERE id = ?1",
+        params![source_id, name, ical_url, color, to_sqlite_bool(active), now],
+    )?;
+
+    get_calendar_source_by_id(conn, source_id)
 }
 
 /// Enables or disables a saved `.ics` calendar source in the timetable view.

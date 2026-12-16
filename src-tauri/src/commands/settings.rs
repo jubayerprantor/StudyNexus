@@ -29,6 +29,8 @@ pub fn update_settings<R: Runtime>(
         let cleaned = today_repo::cleanup_completed_one_off_tasks(db.conn(), Utc::now())?;
         (updated, cleaned)
     };
+    let timer_payload = state.timer.sync_from_settings(&updated)?;
+    let _ = app.emit("timer:state", &timer_payload);
     if cleaned > 0 {
         let _ = app.emit("data:changed", ());
     }

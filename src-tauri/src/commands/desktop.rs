@@ -31,6 +31,16 @@ pub fn get_desktop_prefs<R: Runtime>(app: AppHandle<R>) -> Result<DesktopPrefs, 
         sync_themes: stored.sync_themes,
         default_dark_theme: stored.default_dark_theme,
         default_light_theme: stored.default_light_theme,
+        class_reminder_minutes: desktop::normalize_class_reminder_minutes(
+            stored.class_reminder_minutes,
+        ),
+        task_reminders_enabled: stored.task_reminders_enabled,
+        streak_nudge_enabled: stored.streak_nudge_enabled,
+        streak_nudge_time: desktop::normalize_hhmm_or_default(
+            &stored.streak_nudge_time,
+            "20:00",
+        ),
+        completion_chime_enabled: stored.completion_chime_enabled,
     })
 }
 
@@ -91,6 +101,26 @@ pub fn update_desktop_prefs<R: Runtime>(
         }
     }
 
+    if let Some(mins) = input.class_reminder_minutes {
+        stored.class_reminder_minutes = desktop::normalize_class_reminder_minutes(mins);
+    }
+
+    if let Some(enabled) = input.task_reminders_enabled {
+        stored.task_reminders_enabled = enabled;
+    }
+
+    if let Some(enabled) = input.streak_nudge_enabled {
+        stored.streak_nudge_enabled = enabled;
+    }
+
+    if let Some(time) = input.streak_nudge_time {
+        stored.streak_nudge_time = desktop::normalize_hhmm_or_default(&time, "20:00");
+    }
+
+    if let Some(chime) = input.completion_chime_enabled {
+        stored.completion_chime_enabled = chime;
+    }
+
     desktop::save_stored_prefs(&app_data_dir, &stored).map_err(err_internal)?;
 
     let launch_at_startup = app.autolaunch().is_enabled().unwrap_or(false);
@@ -103,6 +133,16 @@ pub fn update_desktop_prefs<R: Runtime>(
         sync_themes: stored.sync_themes,
         default_dark_theme: stored.default_dark_theme,
         default_light_theme: stored.default_light_theme,
+        class_reminder_minutes: desktop::normalize_class_reminder_minutes(
+            stored.class_reminder_minutes,
+        ),
+        task_reminders_enabled: stored.task_reminders_enabled,
+        streak_nudge_enabled: stored.streak_nudge_enabled,
+        streak_nudge_time: desktop::normalize_hhmm_or_default(
+            &stored.streak_nudge_time,
+            "20:00",
+        ),
+        completion_chime_enabled: stored.completion_chime_enabled,
     };
     let _ = app.emit("desktop-prefs:changed", &out);
     Ok(out)
@@ -145,10 +185,55 @@ pub fn install_custom_theme<R: Runtime>(
         sync_themes: stored.sync_themes,
         default_dark_theme: stored.default_dark_theme,
         default_light_theme: stored.default_light_theme,
+        class_reminder_minutes: desktop::normalize_class_reminder_minutes(
+            stored.class_reminder_minutes,
+        ),
+        task_reminders_enabled: stored.task_reminders_enabled,
+        streak_nudge_enabled: stored.streak_nudge_enabled,
+        streak_nudge_time: desktop::normalize_hhmm_or_default(
+            &stored.streak_nudge_time,
+            "20:00",
+        ),
+        completion_chime_enabled: stored.completion_chime_enabled,
     };
     let _ = app.emit("desktop-prefs:changed", &out);
     let _ = app.emit("themes:changed", ());
     Ok(installed)
+}
+
+#[tauri::command]
+pub fn delete_custom_theme<R: Runtime>(
+    app: AppHandle<R>,
+    file_name: String,
+) -> Result<DesktopPrefs, CommandError> {
+    let config_dir = app.path().app_config_dir().map_err(err_internal)?;
+    let app_data_dir = app.path().app_data_dir().map_err(err_internal)?;
+    let stored =
+        desktop::delete_custom_theme(&config_dir, &app_data_dir, &file_name).map_err(err_internal)?;
+
+    let out = DesktopPrefs {
+        launch_at_startup: app.autolaunch().is_enabled().unwrap_or(false),
+        start_minimized_to_tray: stored.start_minimized_to_tray,
+        widget_shortcut: stored.widget_shortcut,
+        zoom_factor: desktop::clamp_zoom_factor(stored.zoom_factor),
+        active_theme: stored.active_theme,
+        sync_themes: stored.sync_themes,
+        default_dark_theme: stored.default_dark_theme,
+        default_light_theme: stored.default_light_theme,
+        class_reminder_minutes: desktop::normalize_class_reminder_minutes(
+            stored.class_reminder_minutes,
+        ),
+        task_reminders_enabled: stored.task_reminders_enabled,
+        streak_nudge_enabled: stored.streak_nudge_enabled,
+        streak_nudge_time: desktop::normalize_hhmm_or_default(
+            &stored.streak_nudge_time,
+            "20:00",
+        ),
+        completion_chime_enabled: stored.completion_chime_enabled,
+    };
+    let _ = app.emit("desktop-prefs:changed", &out);
+    let _ = app.emit("themes:changed", ());
+    Ok(out)
 }
 
 #[tauri::command]

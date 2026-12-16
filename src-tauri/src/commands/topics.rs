@@ -96,3 +96,18 @@ pub fn update_topic_resources<R: Runtime>(
     let _ = app.emit("data:changed", ());
     Ok(topic)
 }
+
+#[tauri::command]
+pub fn move_topic_to_milestone<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    topic_id: String,
+    target_milestone_id: String,
+) -> Result<TopicRecord, CommandError> {
+    let topic = {
+        let mut db = state.lock_db()?;
+        topic_repo::move_topic_to_milestone(db.conn_mut(), &topic_id, &target_milestone_id)?
+    };
+    let _ = app.emit("data:changed", ());
+    Ok(topic)
+}
