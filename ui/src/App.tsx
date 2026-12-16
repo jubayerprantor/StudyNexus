@@ -30,6 +30,7 @@ import type {
 import { formatError } from "./utils/format";
 import { playCompletionChime } from "./utils/chime";
 import { applyThemeToDocument, resolveThemeState } from "./utils/theme";
+import { checkForAppUpdate, isTauriRuntime } from "./utils/updater";
 
 interface ToastItem {
   id: number;
@@ -363,6 +364,30 @@ export function App() {
   useEffect(() => {
     document.title = `${SCREEN_TITLES[screen]} | StudyNexus`;
   }, [screen]);
+
+  // Quiet startup update check (never blocks offline use or surfaces errors).
+  useEffect(() => {
+    if (isFloatWindow || !isTauriRuntime()) return;
+    let cancelled = false;
+    const timerId = window.setTimeout(() => {
+      void checkForAppUpdate(6000)
+        .then((update) => {
+          if (!update) return;
+          const version = update.version;
+          void update.close().catch(() => {});
+          if (!cancelled) {
+            pushToast(`Update v${version} available — open Settings → Data to install.`);
+          }
+        })
+        .catch(() => {
+          // Silently ignore offline / unreachable endpoint errors on startup.
+        });
+    }, 3500);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timerId);
+    };
+  }, [isFloatWindow, pushToast]);
 
   useEffect(() => {
     let mounted = true;

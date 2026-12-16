@@ -10,6 +10,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { api } from "../api";
+import type { Update } from "@tauri-apps/plugin-updater";
 import type {
   BackupImportSummary,
   BackupSyncStatus,
@@ -22,6 +23,15 @@ import type {
   TimerMode,
 } from "../types";
 import { formatError } from "../utils/format";
+import {
+  APP_DISPLAY_VERSION,
+  checkForAppUpdate,
+  downloadAppUpdate,
+  formatUpdateBytes,
+  installAndRestartUpdate,
+  isTauriRuntime,
+  type UpdateCheckState,
+} from "../utils/updater";
 
 export interface StreakPrefs {
   showTitlebarStreak: boolean;
@@ -127,6 +137,8 @@ export function SettingsScreen({
   const [autoSaveState, setAutoSaveState] = useState<"Saved" | "Saving…">("Saved");
   const autoSaveTimerRef = useRef<number | null>(null);
   const [diagnostics, setDiagnostics] = useState<DiagnosticsInfo | null>(null);
+  const [updateState, setUpdateState] = useState<UpdateCheckState>({ status: "idle" });
+  const pendingUpdateRef = useRef<Update | null>(null);
   const [syncStatus, setSyncStatus] = useState<BackupSyncStatus | null>(null);
   const [busySync, setBusySync] = useState(false);
   const [pendingCloudRestore, setPendingCloudRestore] = useState<"local" | "gdrive" | null>(null);
@@ -1558,6 +1570,99 @@ export function SettingsScreen({
                   )}
                 </div>
               </section>
+
+              <section className="sn-settings-divider" aria-label="App updates">
+                <h2 className="sn-settings-heading">App updates</h2>
+                <p className="text-[0.8125rem] text-[var(--muted)] mb-2">
+                  Current version:{" "}
+                  <span className="font-mono text-[var(--text)]">{APP_DISPLAY_VERSION}</span>.
+                  Checks GitHub Releases for signed desktop updates.
+                </p>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    className="sn-btn"
+                    disabled={
+                      updateState.status === "checking" || updateState.status === "downloading"
+                    }
+                    onClick={() => void handleCheckForUpdates()}
+                  >
+                    {updateState.status === "checking" ? "Checking…" : "Check for updates"}
+                  </button>
+
+                  {updateState.status === "available" && (
+                    <button
+                      type="button"
+                      className="sn-btn sn-btn-primary"
+                      onClick={() => void handleDownloadUpdate()}
+                    >
+                      Download v{updateState.version}
+                    </button>
+                  )}
+
+                  {updateState.status === "ready" && (
+                    <button
+                      type="button"
+                      className="sn-btn sn-btn-primary"
+                      onClick={() => void handleInstallUpdate()}
+                    >
+                      Restart to install v{updateState.version}
+                    </button>
+                  )}
+                </div>
+
+                {updateState.status === "up-to-date" && (
+                  <p className="text-[0.8125rem] text-[var(--muted)] mt-2">
+                    You&apos;re up to date (checked {updateState.checkedAt}).
+                  </p>
+                )}
+
+                {updateState.status === "available" && (
+                  <div className="mt-2 text-[0.8125rem] text-[var(--text)]">
+                    <span className="font-medium">v{updateState.version}</span> is ready to download.
+                    {updateState.body && (
+                      <p className="text-[0.75rem] text-[var(--muted)] mt-1 line-clamp-3 whitespace-pre-line">
+                        {updateState.body}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {updateState.status === "downloading" && (
+                  <div className="mt-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between text-[0.75rem] text-[var(--muted)]">
+                      <span>Downloading v{updateState.version}…</span>
+                      <span className="font-mono">
+                        {updateState.total
+                          ? `${Math.min(100, Math.round((updateState.downloaded / updateState.total) * 100))}% (${formatUpdateBytes(updateState.downloaded)} / ${formatUpdateBytes(updateState.total)})`
+                          : formatUpdateBytes(updateState.downloaded)}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-[3px] bg-[var(--surface-2)]">
+                      <div
+                        className="h-full bg-[var(--accent)] transition-all duration-150"
+                        style={{
+                          width: updateState.total
+                            ? `${Math.min(100, Math.round((updateState.downloaded / updateState.total) * 100))}%`
+                            : "35%",
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {updateState.status === "ready" && (
+                  <p className="text-[0.8125rem] text-[var(--text)] mt-2">
+                    v{updateState.version} downloaded. Click <strong>Restart to install</strong> to apply.
+                  </p>
+                )}
+
+                {updateState.status === "error" && (
+                  <p className="text-[0.8125rem] text-[var(--danger)] mt-2">
+                    {updateState.message}
+                  </p>
+                )}
+              </section>
             </div>
 
             <div className="sn-vertical-rule" aria-hidden="true" />
@@ -2010,6 +2115,84 @@ export function SettingsScreen({
       onError(formatError(err));
     } finally {
       setBusySync(false);
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      if (pendingUpdateRef.current) {
+        void pendingUpdateRef.current.close().catch(() => {});
+        pendingUpdateRef.current = null;
+      }
+    };
+  }, []);
+
+  async function handleCheckForUpdates() {
+    if (!isTauriRuntime()) {
+      setUpdateState({
+        status: "error",
+        message: "In-app updates are only available in the desktop app.",
+      });
+      return;
+    }
+    try {
+      setUpdateState({ status: "checking" });
+      if (pendingUpdateRef.current) {
+        await pendingUpdateRef.current.close().catch(() => {});
+        pendingUpdateRef.current = null;
+      }
+      const update = await checkForAppUpdate(10000);
+      if (!update) {
+        const now = new Date().toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+        setUpdateState({ status: "up-to-date", checkedAt: now });
+        return;
+      }
+      pendingUpdateRef.current = update;
+      setUpdateState({
+        status: "available",
+        version: update.version,
+        body: update.body,
+        date: update.date,
+      });
+    } catch (err) {
+      setUpdateState({ status: "error", message: formatError(err) });
+    }
+  }
+
+  async function handleDownloadUpdate() {
+    const update = pendingUpdateRef.current;
+    if (!update) return;
+    try {
+      setUpdateState({
+        status: "downloading",
+        version: update.version,
+        downloaded: 0,
+        total: undefined,
+      });
+      await downloadAppUpdate(update, (downloaded, total) => {
+        setUpdateState({
+          status: "downloading",
+          version: update.version,
+          downloaded,
+          total,
+        });
+      });
+      setUpdateState({ status: "ready", version: update.version });
+    } catch (err) {
+      setUpdateState({ status: "error", message: formatError(err) });
+    }
+  }
+
+  async function handleInstallUpdate() {
+    const update = pendingUpdateRef.current;
+    if (!update) return;
+    try {
+      await installAndRestartUpdate(update);
+    } catch (err) {
+      setUpdateState({ status: "error", message: formatError(err) });
     }
   }
 

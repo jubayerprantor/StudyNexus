@@ -13,7 +13,7 @@ An offline-first, local-first desktop study workspace built with **Tauri v2**, *
 - **Roadmaps, Notes & Study Sheet:** Milestone and topic tracking (`Move to Day...`, logged-time badges, 1-click quick-log when checking off topics without a timer), Markdown table import, slide-out per-topic **Markdown + offline KaTeX** notes drawer, dedicated **Notes & Resources** sub-tab (custom resource types & icons), and a compiled **Study Sheet** view with native Save As `.md` export.
 - **Timetable, Reminders, Analytics & Logs:** Weekly schedule with inline editing, **Select** bulk delete, local/remote `.ics` feed sync (`RRULE` expansion + 60-minute background auto-refresh), Windows Class/Task/Daily Streak reminder popups, earned-freeze streak & scheduled rest-day tracking (`Standard` / `Strict` / `Flexible`), heatmaps/patterns/velocity analytics, and session logs with **`+ Log session`**, inline edit, bulk delete, and native Save As CSV/MD export.
 - **Custom Themes (`.sntheme`):** Portable JSON token packs with **Default Dark** / **Default Light** preferences, custom pack deletion, flash-free startup, live sync across both windows, and optional backup/cloud theme sync.
-- **Dual Automatic Backup & Auto-Save Settings:** Auto-saved preferences, manual JSON export/restore, plus automated compressed snapshots to a **Local Sync Folder** (7-snapshot rotation) and/or **Google Drive (`drive.appdata`)** via OAuth 2.0 PKCE.
+- **Dual Automatic Backup, Updates & Auto-Save Settings:** Auto-saved preferences, manual JSON export/restore, automated compressed snapshots to a **Local Sync Folder** (7-snapshot rotation) and/or **Google Drive (`drive.appdata`)** via OAuth 2.0 PKCE, and signed **in-app updates** from GitHub Releases (`Settings → Data`).
 
 For detailed instructions on how every feature works and how to use it, see **[FEATURES.md](FEATURES.md)**.
 
@@ -24,7 +24,7 @@ For detailed instructions on how every feature works and how to use it, see **[F
 - **Desktop Shell & Backend:** Tauri v2, Rust, `rusqlite` (bundled SQLite with WAL mode & schema migrations), `tokio`, `reqwest`, `keyring`, `flate2`
 - **Core Domain Crate:** `studynexus-core` (timer state machine, streak/freeze calculation, `.ics` & `RRULE` recurrence engine)
 - **Frontend:** React 19, TypeScript, Vite, Tailwind CSS, offline KaTeX (`.woff2` bundled)
-- **Native Plugins:** `single-instance`, `autostart`, `global-shortcut`, `notification` (timer & class/task/streak reminders), `log` (`logs/studynexus.log` + local sanitized crash reports)
+- **Native Plugins:** `single-instance`, `autostart`, `global-shortcut`, `notification` (timer & class/task/streak reminders), `log` (`logs/studynexus.log` + local sanitized crash reports), `updater`, `process`
 
 ---
 

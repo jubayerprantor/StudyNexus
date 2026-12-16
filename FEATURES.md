@@ -123,6 +123,7 @@ StudyNexus supports portable `.sntheme` JSON theme files without allowing raw CS
 - **Export JSON Backup / Import & Restore:** Export your entire SQLite database (including roadmaps, topic notes, resources, sessions, routines, streak policy history, and settings) to JSON, or restore a StudyNexus JSON backup to merge with or replace local data.
 - **Optional Theme Sync:** Toggle **Include custom themes & appearance in backups/sync** (enabled by default). When on, valid `.sntheme` packs (`<= 100 KB`) and your active theme are bundled into manual backups and Local/Google Drive snapshots and merged non-destructively on restore; device-specific settings like local sync paths and window positions always stay local.
 - **Local Logging & Crash Reporting:** Runtime startup, sync, timer, and notification events are written to `logs/studynexus.log`, and sanitized panic logs (OS, app version, panic backtrace—zero personal study data) are saved alongside them. Use **Open logs folder** or **Copy latest crash report** if troubleshooting an issue.
+- **Signed In-App Updates:** Checks GitHub Releases quietly on startup (without blocking offline use) and manually in **Settings → Data → App updates**, showing download progress and a **Restart to install** action for signed desktop builds.
 
 ### Automatic Snapshot Backup (Local Sync + Google Drive)
 Automatic backups are strictly **Snapshot Backups**—StudyNexus never silently overwrites your local SQLite database on startup; restoring always requires an explicit **Restore latest backup** action.

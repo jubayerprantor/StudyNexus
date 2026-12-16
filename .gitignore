@@ -35,6 +35,8 @@ AUDIT*.md
 # Environment & OS / Editor
 .env
 .env.*
+*.key
+*.key.pub
 .DS_Store
 Thumbs.db
 desktop.ini

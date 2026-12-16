@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "StudyNexus",
-  "version": "0.1.0",
+  "version": "0.1.0-beta.4",
   "identifier": "com.studynexus.desktop",
   "build": {
     "beforeDevCommand": "npm --prefix ../ui run dev",
@@ -27,7 +27,8 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis", "dmg", "appimage", "deb", "rpm"],
+    "createUpdaterArtifacts": true,
     "category": "Education",
     "shortDescription": "Offline-first desktop study workspace",
     "longDescription": "StudyNexus Desktop is a local-first study timer, roadmap tracker, timetable, and analytics workspace.",
@@ -45,6 +46,14 @@
       "appimage": {
         "bundleMediaFramework": false
       }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc1NTE3NTM4MUNENEZGQ0EKUldUSy85UWNPSFZSZFV3Wm9tampzbDZ2UklqTHJiK0ZyeGM5V1BhK2lSM0ZrQWV3T2tEM2VrajIK",
+      "endpoints": [
+        "https://github.com/jubayerprantor/StudyNexus/releases/latest/download/latest.json"
+      ]
     }
   }
 }
