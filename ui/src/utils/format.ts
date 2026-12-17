@@ -6,6 +6,13 @@ export function formatDuration(minutes: number): string {
   return hrs === 0 ? `${mins}m` : `${hrs}h ${mins}m`;
 }
 
+export function formatClock(totalSeconds: number): string {
+  const clamped = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
 export function formatClockTime(hhmm: string, timeFormat: "12h" | "24h"): string {
   if (timeFormat === "24h") {
     return hhmm;

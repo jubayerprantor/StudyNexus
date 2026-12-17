@@ -473,43 +473,6 @@
   display: none;
 }
 
-.sn-sidebar-brand {
-  display: flex;
-  align-items: center;
-  gap: 0.625rem;
-  padding-inline: 0.5rem;
-  margin-block-end: 1rem;
-}
-
-.sn-wordmark {
-  font-family: var(--font-sans);
-  font-size: 0.9375rem;
-  font-weight: 600;
-  letter-spacing: -0.015em;
-  line-height: 1.2;
-  color: var(--sidebar-ink);
-}
-
-.sn-sidebar-collapse-btn {
-  margin-inline-start: auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-inline-size: 44px;
-  min-block-size: 44px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--sidebar-muted);
-  cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
-}
-
-.sn-sidebar-collapse-btn:hover {
-  color: var(--sidebar-ink);
-  background-color: var(--sidebar-hover);
-}
-
 .sn-sidebar-expand-btn {
   display: inline-flex;
   align-items: center;
@@ -744,15 +707,6 @@
   background-color: var(--card-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-}
-
-.sn-timer-card {
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.sn-timer-card[data-running="true"] {
-  border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
 .sn-live-dot {
@@ -1221,49 +1175,6 @@ select.sn-input {
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 
-/* Week Stacked Bar Strip */
-.sn-week-bars {
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  align-items: end;
-  block-size: 112px;
-  gap: 0.5rem;
-  border-block-end: 1px solid var(--border-strong);
-  padding-block-end: 1px;
-}
-
-.sn-week-goal-line {
-  position: absolute;
-  inset-inline-start: 0;
-  inset-inline-end: 0;
-  border-block-start: 1px dashed var(--border-dashed);
-  pointer-events: none;
-}
-
-.sn-week-col {
-  display: flex;
-  flex-direction: column-reverse;
-  align-items: center;
-  justify-content: flex-start;
-  block-size: 100%;
-}
-
-.sn-week-seg {
-  display: block;
-  inline-size: 14px;
-  border-radius: 2px;
-}
-
-.sn-week-days {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  text-align: center;
-  font-size: 0.75rem;
-  color: var(--ink-muted);
-  margin-block-start: 0.625rem;
-}
-
 /* Next Up & List Rows */
 .sn-nextup-row {
   display: flex;
@@ -1345,37 +1256,6 @@ select.sn-input {
 .sn-chk input:focus-visible + .sn-chk-box {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-}
-
-/* Pill Toggle Switch */
-.sn-pill-toggle {
-  inline-size: 40px;
-  block-size: 24px;
-  border-radius: var(--radius-full);
-  background-color: var(--border-strong);
-  border: 0;
-  padding: 2px;
-  display: inline-flex;
-  align-items: center;
-  cursor: pointer;
-  flex: none;
-  transition: background-color 0.15s ease;
-}
-
-.sn-pill-toggle[aria-checked="true"] {
-  background-color: var(--accent);
-}
-
-.sn-pill-toggle-knob {
-  inline-size: 20px;
-  block-size: 20px;
-  border-radius: var(--radius-full);
-  background-color: #FFFFFF;
-  transition: transform 0.15s ease;
-}
-
-.sn-pill-toggle[aria-checked="true"] .sn-pill-toggle-knob {
-  transform: translateX(16px);
 }
 
 /* Banners & Empty States */
@@ -1593,24 +1473,6 @@ dialog.sn-cmd-dialog::backdrop {
 }
 
 /* Analytics */
-.sn-kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background-color: var(--card-bg);
-  overflow: hidden;
-}
-
-.sn-kpi-cell {
-  padding: 1.125rem 1.25rem;
-  border-inline-end: 1px solid var(--border);
-}
-
-.sn-kpi-cell:last-child {
-  border-inline-end: 0;
-}
-
 .sn-heatmap-wrap {
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr);
@@ -1885,16 +1747,6 @@ dialog.sn-cmd-dialog::backdrop {
 
   .sn-analytics-grid {
     grid-template-columns: 1fr;
-  }
-}
-
-@media (max-width: 960px) {
-  .sn-kpi-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .sn-kpi-cell {
-    border-block-end: 1px solid var(--border);
   }
 }
 
@@ -2192,24 +2044,6 @@ dialog.sn-cmd-dialog::backdrop {
 
 .sn-md-body > * + * {
   margin-block-start: 0.625rem;
-}
-
-.sn-md-h1 {
-  font-size: 1.125rem;
-  font-weight: 600;
-  letter-spacing: -0.015em;
-}
-
-.sn-md-h2 {
-  font-size: 1rem;
-  font-weight: 600;
-}
-
-.sn-md-h3,
-.sn-md-h4 {
-  font-size: 0.9375rem;
-  font-weight: 600;
-  color: var(--text-secondary);
 }
 
 .sn-md-ul,

@@ -40,6 +40,7 @@ export interface StreakPrefs {
 
 interface SettingsScreenProps {
   settings: SettingsRecord | null;
+  timerActive?: boolean;
   activeThemeId: string;
   customThemes: InstalledTheme[];
   onSelectTheme: (themeId: string, installedOverride?: InstalledTheme[]) => void;
@@ -85,6 +86,7 @@ function getAvailableTimezones(currentTz: string): string[] {
 
 export function SettingsScreen({
   settings,
+  timerActive = false,
   activeThemeId,
   customThemes,
   onSelectTheme,
@@ -1576,7 +1578,10 @@ export function SettingsScreen({
                 <p className="text-[0.8125rem] text-[var(--muted)] mb-2">
                   Current version:{" "}
                   <span className="font-mono text-[var(--text)]">{APP_DISPLAY_VERSION}</span>.
-                  Checks GitHub Releases for signed desktop updates.
+                  Checks GitHub Releases for signed desktop updates.{" "}
+                  <span className="text-[0.75rem]">
+                    Linux in-app updates apply to .AppImage (.deb / .rpm update via package download).
+                  </span>
                 </p>
                 <div className="flex flex-wrap items-center gap-2.5">
                   <button
@@ -1606,7 +1611,9 @@ export function SettingsScreen({
                       className="sn-btn sn-btn-primary"
                       onClick={() => void handleInstallUpdate()}
                     >
-                      Restart to install v{updateState.version}
+                      {timerActive
+                        ? `Checkpoint & restart (v${updateState.version})`
+                        : `Restart to install v${updateState.version}`}
                     </button>
                   )}
                 </div>
@@ -1653,7 +1660,10 @@ export function SettingsScreen({
 
                 {updateState.status === "ready" && (
                   <p className="text-[0.8125rem] text-[var(--text)] mt-2">
-                    v{updateState.version} downloaded. Click <strong>Restart to install</strong> to apply.
+                    v{updateState.version} downloaded.{" "}
+                    {timerActive
+                      ? "A study timer is currently active — restarting will checkpoint your session and relaunch."
+                      : <>Click <strong>Restart to install</strong> to apply.</>}
                   </p>
                 )}
 
@@ -2182,6 +2192,10 @@ export function SettingsScreen({
       });
       setUpdateState({ status: "ready", version: update.version });
     } catch (err) {
+      if (pendingUpdateRef.current) {
+        await pendingUpdateRef.current.close().catch(() => {});
+        pendingUpdateRef.current = null;
+      }
       setUpdateState({ status: "error", message: formatError(err) });
     }
   }

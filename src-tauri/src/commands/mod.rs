@@ -57,7 +57,6 @@ pub fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> 
         settings::get_quote,
         settings::get_streak_policy,
         settings::update_streak_policy,
-        roadmaps::list_subjects,
         roadmaps::create_subject,
         roadmaps::list_roadmaps,
         roadmaps::get_roadmap,

@@ -1136,6 +1136,7 @@ export function App() {
         {screen === "settings" && (
           <SettingsScreen
             settings={settings}
+            timerActive={Boolean(timer && timer.phase !== "idle")}
             activeThemeId={resolvedTheme.id}
             customThemes={customThemes}
             onSelectTheme={(id, installedOverride) => selectThemeById(id, installedOverride)}

@@ -15,20 +15,13 @@ import {
   type TodayOverview,
 } from "../types";
 import { useDelayedDelete } from "../utils/delayedDelete";
-import { formatError } from "../utils/format";
+import { formatClock, formatError } from "../utils/format";
 
 const MODE_OPTIONS: { id: TimerMode; label: string }[] = [
   { id: "focus", label: "Focus" },
   { id: "pomodoro", label: "Pomodoro" },
   { id: "continuous", label: "Continuous" },
 ];
-
-function formatClock(totalSeconds: number): string {
-  const clamped = Math.max(0, Math.floor(totalSeconds));
-  const mins = Math.floor(clamped / 60);
-  const secs = clamped % 60;
-  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-}
 
 interface TodayScreenProps {
   settings: SettingsRecord | null;
@@ -484,26 +477,27 @@ export function TodayScreen({
                 );
               })}
             </div>
-            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--muted)]">
-              {timer?.isRunning && <span className="sn-live-dot" aria-hidden="true" />}
-              <span>{statusText}</span>
-            </span>
-          </div>
-
-          {timer?.mode === "pomodoro" && (
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] uppercase tracking-[0.06em] text-[var(--muted)]">
-              <span>
-                Cycle: {settings?.focusDurationMins ?? 25}m focus ·{" "}
-                {settings?.breakDurationMins ?? 5}m break
-                {timer.phase === "break" ? " (Break active)" : ""}
-              </span>
-              {timer.phase === "break" && (
-                <button type="button" className="sn-btn-quiet" onClick={onSkipBreak}>
-                  Skip break
-                </button>
+            <div className="inline-flex flex-wrap items-center justify-end gap-3 font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--muted)]">
+              {timer?.mode === "pomodoro" && (
+                <>
+                  <span className="tracking-[0.06em]">
+                    {settings?.focusDurationMins ?? 25}m focus ·{" "}
+                    {settings?.breakDurationMins ?? 5}m break
+                  </span>
+                  {timer.phase === "break" && (
+                    <button type="button" className="sn-btn-quiet" onClick={onSkipBreak}>
+                      Skip break
+                    </button>
+                  )}
+                  <span aria-hidden="true">·</span>
+                </>
               )}
+              <span className="inline-flex items-center gap-1.5">
+                {timer?.isRunning && <span className="sn-live-dot" aria-hidden="true" />}
+                <span>{statusText}</span>
+              </span>
             </div>
-          )}
+          </div>
 
           {!editingTitle ? (
             <div className="flex flex-wrap items-center gap-2.5 mb-4">

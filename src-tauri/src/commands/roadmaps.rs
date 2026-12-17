@@ -14,12 +14,6 @@ use crate::state::AppState;
 use super::CommandError;
 
 #[tauri::command]
-pub fn list_subjects(state: State<'_, AppState>) -> Result<Vec<SubjectRecord>, CommandError> {
-    let db = state.lock_db()?;
-    Ok(roadmap_repo::list_subjects(db.conn())?)
-}
-
-#[tauri::command]
 pub fn create_subject(
     state: State<'_, AppState>,
     input: CreateSubjectInput,

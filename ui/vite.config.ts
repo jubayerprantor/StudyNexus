@@ -1,18 +1,27 @@
+import { readFileSync } from "node:fs";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
-/** Keep only .woff2 KaTeX fonts; WebView2/WKWebView/WebKitGTK all support woff2 natively. */
-function stripLegacyKatexFonts(): Plugin {
+const tauriConf = JSON.parse(
+  readFileSync(new URL("../src-tauri/tauri.conf.json", import.meta.url), "utf-8"),
+) as { version?: string };
+
+/** Keep only .woff2 fonts for KaTeX & Fontsource; WebView2/WKWebView/WebKitGTK all support woff2 natively. */
+function stripLegacyFonts(): Plugin {
   return {
-    name: "strip-legacy-katex-fonts",
+    name: "strip-legacy-fonts",
     enforce: "pre",
     transform(code, id) {
-      if (!id.replace(/\\/g, "/").includes("katex/dist/") || !id.endsWith(".css")) {
+      const normalized = id.replace(/\\/g, "/");
+      const isVendorFontCss =
+        (normalized.includes("katex/dist/") || normalized.includes("@fontsource/")) &&
+        normalized.endsWith(".css");
+      if (!isVendorFontCss) {
         return null;
       }
       return {
-        code: code.replace(/,url\([^)]+\.(?:woff|ttf)\)\s*format\([^)]+\)/g, ""),
+        code: code.replace(/,\s*url\([^)]+\.(?:woff|ttf)\)\s*format\([^)]+\)/g, ""),
         map: null,
       };
     },
@@ -20,7 +29,10 @@ function stripLegacyKatexFonts(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [stripLegacyKatexFonts(), react(), tailwindcss()],
+  plugins: [stripLegacyFonts(), react(), tailwindcss()],
+  define: {
+    __APP_VERSION__: JSON.stringify(tauriConf.version ?? "0.1.0-beta.5"),
+  },
   clearScreen: false,
   server: {
     port: 5173,

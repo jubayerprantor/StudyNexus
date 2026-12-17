@@ -22,10 +22,14 @@ ui/dist/
 DESIGN.md
 HANDOFF.md
 PRODUCT.md
+plan.md
 *.scratch.md
 AUDIT*.md
 !README.md
 !FEATURES.md
+
+#plans
+plan.md
 
 # Impeccable local machine state & agent config
 .impeccable/config.local.json

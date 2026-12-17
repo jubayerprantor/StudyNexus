@@ -97,17 +97,6 @@ LEFT JOIN (
 ) ss ON ss.roadmap_id = r.id
 ";
 
-/// Lists all subjects ordered alphabetically.
-pub fn list_subjects(conn: &Connection) -> Result<Vec<SubjectRecord>, DbError> {
-    let mut stmt = conn.prepare(
-        "SELECT id, name, color, icon, created_at, updated_at FROM subject ORDER BY name ASC",
-    )?;
-    let rows = stmt
-        .query_map([], map_subject_row)?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows)
-}
-
 /// Creates a new subject with a curated color.
 pub fn create_subject(
     conn: &Connection,

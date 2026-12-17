@@ -1,7 +1,7 @@
-import "@fontsource/inter/400.css";
-import "@fontsource/inter/500.css";
-import "@fontsource/inter/600.css";
-import "@fontsource/dm-serif-display/400.css";
+import "@fontsource/inter/latin-400.css";
+import "@fontsource/inter/latin-500.css";
+import "@fontsource/inter/latin-600.css";
+import "@fontsource/dm-serif-display/latin-400.css";
 import "katex/dist/katex.min.css";
 import "./styles/app.css";
 

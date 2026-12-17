@@ -1,6 +1,6 @@
 [package]
 name = "studynexus-core"
-version = "0.1.0"
+version = "0.1.0-beta.5"
 edition = "2021"
 description = "Pure domain logic for StudyNexus Desktop (no Tauri or SQLite dependencies)"
 

@@ -37,14 +37,13 @@ jobs:
 
           DOWNLOADS=$(echo "$ASSETS_JSON" | jq -r '
             .assets
-            | map(select(.name | test("\\.(exe|msi|dmg|AppImage|deb|rpm|zip|tar\\.gz)$")))
+            | map(select(.name | test("\\.(exe|dmg|AppImage|deb|rpm)$")))
             | map(
-                (if (.name | test("\\.(exe|msi)$")) then "Windows"
+                (if (.name | test("\\.exe$")) then "Windows"
                  elif (.name | test("\\.dmg$")) then "macOS"
                  elif (.name | test("\\.(AppImage|deb|rpm)$")) then "Linux"
-                 else "Archive" end) as $os
-                | (if (.name | test("\\.tar\\.gz$")) then ".tar.gz"
-                   else "." + (.name | split(".") | last) end) as $ext
+                 else "Installer" end) as $os
+                | ("." + (.name | split(".") | last)) as $ext
                 | "\($os): [\($ext)](\(.browser_download_url)) (\((((.size / 1048576) * 10 | round) / 10 | tostring)) MB)"
               )
             | join("\n")
