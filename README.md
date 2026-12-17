@@ -104,3 +104,10 @@ StudyNexus/
 ├── FEATURES.md           # Complete user & feature guide
 └── README.md
 ```
+
+---
+
+## License
+
+StudyNexus is free, open-source software licensed under the **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)**.
+Contributions are welcome—see [CONTRIBUTING.md](CONTRIBUTING.md).
