@@ -570,7 +570,7 @@ pub fn setup_tray<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     {
         let tray_icon = tauri::include_image!("icons/tray-icon-macos.png");
-        builder = builder.icon(tray_icon).icon_as_template(true);
+        builder = builder.icon_templated(tray_icon);
     }
     #[cfg(not(target_os = "macos"))]
     {

@@ -133,6 +133,11 @@ fn timer_checkpoint_handles_60s_plus_session_recovery_and_logs_on_stop() {
         .build()
         .unwrap();
 
+    let origin = if cfg!(target_os = "windows") {
+        "http://tauri.localhost"
+    } else {
+        "tauri://localhost"
+    };
     let call = |cmd: &str, args: serde_json::Value| {
         get_ipc_response(
             &webview,
@@ -140,7 +145,7 @@ fn timer_checkpoint_handles_60s_plus_session_recovery_and_logs_on_stop() {
                 cmd: cmd.to_string(),
                 callback: CallbackFn(0),
                 error: CallbackFn(1),
-                url: "http://tauri.localhost".parse().unwrap(),
+                url: origin.parse().unwrap(),
                 body: InvokeBody::Json(args),
                 headers: Default::default(),
                 invoke_key: INVOKE_KEY.to_string(),
