@@ -31,11 +31,16 @@ fn invoke_ipc(
     cmd: &str,
     args: Value,
 ) -> Result<Value, Value> {
+    let origin = if cfg!(target_os = "windows") {
+        "http://tauri.localhost"
+    } else {
+        "tauri://localhost"
+    };
     let req = InvokeRequest {
         cmd: cmd.to_string(),
         callback: CallbackFn(0),
         error: CallbackFn(1),
-        url: "http://tauri.localhost".parse().unwrap(),
+        url: origin.parse().unwrap(),
         body: InvokeBody::Json(args),
         headers: Default::default(),
         invoke_key: INVOKE_KEY.to_string(),
