@@ -30,7 +30,7 @@ The **Today** view is split by a `1px` hairline into an unboxed **Focus Timer** 
 
 ### Keyboard & Mouse Shortcuts
 - `Ctrl+K` — Open the **Command Palette** for instant navigation (`Today`, `Roadmaps`, `Timetable`, `Analytics`, `Logs`, `Settings`) and quick timer actions.
-- `Ctrl+Shift+Space` — Toggle between **Main Window** and **Floating Companion Widget** (customizable via Click-to-Record in **Settings → Desktop**).
+- `Ctrl+Shift+Space` — Toggle between **Main Window** and **Floating Companion Widget** (customizable via Click-to-Record in **Settings → System → Companion widget**).
 - `Ctrl/Cmd + =` or `Ctrl/Cmd + Scroll Up` — Zoom in (up to `150%`).
 - `Ctrl/Cmd + -` or `Ctrl/Cmd + Scroll Down` — Zoom out (down to `80%`).
 - `Ctrl/Cmd + 0` — Reset native WebView zoom to `100%`.
@@ -45,7 +45,7 @@ StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full work
 - **Returning to Main:** Click `×` on the widget header or press `Ctrl+Shift+Space` again to dock back into the main window.
 - **Compact state:** Opens top-right on your active monitor (DPI-aware) and remembers its dragged position during the session. Shows the live monospace timer, a `2px` elapsed progress bar, an inline topic switcher with its `8px × 8px` roadmap color swatch, **Play / Pause**, and **Stop & Log**.
 - **Expanded checklist:** Click the expand chevron (`v`) to reveal **TODAY'S PLAN** underneath. Checking off tasks or roadmap goals in the widget syncs live with SQLite and the main window.
-- **Theme switcher & Tray:** Use the Sun/Moon icon in the widget header to flip themes on the fly. Closing or minimizing to the tray keeps StudyNexus running quietly in the background (`Start minimized to tray` and `Launch at startup` are configurable in **Settings → Desktop**).
+- **Theme switcher & Tray:** Use the Sun/Moon icon in the widget header to flip themes on the fly. Closing or minimizing to the tray keeps StudyNexus running quietly in the background (`Start minimized to tray` and `Launch at startup` are configurable in **Settings → System**).
 
 ---
 
@@ -80,7 +80,7 @@ StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full work
 - **Add:** Create recurring weekly routines (`Class`, `Study`, `Task`, `Event`, `Work`) or dated one-off tasks with live helper descriptions.
 - **Feeds (.ics):** Subscribe to remote `.ics` calendar URLs or import local `.ics` files. StudyNexus expands `RRULE` recurrences locally in Rust (`studynexus-core`), lets you edit feed names/colors/URLs or toggle visibility anytime, and automatically refreshes active URL feeds ~15s after startup and every **60 minutes** (keeping cached events untouched offline).
 
-### Notifications & Reminders (`Settings → Desktop → Notifications & focus`)
+### Notifications & Reminders (**Settings → Focus**, **Streaks**, & **System**)
 - **Class & `.ics` event pre-reminders:** `Off | 5 min | 10 min | 15 min` (default `10 min` before start).
 - **Timed one-off task reminders:** Optional native notification at the task's scheduled time.
 - **Daily streak reminder:** Optional native notification at a chosen time (default `20:00`, off by default) if you haven't met your daily streak minimum yet.
@@ -110,16 +110,16 @@ StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full work
 
 StudyNexus supports portable `.sntheme` JSON theme files without allowing raw CSS injection—ensuring concave titlebar curves and layouts always remain crisp.
 
-- **Where themes live:** Stored in your OS app-config `themes/` directory (accessible via **Settings → Desktop → APPEARANCE → Open themes folder**).
+- **Where themes live:** Stored in your OS app-config `themes/` directory (accessible via **Settings → Appearance → Open themes folder**).
 - **Installing, switching & deleting:** Click **Load .sntheme** to validate, import, and apply a theme file immediately, switch between `Warm Carbon (Dark)`, `Warm Alabaster (Light)`, and installed `.sntheme` packs from the Theme dropdown, or delete unused custom packs (automatically resetting `Default Dark` / `Default Light` if deleted). Changes apply live across both the main window and the Floating Companion Widget, and pre-paint initialization (`theme-init.js`) prevents startup color flashes.
-- **Default Dark & Default Light:** Choose your preferred **Default Dark** and **Default Light** themes in **Settings → Desktop → Appearance** (automatically remembered when you select a theme). Clicking the titlebar Sun/Moon toggle or using `Ctrl+K` switches directly between your chosen dark and light defaults.
+- **Default Dark & Default Light:** Choose your preferred **Default Dark** and **Default Light** themes in **Settings → Appearance** (automatically remembered when you select a theme). Clicking the titlebar Sun/Moon toggle or using `Ctrl+K` switches directly between your chosen dark and light defaults.
 - **Creating your own:** Click **Export starter template** (`template.sntheme`) to generate a JSON file with `"base": "dark" | "light"`, partial overrides for the 12 core CSS tokens, and optional overrides for the 8 roadmap swatches.
 
 ---
 
 ## 6. Data, Diagnostics & Dual Automatic Backup
 
-### Manual Backup (**Settings → Data & Backup**) & Diagnostics (**Settings → Desktop → Widget & diagnostics**)
+### Manual Backup (**Settings → Data & Backup**) & Diagnostics (**Settings → System → Diagnostics**)
 - **Export JSON Backup / Import & Restore:** Export your entire SQLite database (including roadmaps, topic notes, resources, sessions, routines, streak policy history, and settings) to JSON, or restore a StudyNexus JSON backup to merge with or replace local data.
 - **Optional Theme Sync:** Toggle **Include custom themes & appearance in backups/sync** (enabled by default). When on, valid `.sntheme` packs (`<= 100 KB`) and your active theme are bundled into manual backups and Local/Google Drive snapshots and merged non-destructively on restore; device-specific settings like local sync paths and window positions always stay local.
 - **Local Logging & Crash Reporting:** Runtime startup, sync, timer, and notification events are written to `logs/studynexus.log`, and sanitized panic logs (OS, app version, panic backtrace—zero personal study data) are saved alongside them. Use **Open logs folder** or **Copy latest crash report** if troubleshooting an issue.
