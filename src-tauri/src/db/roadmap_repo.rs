@@ -275,7 +275,8 @@ pub fn create_roadmap(
         .unwrap_or_else(|| "focus".to_string());
     validate_timer_style(&default_timer_style)?;
 
-    let milestones_to_create = resolve_initial_milestones(&input.milestones, input.markdown.as_deref())?;
+    let milestones_to_create =
+        resolve_initial_milestones(&input.milestones, input.markdown.as_deref())?;
 
     let roadmap_id = new_id();
     let now = now_utc_rfc3339();
@@ -315,10 +316,13 @@ pub fn create_roadmap(
         ],
     )?;
 
+    let has_milestones = !milestones_to_create.is_empty();
     for (idx, ms) in milestones_to_create.into_iter().enumerate() {
         let ms_title = ms.title.trim();
         if ms_title.is_empty() {
-            return Err(DbError::Validation("milestone title cannot be empty".into()));
+            return Err(DbError::Validation(
+                "milestone title cannot be empty".into(),
+            ));
         }
         let day_number = ms.day_number.unwrap_or(idx as i64 + 1);
         let duration_days = ms.duration_days.unwrap_or(7).max(1);
@@ -373,6 +377,10 @@ pub fn create_roadmap(
                 ],
             )?;
         }
+    }
+
+    if has_milestones {
+        recalculate_roadmap_target_days(&tx, &roadmap_id, &now)?;
     }
 
     tx.commit()?;
@@ -430,9 +438,11 @@ pub fn update_roadmap(
     if let Some(subject_id) = input.subject_id {
         if let Some(ref sid) = subject_id {
             let exists: Option<String> = conn
-                .query_row("SELECT id FROM subject WHERE id = ?1", params![sid], |row| {
-                    row.get(0)
-                })
+                .query_row(
+                    "SELECT id FROM subject WHERE id = ?1",
+                    params![sid],
+                    |row| row.get(0),
+                )
                 .optional()?;
             if exists.is_none() {
                 return Err(DbError::NotFound(format!("subject '{sid}'")));
@@ -557,7 +567,9 @@ pub fn add_milestone(
 ) -> Result<MilestoneWithTopics, DbError> {
     let title = input.title.trim();
     if title.is_empty() {
-        return Err(DbError::Validation("milestone title cannot be empty".into()));
+        return Err(DbError::Validation(
+            "milestone title cannot be empty".into(),
+        ));
     }
     let duration_days = input.duration_days.unwrap_or(7);
     if duration_days <= 0 {
@@ -568,7 +580,11 @@ pub fn add_milestone(
     let tx = conn.transaction()?;
 
     let exists: Option<String> = tx
-        .query_row("SELECT id FROM roadmap WHERE id = ?1", params![roadmap_id], |r| r.get(0))
+        .query_row(
+            "SELECT id FROM roadmap WHERE id = ?1",
+            params![roadmap_id],
+            |r| r.get(0),
+        )
         .optional()?;
     if exists.is_none() {
         return Err(DbError::NotFound(format!("roadmap '{roadmap_id}'")));
@@ -649,6 +665,7 @@ pub fn add_milestone(
         });
     }
 
+    recalculate_roadmap_target_days(&tx, roadmap_id, &now)?;
     tx.commit()?;
     Ok(MilestoneWithTopics {
         id: milestone_id,
@@ -666,7 +683,36 @@ pub fn add_milestone(
     })
 }
 
-type MilestoneRowTuple = (i64, String, Option<String>, String, Option<String>, i64);
+fn recalculate_roadmap_target_days(
+    conn: &Connection,
+    roadmap_id: &str,
+    now: &str,
+) -> Result<(), DbError> {
+    let (count, sum_days): (i64, i64) = conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(duration_days), 0) FROM milestone WHERE roadmap_id = ?1",
+        params![roadmap_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if count == 0 {
+        return Ok(());
+    }
+    let target_days = sum_days.max(1);
+    conn.execute(
+        "UPDATE roadmap SET target_days = ?2, updated_at = ?3 WHERE id = ?1",
+        params![roadmap_id, target_days, now],
+    )?;
+    Ok(())
+}
+
+type MilestoneRowTuple = (
+    String,
+    i64,
+    String,
+    Option<String>,
+    String,
+    Option<String>,
+    i64,
+);
 
 /// Updates milestone properties (including manual status updates when desired).
 pub fn update_milestone(
@@ -676,14 +722,31 @@ pub fn update_milestone(
 ) -> Result<(), DbError> {
     let existing: Option<MilestoneRowTuple> = conn
         .query_row(
-            "SELECT day_number, title, objective, status, completed_at, duration_days
+            "SELECT roadmap_id, day_number, title, objective, status, completed_at, duration_days
              FROM milestone WHERE id = ?1",
             params![milestone_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            },
         )
         .optional()?;
-    let (mut day_number, mut title, mut objective, mut status, mut completed_at, mut duration_days) =
-        existing.ok_or_else(|| DbError::NotFound(format!("milestone '{milestone_id}'")))?;
+    let (
+        roadmap_id,
+        mut day_number,
+        mut title,
+        mut objective,
+        mut status,
+        mut completed_at,
+        mut duration_days,
+    ) = existing.ok_or_else(|| DbError::NotFound(format!("milestone '{milestone_id}'")))?;
 
     if let Some(d) = input.day_number {
         day_number = d;
@@ -691,7 +754,9 @@ pub fn update_milestone(
     if let Some(t) = input.title {
         let trimmed = t.trim();
         if trimmed.is_empty() {
-            return Err(DbError::Validation("milestone title cannot be empty".into()));
+            return Err(DbError::Validation(
+                "milestone title cannot be empty".into(),
+            ));
         }
         title = trimmed.to_string();
     }
@@ -708,6 +773,7 @@ pub fn update_milestone(
         };
         status = st;
     }
+    let duration_changed = input.duration_days.is_some();
     if let Some(days) = input.duration_days {
         if days <= 0 {
             return Err(DbError::Validation("duration_days must be > 0".into()));
@@ -715,7 +781,8 @@ pub fn update_milestone(
         duration_days = days;
     }
 
-    conn.execute(
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
         "UPDATE milestone
          SET day_number = ?2, title = ?3, objective = ?4, status = ?5,
              completed_at = ?6, duration_days = ?7, updated_at = ?8
@@ -731,15 +798,28 @@ pub fn update_milestone(
             now,
         ],
     )?;
+    if duration_changed {
+        recalculate_roadmap_target_days(&tx, &roadmap_id, &now)?;
+    }
+    tx.commit()?;
     Ok(())
 }
 
-/// Deletes a milestone and its child topics.
+/// Deletes a milestone and its child topics, syncing `roadmap.target_days` atomically.
 pub fn delete_milestone(conn: &Connection, milestone_id: &str) -> Result<(), DbError> {
-    let deleted = conn.execute("DELETE FROM milestone WHERE id = ?1", params![milestone_id])?;
-    if deleted == 0 {
-        return Err(DbError::NotFound(format!("milestone '{milestone_id}'")));
-    }
+    let tx = conn.unchecked_transaction()?;
+    let roadmap_id: Option<String> = tx
+        .query_row(
+            "SELECT roadmap_id FROM milestone WHERE id = ?1",
+            params![milestone_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let roadmap_id =
+        roadmap_id.ok_or_else(|| DbError::NotFound(format!("milestone '{milestone_id}'")))?;
+    tx.execute("DELETE FROM milestone WHERE id = ?1", params![milestone_id])?;
+    recalculate_roadmap_target_days(&tx, &roadmap_id, &now_utc_rfc3339())?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -760,7 +840,11 @@ pub fn reorder_milestones(
 
     if existing_ids.is_empty() {
         let exists: Option<String> = tx
-            .query_row("SELECT id FROM roadmap WHERE id = ?1", params![roadmap_id], |r| r.get(0))
+            .query_row(
+                "SELECT id FROM roadmap WHERE id = ?1",
+                params![roadmap_id],
+                |r| r.get(0),
+            )
             .optional()?;
         if exists.is_none() {
             return Err(DbError::NotFound(format!("roadmap '{roadmap_id}'")));
@@ -780,16 +864,18 @@ pub fn reorder_milestones(
 }
 
 /// Adds a resource link to a roadmap.
-pub fn add_resource(
-    conn: &Connection,
-    input: AddResourceInput,
-) -> Result<ResourceRecord, DbError> {
+pub fn add_resource(conn: &Connection, input: AddResourceInput) -> Result<ResourceRecord, DbError> {
     let title = input.title.trim();
     let url = input.url.trim();
     let resource_type = input.resource_type.trim();
     if title.is_empty() || url.is_empty() || resource_type.is_empty() {
         return Err(DbError::Validation(
             "resource title, url, and type cannot be empty".into(),
+        ));
+    }
+    if !super::is_valid_http_url(url) {
+        return Err(DbError::Validation(
+            "resource url must be a valid http:// or https:// URL".into(),
         ));
     }
 
@@ -865,6 +951,11 @@ pub fn update_resource(
             let trimmed = u.trim().to_string();
             if trimmed.is_empty() {
                 return Err(DbError::Validation("resource url cannot be empty".into()));
+            }
+            if !super::is_valid_http_url(&trimmed) {
+                return Err(DbError::Validation(
+                    "resource url must be a valid http:// or https:// URL".into(),
+                ));
             }
             trimmed
         }

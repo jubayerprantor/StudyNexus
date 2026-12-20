@@ -78,12 +78,12 @@ pub fn save_checkpoint(conn: &Connection, state: &TimerState) -> Result<(), DbEr
             mode_str,
             phase_str,
             to_sqlite_bool(state.is_running),
-            state.config.focus_duration_secs as i64,
-            state.config.break_duration_secs as i64,
+            i64::try_from(state.config.focus_duration_secs).unwrap_or(i64::MAX),
+            i64::try_from(state.config.break_duration_secs).unwrap_or(i64::MAX),
             to_sqlite_bool(state.config.auto_start_pomodoro),
-            state.phase_target_secs as i64,
-            state.phase_elapsed_ms as i64,
-            state.session_focus_ms as i64,
+            i64::try_from(state.phase_target_secs).unwrap_or(i64::MAX),
+            i64::try_from(state.phase_elapsed_ms).unwrap_or(i64::MAX),
+            i64::try_from(state.session_focus_ms).unwrap_or(i64::MAX),
             i64::from(state.interruptions),
             state.title,
             state.roadmap_id,
@@ -116,7 +116,9 @@ pub fn clear_checkpoint(conn: &Connection) -> Result<(), DbError> {
 }
 
 /// Converts a checkpoint row back into a paused [`TimerState`] (Option A crash recovery).
-pub fn checkpoint_to_recovered_state(record: &TimerCheckpointRecord) -> Result<TimerState, DbError> {
+pub fn checkpoint_to_recovered_state(
+    record: &TimerCheckpointRecord,
+) -> Result<TimerState, DbError> {
     let mode = str_to_mode(&record.mode)?;
     let phase = match record.phase.as_str() {
         "focus" => TimerPhase::Focus,

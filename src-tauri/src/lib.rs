@@ -24,7 +24,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            Some(vec!["--minimized"]),
+            Some(vec!["--autostart"]),
         ))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_process::init())
@@ -50,10 +50,7 @@ pub fn run() {
             let db_path = app_data_dir.join("studynexus.db");
             let backup_dir = app_data_dir.join("backups");
             let db = Database::open_at(&db_path, &backup_dir)?;
-            let _ = db::today_repo::cleanup_completed_one_off_tasks(
-                db.conn(),
-                chrono::Utc::now(),
-            );
+            let _ = db::today_repo::cleanup_completed_one_off_tasks(db.conn(), chrono::Utc::now());
             let state = AppState::new(db).map_err(std::io::Error::other)?;
             let db_arc = state.db_arc();
             let timer = state.timer.clone();
@@ -64,48 +61,68 @@ pub fn run() {
             desktop::setup_tray(app)?;
 
             tauri_plugin_log::log::info!(
-                "StudyNexus v{} initialized on {} ({}); db={}",
+                "StudyNexus v{} initialized on {} ({})",
                 env!("CARGO_PKG_VERSION"),
                 std::env::consts::OS,
-                std::env::consts::ARCH,
-                db_path.display()
+                std::env::consts::ARCH
             );
 
             let prefs = desktop::load_stored_prefs(&app_data_dir);
             let _ = desktop::apply_global_shortcut(app.handle(), &prefs.widget_shortcut);
             let _ = desktop::apply_main_zoom(app.handle(), prefs.zoom_factor);
-            if prefs.start_minimized_to_tray || std::env::args().any(|a| a == "--minimized") {
+            let args: Vec<String> = std::env::args().collect();
+            let has_explicit_tray_flag = args.iter().any(|a| a == "--minimized" || a == "--tray");
+            let is_autostart = args.iter().any(|a| a == "--autostart");
+            let start_hidden =
+                has_explicit_tray_flag || (is_autostart && prefs.start_minimized_to_tray);
+            if start_hidden {
                 if let Some(win) = app.get_webview_window("main") {
+                    desktop::restore_main_window_state(&win, &app_data_dir);
                     let _ = win.hide();
                 }
             } else if let Some(win) = app.get_webview_window("main") {
-                let _ = win.show();
+                desktop::restore_main_window_state(&win, &app_data_dir);
                 let _ = win.unminimize();
+                let _ = win.show();
                 let _ = win.set_focus();
             }
             Ok(())
         })
         .on_window_event(|window, event| {
             if window.label() == "main" {
-                if let WindowEvent::CloseRequested { api, .. } = event {
-                    let app_handle = window.app_handle();
-                    let keep_in_tray = app_handle
-                        .try_state::<AppState>()
-                        .is_some_and(|s| s.timer.is_active())
-                        || desktop::is_float_window_open(app_handle);
-                    if keep_in_tray {
-                        api.prevent_close();
-                        let _ = window.hide();
+                match event {
+                    WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                        if let Some(win) = window.app_handle().get_webview_window("main") {
+                            desktop::capture_main_window_state(&win);
+                        }
                     }
+                    WindowEvent::CloseRequested { api, .. } => {
+                        let app_handle = window.app_handle();
+                        desktop::persist_main_window_state(app_handle);
+                        let keep_in_tray = desktop::is_minimize_to_tray_on_close(app_handle)
+                            || app_handle
+                                .try_state::<AppState>()
+                                .is_some_and(|s| s.timer.is_active())
+                            || desktop::is_float_window_open(app_handle);
+                        if keep_in_tray {
+                            let _ = desktop::set_display_awake(false);
+                            api.prevent_close();
+                            let _ = window.hide();
+                        }
+                    }
+                    _ => {}
                 }
             } else if window.label() == "float" {
                 match event {
                     WindowEvent::CloseRequested { .. } => {
                         let app_handle = window.app_handle();
+                        if let Some(float_win) = app_handle.get_webview_window("float") {
+                            desktop::remember_float_position(&float_win);
+                        }
                         let _ = app_handle.emit("float:state", false);
                         if let Some(main_win) = app_handle.get_webview_window("main") {
-                            let _ = main_win.show();
                             let _ = main_win.unminimize();
+                            let _ = main_win.show();
                             let _ = main_win.set_focus();
                         }
                     }
@@ -122,6 +139,9 @@ pub fn run() {
 
     app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {
+            desktop::signal_background_shutdown();
+            desktop::persist_main_window_state(app_handle);
+            let _ = desktop::set_display_awake(false);
             tauri_plugin_log::log::info!("StudyNexus shutting down; checkpointing timer.");
             if let Some(state) = app_handle.try_state::<AppState>() {
                 let db = state.db_arc();
@@ -172,9 +192,7 @@ pub fn run() {
                                     let _ = tokio::time::timeout(
                                         std::time::Duration::from_secs(4),
                                         backup_sync::upload_snapshot_to_gdrive(
-                                            &dir_clone,
-                                            &filename,
-                                            &gz_bytes,
+                                            &dir_clone, &filename, &gz_bytes,
                                         ),
                                     )
                                     .await;

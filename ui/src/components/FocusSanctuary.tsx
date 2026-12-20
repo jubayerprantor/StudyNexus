@@ -1,9 +1,12 @@
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "../api";
 import type { RoadmapSummary, SettingsRecord, TimerSyncPayload } from "../types";
 import { formatClock } from "../utils/format";
+import { ContrastThemeIcon } from "./Icons";
 
 interface FocusSanctuaryProps {
   open: boolean;
+  keepAwakeFullscreen?: boolean;
   timer: TimerSyncPayload | null;
   settings: SettingsRecord | null;
   activeRoadmap?: RoadmapSummary;
@@ -20,6 +23,7 @@ interface FocusSanctuaryProps {
 
 export function FocusSanctuary({
   open,
+  keepAwakeFullscreen = true,
   timer,
   settings,
   activeRoadmap,
@@ -33,17 +37,121 @@ export function FocusSanctuary({
   onToggleTheme,
   onExitFullscreen,
 }: FocusSanctuaryProps) {
+  const [phaseBanner, setPhaseBanner] = useState<{ title: string; body: string } | null>(null);
+  const [strictPrompt, setStrictPrompt] = useState<"stop" | "exit" | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
+
+  const isStrictActive = Boolean(settings?.strictFocus && timer && timer.phase !== "idle");
+
+  const handleRequestExit = useCallback(() => {
+    if (isStrictActive) {
+      setStrictPrompt("exit");
+    } else {
+      onExitFullscreen();
+    }
+  }, [isStrictActive, onExitFullscreen]);
+
+  const handleRequestStop = useCallback(() => {
+    if (isStrictActive) {
+      setStrictPrompt("stop");
+    } else {
+      onStopTimer();
+    }
+  }, [isStrictActive, onStopTimer]);
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setStrictPrompt(null);
+      setPhaseBanner(null);
+      prevFocusRef.current?.focus();
+      prevFocusRef.current = null;
+      return;
+    }
+    prevFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusTimer = window.setTimeout(() => {
+      const first = containerRef.current?.querySelector<HTMLElement>(
+        'button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      first?.focus();
+    }, 0);
+
     const onKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector("dialog[open]")) {
+        return;
+      }
       if (e.key === "Escape") {
         e.preventDefault();
-        onExitFullscreen();
+        if (strictPrompt) {
+          setStrictPrompt(null);
+        } else {
+          handleRequestExit();
+        }
+        return;
+      }
+      if (e.key === "Tab" && containerRef.current) {
+        const focusables = Array.from(
+          containerRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onExitFullscreen]);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, strictPrompt, handleRequestExit]);
+
+  // Keep display awake only while fullscreen focus is open, enabled, and timer is running.
+  useEffect(() => {
+    const shouldAwake = Boolean(open && keepAwakeFullscreen && timer?.isRunning);
+    void api.setDisplayAwake(shouldAwake).catch(() => {});
+    return () => {
+      if (shouldAwake) {
+        void api.setDisplayAwake(false).catch(() => {});
+      }
+    };
+  }, [open, keepAwakeFullscreen, timer?.isRunning]);
+
+  // Subtle in-app transition banner on Focus <-> Break boundaries.
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    let dismissId: number | undefined;
+    let unlisten: (() => void) | undefined;
+    void api
+      .onPhaseTransition((payload) => {
+        if (!active) return;
+        setPhaseBanner({ title: payload.title, body: payload.body });
+        if (dismissId !== undefined) window.clearTimeout(dismissId);
+        dismissId = window.setTimeout(() => {
+          if (active) setPhaseBanner(null);
+        }, 6000);
+      })
+      .then((fn) => {
+        if (active) unlisten = fn;
+        else fn();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      if (dismissId !== undefined) window.clearTimeout(dismissId);
+      unlisten?.();
+    };
+  }, [open]);
 
   if (!open) return null;
 
@@ -62,6 +170,7 @@ export function FocusSanctuary({
 
   return (
     <div
+      ref={containerRef}
       className="sn-sanctuary"
       role="dialog"
       aria-modal="true"
@@ -91,34 +200,38 @@ export function FocusSanctuary({
             title={theme === "dark" ? "Switch to Light mode" : "Switch to Dark mode"}
             aria-label={theme === "dark" ? "Switch to Light mode" : "Switch to Dark mode"}
           >
-            {theme === "dark" ? (
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="5" />
-                <line x1="12" y1="1" x2="12" y2="3" />
-                <line x1="12" y1="21" x2="12" y2="23" />
-                <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
-                <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
-                <line x1="1" y1="12" x2="3" y2="12" />
-                <line x1="21" y1="12" x2="23" y2="12" />
-                <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
-                <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
-              </svg>
-            ) : (
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-              </svg>
-            )}
+            <ContrastThemeIcon size={14} />
           </button>
           <button
             type="button"
             className="sn-btn"
-            onClick={onExitFullscreen}
+            onClick={handleRequestExit}
             title="Exit fullscreen (Esc)"
           >
             Exit fullscreen
           </button>
         </div>
       </header>
+
+      {phaseBanner && (
+        <div
+          role="status"
+          className="mx-auto mt-2 inline-flex items-center gap-3 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2 text-xs text-[var(--ink)]"
+        >
+          <span className="sn-live-dot" aria-hidden="true" />
+          <span>
+            <strong>{phaseBanner.title}:</strong> {phaseBanner.body}
+          </span>
+          <button
+            type="button"
+            className="sn-btn-quiet"
+            onClick={() => setPhaseBanner(null)}
+            aria-label="Dismiss notification"
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       <div className="sn-sanctuary-center">
         {activeRoadmap && (
@@ -163,7 +276,7 @@ export function FocusSanctuary({
           )}
 
           {timer && timer.phase !== "idle" && (
-            <button type="button" className="sn-btn" onClick={onStopTimer}>
+            <button type="button" className="sn-btn" onClick={handleRequestStop}>
               Stop &amp; Log
             </button>
           )}
@@ -185,6 +298,42 @@ export function FocusSanctuary({
             </button>
           )}
         </div>
+
+        {strictPrompt && (
+          <div
+            role="alertdialog"
+            aria-label="Confirm strict focus action"
+            className="mt-5 inline-flex flex-wrap items-center justify-center gap-2.5 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2.5 text-xs"
+          >
+            <span className="text-[var(--ink)]">
+              {strictPrompt === "stop"
+                ? "Strict Focus active: end and log this session early?"
+                : "Strict Focus active: exit fullscreen focus mode?"}
+            </span>
+            <button
+              type="button"
+              className="sn-btn sn-btn-danger"
+              onClick={() => {
+                const action = strictPrompt;
+                setStrictPrompt(null);
+                if (action === "stop") {
+                  onStopTimer();
+                } else {
+                  onExitFullscreen();
+                }
+              }}
+            >
+              {strictPrompt === "stop" ? "Confirm Stop & Log" : "Confirm Exit"}
+            </button>
+            <button
+              type="button"
+              className="sn-btn"
+              onClick={() => setStrictPrompt(null)}
+            >
+              Stay in Focus
+            </button>
+          </div>
+        )}
 
         <p className="mt-6 font-mono text-[11px] text-[var(--muted)] tabular">
           {settings?.strictFocus

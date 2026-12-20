@@ -17,7 +17,9 @@ import type {
   CompletedTaskRetention,
   DesktopPrefs,
   DiagnosticsInfo,
+  GdriveSnapshotInfo,
   InstalledTheme,
+  RestoreDiffPreview,
   SettingsRecord,
   StreakPolicyState,
   TimerMode,
@@ -99,7 +101,7 @@ export function SettingsScreen({
   onError,
 }: SettingsScreenProps) {
   const [settingsTab, setSettingsTab] = useState<
-    "general" | "focus" | "desktop" | "streaks" | "data"
+    "general" | "appearance" | "focus" | "streaks" | "system" | "data"
   >("general");
   const [name, setName] = useState("");
   const [nickname, setNickname] = useState("");
@@ -128,6 +130,7 @@ export function SettingsScreen({
     fileName: string;
     rawJson: string;
     mode: "merge" | "replace";
+    preview?: RestoreDiffPreview;
   } | null>(null);
   const [lastImport, setLastImport] = useState<BackupImportSummary | null>(null);
   const backupInputRef = useRef<HTMLInputElement>(null);
@@ -135,8 +138,23 @@ export function SettingsScreen({
 
   const [desktopPrefs, setDesktopPrefs] = useState<DesktopPrefs | null>(null);
   const [recordingShortcut, setRecordingShortcut] = useState(false);
+  const [shortcutNotice, setShortcutNotice] = useState<string | null>(null);
+  const [confirmDeleteTheme, setConfirmDeleteTheme] = useState<string | null>(null);
+  const [confirmDisconnectDrive, setConfirmDisconnectDrive] = useState(false);
+  const [confirmUndoReplace, setConfirmUndoReplace] = useState(false);
+  const [nudgeTimeDraft, setNudgeTimeDraft] = useState("20:00");
+  const nudgeTimerRef = useRef<number | null>(null);
+  const gdrivePreviewRef = useRef<HTMLDivElement | null>(null);
+  const prevGdriveFocusRef = useRef<HTMLElement | null>(null);
+  const [tzSearch, setTzSearch] = useState("");
+  const [clearDataConfirm, setClearDataConfirm] = useState("");
+  const [busyClearData, setBusyClearData] = useState(false);
   const [busyDesktop, setBusyDesktop] = useState(false);
-  const [autoSaveState, setAutoSaveState] = useState<"Saved" | "Saving…">("Saved");
+  const [autoSaveState, setAutoSaveState] = useState<
+    "Saved" | "Saving…" | "Save failed" | "Invalid value"
+  >("Saved");
+  const hydratedSettingsRef = useRef(false);
+  const isSettingsDirtyRef = useRef(false);
   const autoSaveTimerRef = useRef<number | null>(null);
   const [diagnostics, setDiagnostics] = useState<DiagnosticsInfo | null>(null);
   const [updateState, setUpdateState] = useState<UpdateCheckState>({ status: "idle" });
@@ -144,6 +162,12 @@ export function SettingsScreen({
   const [syncStatus, setSyncStatus] = useState<BackupSyncStatus | null>(null);
   const [busySync, setBusySync] = useState(false);
   const [pendingCloudRestore, setPendingCloudRestore] = useState<"local" | "gdrive" | null>(null);
+  const [gdriveSnapshots, setGdriveSnapshots] = useState<GdriveSnapshotInfo[]>([]);
+  const [loadingGdriveSnapshots, setLoadingGdriveSnapshots] = useState(false);
+  const [pendingGdrivePreview, setPendingGdrivePreview] = useState<{
+    fileId: string | null;
+    preview: RestoreDiffPreview;
+  } | null>(null);
 
   const [policyState, setPolicyState] = useState<StreakPolicyState | null>(null);
   const [streakMode, setStreakMode] = useState<"standard" | "strict" | "flexible">("standard");
@@ -173,7 +197,10 @@ export function SettingsScreen({
 
   useEffect(() => {
     if (!settings) return;
-    syncDraftFromSettings(settings);
+    if (!hydratedSettingsRef.current || !isSettingsDirtyRef.current) {
+      hydratedSettingsRef.current = true;
+      syncDraftFromSettings(settings);
+    }
   }, [settings]);
 
   useEffect(() => {
@@ -227,10 +254,60 @@ export function SettingsScreen({
     }
     return () => {
       active = false;
+      if (nudgeTimerRef.current !== null) {
+        window.clearTimeout(nudgeTimerRef.current);
+      }
       unlistenPrefs?.();
       unlistenSync?.();
     };
   }, []);
+
+  useEffect(() => {
+    if (desktopPrefs?.streakNudgeTime) {
+      setNudgeTimeDraft(desktopPrefs.streakNudgeTime);
+    }
+  }, [desktopPrefs?.streakNudgeTime]);
+
+  useEffect(() => {
+    if (!pendingGdrivePreview) {
+      prevGdriveFocusRef.current?.focus();
+      prevGdriveFocusRef.current = null;
+      return;
+    }
+    prevGdriveFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusTimer = window.setTimeout(() => {
+      const first = gdrivePreviewRef.current?.querySelector<HTMLElement>(
+        'button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      first?.focus();
+    }, 0);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setPendingGdrivePreview(null);
+      } else if (e.key === "Tab" && gdrivePreviewRef.current) {
+        const focusables = Array.from(
+          gdrivePreviewRef.current.querySelectorAll<HTMLElement>('button:not([disabled])'),
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [pendingGdrivePreview]);
 
   const parsedNumeric = useMemo(() => {
     const parsePos = (raw: string, min: number, max: number): number | null => {
@@ -258,17 +335,15 @@ export function SettingsScreen({
     yearlyGoalHours,
   ]);
 
+  const hasInvalidNumeric =
+    parsedNumeric.focus === null ||
+    parsedNumeric.brk === null ||
+    parsedNumeric.inc === null ||
+    parsedNumeric.daily === null ||
+    parsedNumeric.yearly === null;
+
   const isSettingsDirty = useMemo(() => {
-    if (!settings) return false;
-    if (
-      parsedNumeric.focus === null ||
-      parsedNumeric.brk === null ||
-      parsedNumeric.inc === null ||
-      parsedNumeric.daily === null ||
-      parsedNumeric.yearly === null
-    ) {
-      return false;
-    }
+    if (!settings || hasInvalidNumeric) return false;
     return (
       name !== (settings.name ?? "") ||
       nickname !== (settings.nickname ?? "") ||
@@ -297,6 +372,7 @@ export function SettingsScreen({
     customQuoteText,
     dashboardMetric,
     defaultTimerStyle,
+    hasInvalidNumeric,
     name,
     nickname,
     parsedNumeric,
@@ -306,6 +382,16 @@ export function SettingsScreen({
     timeFormat,
     timezone,
   ]);
+
+  isSettingsDirtyRef.current = isSettingsDirty;
+
+  useEffect(() => {
+    if (hasInvalidNumeric) {
+      setAutoSaveState("Invalid value");
+    } else if (!isSettingsDirty && (autoSaveState === "Invalid value" || autoSaveState === "Saving…")) {
+      setAutoSaveState("Saved");
+    }
+  }, [autoSaveState, hasInvalidNumeric, isSettingsDirty]);
 
   const isPolicyDirty = useMemo(() => {
     if (!policyState) return false;
@@ -318,8 +404,8 @@ export function SettingsScreen({
   }, [parsedNumeric.minDaily, policyState, restWeekdays, streakMode]);
 
   useEffect(() => {
-    onDirtyChange?.(isPolicyDirty);
-  }, [isPolicyDirty, onDirtyChange]);
+    onDirtyChange?.(isPolicyDirty || isSettingsDirty);
+  }, [isPolicyDirty, isSettingsDirty, onDirtyChange]);
 
   const timezones = useMemo(() => getAvailableTimezones(timezone), [timezone]);
 
@@ -327,7 +413,6 @@ export function SettingsScreen({
   const nameId = useId();
   const nickId = useId();
   const tzId = useId();
-  const tzListId = useId();
   const fmtId = useId();
   const styleId = useId();
   const focusId = useId();
@@ -347,7 +432,7 @@ export function SettingsScreen({
   const defaultLightId = useId();
 
   const commitSettings = useCallback(async () => {
-    if (!settings) return;
+    if (!settings || hasInvalidNumeric) return;
     try {
       setAutoSaveState("Saving…");
       await api.updateSettings({
@@ -360,7 +445,7 @@ export function SettingsScreen({
         breakDurationMins: parsedNumeric.brk ?? settings.breakDurationMins,
         timerIncrementMins: parsedNumeric.inc ?? settings.timerIncrementMins,
         strictFocus,
-        autoConsumeFreeze: streakMode !== "strict",
+        autoConsumeFreeze,
         autoStartPomodoro,
         showQuote,
         customQuoteText: customQuoteText.trim() || null,
@@ -373,16 +458,18 @@ export function SettingsScreen({
       await onSaved();
       setAutoSaveState("Saved");
     } catch (err) {
-      setAutoSaveState("Saved");
+      setAutoSaveState("Save failed");
       onError(formatError(err));
     }
   }, [
+    autoConsumeFreeze,
     autoStartPomodoro,
     completedTaskRetention,
     customQuoteAuthor,
     customQuoteText,
     dashboardMetric,
     defaultTimerStyle,
+    hasInvalidNumeric,
     name,
     nickname,
     onError,
@@ -390,14 +477,16 @@ export function SettingsScreen({
     parsedNumeric,
     settings,
     showQuote,
-    streakMode,
     strictFocus,
     timeFormat,
     timezone,
   ]);
 
+  const commitSettingsRef = useRef(commitSettings);
+  commitSettingsRef.current = commitSettings;
+
   useEffect(() => {
-    if (!isSettingsDirty) return;
+    if (!hydratedSettingsRef.current || !isSettingsDirty) return;
     if (autoSaveTimerRef.current !== null) {
       window.clearTimeout(autoSaveTimerRef.current);
     }
@@ -413,6 +502,14 @@ export function SettingsScreen({
       }
     };
   }, [commitSettings, isSettingsDirty]);
+
+  useEffect(() => {
+    return () => {
+      if (isSettingsDirtyRef.current) {
+        void commitSettingsRef.current();
+      }
+    };
+  }, []);
 
   async function handleApplyPolicy(e: FormEvent) {
     e.preventDefault();
@@ -438,28 +535,35 @@ export function SettingsScreen({
 
   return (
     <section className="sn-screen-fit" aria-labelledby={headingId}>
-      <header className="pb-2.5 flex flex-wrap items-start justify-between gap-3">
+      <header className="pb-2 flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="sn-kicker">Settings</p>
-          <h1 id={headingId} className="sn-page-title mt-1">
+          <h1 id={headingId} className="sn-page-title mt-0.5">
             Preferences &amp; defaults
           </h1>
-          <p className="mt-1 text-[0.8125rem] text-[var(--muted)]">
+          <p className="mt-0.5 text-[0.8125rem] text-[var(--muted)]">
             Stored locally in SQLite. Settings auto-save; Streak Policy changes use Apply.
           </p>
         </div>
-        <span className="inline-flex items-center rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 font-mono text-[11px] text-[var(--muted)]">
+        <span
+          className={`inline-flex items-center rounded-[var(--radius-sm)] border px-2.5 py-1 font-mono text-[11px] ${
+            autoSaveState === "Save failed" || autoSaveState === "Invalid value"
+              ? "border-[var(--danger)] bg-[var(--surface)] text-[var(--danger)]"
+              : "border-[var(--border)] bg-[var(--surface)] text-[var(--muted)]"
+          }`}
+        >
           {autoSaveState}
         </span>
       </header>
 
-      <div role="tablist" aria-label="Settings sections" className="sn-mode-bar mb-4">
+      <div role="tablist" aria-label="Settings sections" className="sn-mode-bar mb-3">
         {(
           [
             { id: "general", label: "General" },
+            { id: "appearance", label: "Appearance" },
             { id: "focus", label: "Focus" },
-            { id: "desktop", label: "Desktop" },
             { id: "streaks", label: "Streaks" },
+            { id: "system", label: "System" },
             { id: "data", label: "Data & Backup" },
           ] as const
         ).map((t) => (
@@ -480,39 +584,92 @@ export function SettingsScreen({
         {settingsTab === "general" && (
           <div className="sn-settings-form">
             <div className="sn-settings-grid">
-              {/* LEFT COLUMN: PROFILE */}
-              <section className="min-w-0" aria-label="Profile">
-                <h2 className="sn-settings-heading">Profile</h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div>
-                    <label htmlFor={nameId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
-                      Full name
-                    </label>
-                    <input
-                      id={nameId}
-                      type="text"
-                      className="sn-input"
-                      placeholder="Optional"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                    />
-                  </div>
+              {/* LEFT COLUMN: PROFILE + DAILY QUOTE */}
+              <div className="min-w-0 space-y-4">
+                <section className="min-w-0" aria-label="Profile">
+                  <h2 className="sn-settings-heading">Profile</h2>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor={nameId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                        Full name
+                      </label>
+                      <input
+                        id={nameId}
+                        type="text"
+                        className="sn-input"
+                        placeholder="Optional"
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                      />
+                    </div>
 
-                  <div>
-                    <label htmlFor={nickId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
-                      Greeting nickname
-                    </label>
-                    <input
-                      id={nickId}
-                      type="text"
-                      className="sn-input"
-                      placeholder="Shown on Today screen"
-                      value={nickname}
-                      onChange={(e) => setNickname(e.target.value)}
-                    />
+                    <div>
+                      <label htmlFor={nickId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                        Greeting nickname
+                      </label>
+                      <input
+                        id={nickId}
+                        type="text"
+                        className="sn-input"
+                        placeholder="Shown on Today screen"
+                        value={nickname}
+                        onChange={(e) => setNickname(e.target.value)}
+                      />
+                    </div>
                   </div>
-                </div>
-              </section>
+                </section>
+
+                <section className="sn-settings-divider min-w-0" aria-label="Daily quote">
+                  <h2 className="sn-settings-heading">Daily quote</h2>
+                  <label className="flex items-center gap-2 cursor-pointer min-h-[36px] mb-2">
+                    <span className="sn-chk">
+                      <input
+                        type="checkbox"
+                        checked={showQuote}
+                        onChange={(e) => setShowQuote(e.target.checked)}
+                      />
+                      <span className="sn-chk-box" aria-hidden="true" />
+                    </span>
+                    <span className="text-[0.875rem]">Show daily quote on Today screen</span>
+                  </label>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="sm:col-span-2">
+                      <label
+                        htmlFor={quoteTextId}
+                        className="block text-[0.75rem] text-[var(--muted)] mb-1"
+                      >
+                        Custom quote text (optional)
+                      </label>
+                      <input
+                        id={quoteTextId}
+                        type="text"
+                        className="sn-input"
+                        placeholder="Leave blank to rotate bundled quotes"
+                        value={customQuoteText}
+                        onChange={(e) => setCustomQuoteText(e.target.value)}
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor={quoteAuthorId}
+                        className="block text-[0.75rem] text-[var(--muted)] mb-1"
+                      >
+                        Author
+                      </label>
+                      <input
+                        id={quoteAuthorId}
+                        type="text"
+                        className="sn-input"
+                        placeholder="Optional"
+                        value={customQuoteAuthor}
+                        onChange={(e) => setCustomQuoteAuthor(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                </section>
+              </div>
 
               <div className="sn-vertical-rule" aria-hidden="true" />
 
@@ -537,20 +694,32 @@ export function SettingsScreen({
                       </button>
                     </div>
                     <input
-                      id={tzId}
                       type="text"
-                      list={tzListId}
-                      required
+                      className="sn-input mb-1.5 text-xs"
+                      placeholder="Filter timezones (e.g. Chicago, Tokyo, Europe)…"
+                      aria-label="Filter IANA timezones"
+                      value={tzSearch}
+                      onChange={(e) => setTzSearch(e.target.value)}
+                    />
+                    <select
+                      id={tzId}
                       className="sn-input"
-                      placeholder="e.g. America/New_York or UTC"
                       value={timezone}
                       onChange={(e) => setTimezone(e.target.value)}
-                    />
-                    <datalist id={tzListId}>
-                      {timezones.map((tz) => (
-                        <option key={tz} value={tz} />
-                      ))}
-                    </datalist>
+                    >
+                      {timezones
+                        .filter(
+                          (tz) =>
+                            !tzSearch.trim() ||
+                            tz.toLowerCase().includes(tzSearch.trim().toLowerCase()) ||
+                            tz === timezone,
+                        )
+                        .map((tz) => (
+                          <option key={tz} value={tz}>
+                            {tz}
+                          </option>
+                        ))}
+                    </select>
                   </div>
 
                   <div>
@@ -645,6 +814,444 @@ export function SettingsScreen({
                 </div>
               </section>
             </div>
+
+            <div className="sn-settings-divider sn-settings-grid">
+              <section className="min-w-0" aria-label="About StudyNexus">
+                <h2 className="sn-settings-heading">About</h2>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[0.875rem] font-medium text-[var(--text-primary)]">
+                      StudyNexus{" "}
+                      <span className="font-mono text-[0.8125rem]">{APP_DISPLAY_VERSION}</span>
+                    </div>
+                    <p className="text-[0.75rem] text-[var(--muted)]">
+                      Signed desktop updates from GitHub Releases. Linux in-app updates apply to
+                      .AppImage (.deb / .rpm update via package download).
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      className="sn-btn"
+                      disabled={
+                        updateState.status === "checking" || updateState.status === "downloading"
+                      }
+                      onClick={() => void handleCheckForUpdates()}
+                    >
+                      {updateState.status === "checking" ? "Checking…" : "Check Updates"}
+                    </button>
+
+                    {updateState.status === "available" && (
+                      <button
+                        type="button"
+                        className="sn-btn sn-btn-primary"
+                        onClick={() => void handleDownloadUpdate()}
+                      >
+                        Download v{updateState.version}
+                      </button>
+                    )}
+
+                    {updateState.status === "ready" && (
+                      <button
+                        type="button"
+                        className="sn-btn sn-btn-primary"
+                        onClick={() => void handleInstallUpdate()}
+                      >
+                        {timerActive
+                          ? `Checkpoint & restart (v${updateState.version})`
+                          : `Restart to install v${updateState.version}`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {updateState.status === "up-to-date" && (
+                  <p className="text-[0.8125rem] text-[var(--muted)] mt-2">
+                    You&apos;re up to date (checked {updateState.checkedAt}).
+                  </p>
+                )}
+
+                {updateState.status === "available" && (
+                  <div className="mt-2 text-[0.8125rem] text-[var(--text-primary)]">
+                    <span className="font-medium">v{updateState.version}</span> is ready to download.
+                    {updateState.body && (
+                      <p className="text-[0.75rem] text-[var(--muted)] mt-1 line-clamp-3 whitespace-pre-line">
+                        {updateState.body}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {updateState.status === "downloading" && (
+                  <div className="mt-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between text-[0.75rem] text-[var(--muted)]">
+                      <span>Downloading v{updateState.version}…</span>
+                      <span className="font-mono">
+                        {updateState.total
+                          ? `${Math.min(100, Math.round((updateState.downloaded / updateState.total) * 100))}% (${formatUpdateBytes(updateState.downloaded)} / ${formatUpdateBytes(updateState.total)})`
+                          : formatUpdateBytes(updateState.downloaded)}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-[3px] bg-[var(--surface-subtle)]">
+                      <div
+                        className="h-full bg-[var(--accent)] transition-all duration-150"
+                        style={{
+                          width: updateState.total
+                            ? `${Math.min(100, Math.round((updateState.downloaded / updateState.total) * 100))}%`
+                            : "35%",
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {updateState.status === "ready" && (
+                  <p className="text-[0.8125rem] text-[var(--text-primary)] mt-2">
+                    v{updateState.version} downloaded.{" "}
+                    {timerActive
+                      ? "A study timer is currently active — restarting will checkpoint your session and relaunch."
+                      : <>Click <strong>Restart to install</strong> to apply.</>}
+                  </p>
+                )}
+
+                {updateState.status === "error" && (
+                  <p className="text-[0.8125rem] text-[var(--danger)] mt-2">
+                    {updateState.message}
+                  </p>
+                )}
+              </section>
+
+              <div className="sn-vertical-rule" aria-hidden="true" />
+
+              <section className="min-w-0" aria-label="Links and community">
+                <h2 className="sn-settings-heading">Links &amp; community</h2>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    className="sn-btn justify-center"
+                    onClick={() => void api.openExternalUrl("https://www.studynexus.app/")}
+                  >
+                    Website
+                  </button>
+                  <button
+                    type="button"
+                    className="sn-btn justify-center"
+                    onClick={() => void api.openExternalUrl("https://discord.gg/7aNbtjsSSM")}
+                  >
+                    Discord
+                  </button>
+                  <button
+                    type="button"
+                    className="sn-btn justify-center"
+                    onClick={() =>
+                      void api.openExternalUrl("https://github.com/jubayerprantor/StudyNexus")
+                    }
+                  >
+                    Source (Desktop)
+                  </button>
+                  <button
+                    type="button"
+                    className="sn-btn justify-center"
+                    onClick={() =>
+                      void api.openExternalUrl("https://github.com/jubayerprantor/StudyNexus-mobile")
+                    }
+                  >
+                    Source (Mobile)
+                  </button>
+                </div>
+              </section>
+            </div>
+          </div>
+        )}
+
+        {settingsTab === "appearance" && (
+          <div className="sn-settings-grid">
+            {/* LEFT COLUMN: COLOR THEME + INTERFACE ZOOM */}
+            <div className="min-w-0 space-y-4">
+              <section className="min-w-0" aria-label="Color theme">
+                <h2 className="sn-settings-heading">Color theme</h2>
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label
+                      htmlFor={themeSelectId}
+                      className="block text-[0.75rem] text-[var(--muted)]"
+                    >
+                      Active color theme
+                    </label>
+                    <button
+                      type="button"
+                      className="text-[0.75rem] text-[var(--accent)] hover:underline cursor-pointer"
+                      onClick={() => void handleRefreshThemes()}
+                    >
+                      Refresh list
+                    </button>
+                  </div>
+                  <select
+                    id={themeSelectId}
+                    className="sn-input"
+                    value={activeThemeId}
+                    onChange={(e) => onSelectTheme(e.target.value)}
+                  >
+                    <option value="dark">Warm Carbon (Dark)</option>
+                    <option value="light">Warm Alabaster (Light)</option>
+                    {customThemes.length > 0 && (
+                      <optgroup label="Custom (.sntheme)">
+                        {customThemes.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                            {t.author ? ` — ${t.author}` : ""} ({t.base})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                </div>
+
+                <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label htmlFor={defaultDarkId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                      Default Dark
+                    </label>
+                    <select
+                      id={defaultDarkId}
+                      className="sn-input"
+                      value={desktopPrefs?.defaultDarkTheme ?? "dark"}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        void api
+                          .updateDesktopPrefs({ defaultDarkTheme: next })
+                          .then((prefs) => {
+                            setDesktopPrefs(prefs);
+                            if (activeThemeId === "dark" || customThemes.some((t) => t.id === activeThemeId && t.base === "dark")) {
+                              onSelectTheme(next);
+                            }
+                          })
+                          .catch((err) => onError(formatError(err)));
+                      }}
+                    >
+                      <option value="dark">Warm Carbon</option>
+                      {customThemes
+                        .filter((t) => t.base === "dark")
+                        .map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor={defaultLightId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                      Default Light
+                    </label>
+                    <select
+                      id={defaultLightId}
+                      className="sn-input"
+                      value={desktopPrefs?.defaultLightTheme ?? "light"}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        void api
+                          .updateDesktopPrefs({ defaultLightTheme: next })
+                          .then((prefs) => {
+                            setDesktopPrefs(prefs);
+                            if (activeThemeId === "light" || customThemes.some((t) => t.id === activeThemeId && t.base === "light")) {
+                              onSelectTheme(next);
+                            }
+                          })
+                          .catch((err) => onError(formatError(err)));
+                      }}
+                    >
+                      <option value="light">Warm Alabaster</option>
+                      {customThemes
+                        .filter((t) => t.base === "light")
+                        .map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                </div>
+              </section>
+
+              <section className="sn-settings-divider" aria-label="Interface zoom">
+                <h2 className="sn-settings-heading">Interface zoom</h2>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <span className="text-[0.75rem] text-[var(--muted)]">Scale UI</span>
+                  <span className="font-mono text-[0.75rem] text-[var(--muted)]">
+                    Ctrl/Cmd + / - / 0 · Scroll
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    className="sn-btn"
+                    aria-label="Zoom out"
+                    disabled={
+                      busyDesktop ||
+                      !desktopPrefs ||
+                      desktopPrefs.zoomFactor <= 0.8
+                    }
+                    onClick={() =>
+                      void updateDesktopPref({
+                        zoomFactor:
+                          Math.round(((desktopPrefs?.zoomFactor ?? 1) - 0.1) * 10) / 10,
+                      })
+                    }
+                  >
+                    −
+                  </button>
+                  <span className="font-mono text-[0.875rem] font-medium tabular-nums min-w-[3.5rem] text-center">
+                    {Math.round((desktopPrefs?.zoomFactor ?? 1) * 100)}%
+                  </span>
+                  <button
+                    type="button"
+                    className="sn-btn"
+                    aria-label="Zoom in"
+                    disabled={
+                      busyDesktop ||
+                      !desktopPrefs ||
+                      desktopPrefs.zoomFactor >= 1.5
+                    }
+                    onClick={() =>
+                      void updateDesktopPref({
+                        zoomFactor:
+                          Math.round(((desktopPrefs?.zoomFactor ?? 1) + 0.1) * 10) / 10,
+                      })
+                    }
+                  >
+                    +
+                  </button>
+                  {desktopPrefs && Math.abs(desktopPrefs.zoomFactor - 1.0) > 0.01 && (
+                    <button
+                      type="button"
+                      className="sn-btn"
+                      disabled={busyDesktop}
+                      onClick={() => void updateDesktopPref({ zoomFactor: 1.0 })}
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+              </section>
+            </div>
+
+            <div className="sn-vertical-rule" aria-hidden="true" />
+
+            {/* RIGHT COLUMN: CUSTOM THEME PACKS */}
+            <section className="min-w-0" aria-label="Custom theme packs">
+              <h2 className="sn-settings-heading">Custom theme packs</h2>
+              <input
+                ref={themeInputRef}
+                type="file"
+                accept=".sntheme,.json,application/json"
+                className="hidden"
+                onChange={(e) => void handleLoadThemeFile(e)}
+              />
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="sn-btn"
+                  disabled={busyDesktop}
+                  onClick={() => themeInputRef.current?.click()}
+                >
+                  Load .sntheme
+                </button>
+                <button
+                  type="button"
+                  className="sn-btn"
+                  disabled={busyDesktop}
+                  onClick={() => void handleOpenThemesFolder()}
+                >
+                  Open themes folder
+                </button>
+                <button
+                  type="button"
+                  className="sn-btn"
+                  disabled={busyDesktop}
+                  onClick={() => void handleExportThemeTemplate()}
+                >
+                  Starter template
+                </button>
+              </div>
+
+              {customThemes.length > 0 ? (
+                <div className="mt-3 space-y-1.5">
+                  <div className="text-[0.75rem] text-[var(--muted)]">
+                    Installed custom packs
+                  </div>
+                  <ul className="max-h-72 overflow-y-auto divide-y divide-[var(--border)] rounded-[var(--radius-md)] border border-[var(--border)]">
+                    {customThemes.map((t) => {
+                      const isActive = t.id === activeThemeId;
+                      return (
+                        <li
+                          key={t.id}
+                          className="flex min-h-[44px] items-center justify-between gap-2 px-3 py-1 text-xs"
+                        >
+                          <span className="truncate">
+                            <span className="font-medium text-[var(--ink)]">{t.name}</span>{" "}
+                            <span className="text-[var(--muted)]">({t.base})</span>
+                          </span>
+                          {isActive ? (
+                            <span className="inline-flex min-h-[44px] items-center font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--accent)]">
+                              Active
+                            </span>
+                          ) : confirmDeleteTheme === t.fileName ? (
+                            <span className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                className="sn-btn-quiet text-[var(--danger)]"
+                                disabled={busyDesktop}
+                                onClick={() => {
+                                  setConfirmDeleteTheme(null);
+                                  void (async () => {
+                                    try {
+                                      setBusyDesktop(true);
+                                      const updated = await api.deleteCustomTheme(t.fileName);
+                                      setDesktopPrefs(updated);
+                                      await onRefreshThemes();
+                                      onNotify(`Deleted theme "${t.name}".`);
+                                    } catch (err) {
+                                      onError(formatError(err));
+                                    } finally {
+                                      setBusyDesktop(false);
+                                    }
+                                  })();
+                                }}
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                type="button"
+                                className="sn-btn-quiet"
+                                disabled={busyDesktop}
+                                onClick={() => setConfirmDeleteTheme(null)}
+                              >
+                                Cancel
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="sn-btn-quiet text-[var(--danger)]"
+                              disabled={busyDesktop}
+                              onClick={() => setConfirmDeleteTheme(t.fileName)}
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ) : (
+                <p className="mt-3 text-[0.8125rem] text-[var(--muted)]">
+                  No custom <code className="font-mono">.sntheme</code> packs installed yet. Export the starter template or drop a theme file into your themes folder.
+                </p>
+              )}
+            </section>
           </div>
         )}
 
@@ -733,7 +1340,7 @@ export function SettingsScreen({
                 </div>
 
                 <div className="mt-3 flex flex-col gap-0.5">
-                  <label className="flex items-center gap-2 cursor-pointer min-h-[44px]">
+                  <label className="flex items-center gap-2 cursor-pointer min-h-[40px]">
                     <span className="sn-chk">
                       <input
                         type="checkbox"
@@ -747,7 +1354,7 @@ export function SettingsScreen({
                     </span>
                   </label>
 
-                  <label className="flex items-center gap-2 cursor-pointer min-h-[44px]">
+                  <label className="flex items-center gap-2 cursor-pointer min-h-[40px]">
                     <span className="sn-chk">
                       <input
                         type="checkbox"
@@ -765,493 +1372,315 @@ export function SettingsScreen({
 
               <div className="sn-vertical-rule" aria-hidden="true" />
 
-              {/* RIGHT COLUMN: DAILY QUOTE */}
-              <section className="min-w-0" aria-label="Daily quote">
-                <h2 className="sn-settings-heading">Daily quote</h2>
-                <label className="flex items-center gap-2 cursor-pointer min-h-[44px] mb-2">
-                  <span className="sn-chk">
-                    <input
-                      type="checkbox"
-                      checked={showQuote}
-                      onChange={(e) => setShowQuote(e.target.checked)}
-                    />
-                    <span className="sn-chk-box" aria-hidden="true" />
-                  </span>
-                  <span className="text-[0.875rem]">Show daily quote on Today screen</span>
-                </label>
+              {/* RIGHT COLUMN: FOCUS AUDIO & SCREEN */}
+              <section className="min-w-0" aria-label="Focus audio and screen">
+                <h2 className="sn-settings-heading">Focus audio &amp; screen</h2>
+                <div className="flex flex-col gap-0.5">
+                  <label className="flex items-center gap-2 cursor-pointer min-h-[40px]">
+                    <span className="sn-chk">
+                      <input
+                        type="checkbox"
+                        disabled={busyDesktop || !desktopPrefs}
+                        checked={desktopPrefs?.keepAwakeFullscreen ?? true}
+                        onChange={(e) =>
+                          void updateDesktopPref({ keepAwakeFullscreen: e.target.checked })
+                        }
+                      />
+                      <span className="sn-chk-box" aria-hidden="true" />
+                    </span>
+                    <span className="text-[0.875rem]">Keep display awake in Fullscreen Focus</span>
+                  </label>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                  <div className="sm:col-span-2">
-                    <label
-                      htmlFor={quoteTextId}
-                      className="block text-[0.75rem] text-[var(--muted)] mb-1"
-                    >
-                      Custom quote text (optional)
-                    </label>
-                    <input
-                      id={quoteTextId}
-                      type="text"
-                      className="sn-input"
-                      placeholder="Leave blank to rotate bundled quotes"
-                      value={customQuoteText}
-                      onChange={(e) => setCustomQuoteText(e.target.value)}
-                    />
-                  </div>
+                  <label className="flex items-center gap-2 cursor-pointer min-h-[40px]">
+                    <span className="sn-chk">
+                      <input
+                        type="checkbox"
+                        checked={desktopPrefs?.completionChimeEnabled ?? true}
+                        disabled={busyDesktop || !desktopPrefs}
+                        onChange={(e) =>
+                          void updateDesktopPref({ completionChimeEnabled: e.target.checked })
+                        }
+                      />
+                      <span className="sn-chk-box" aria-hidden="true" />
+                    </span>
+                    <span className="text-[0.875rem]">Completion chime on focus/break end</span>
+                  </label>
 
-                  <div>
-                    <label
-                      htmlFor={quoteAuthorId}
-                      className="block text-[0.75rem] text-[var(--muted)] mb-1"
-                    >
-                      Author
-                    </label>
-                    <input
-                      id={quoteAuthorId}
-                      type="text"
-                      className="sn-input"
-                      placeholder="Optional"
-                      value={customQuoteAuthor}
-                      onChange={(e) => setCustomQuoteAuthor(e.target.value)}
-                    />
-                  </div>
+                  <label className="flex items-center gap-2 cursor-pointer min-h-[40px]">
+                    <span className="sn-chk">
+                      <input
+                        type="checkbox"
+                        checked={desktopPrefs?.pomodoroNotificationsEnabled ?? true}
+                        disabled={busyDesktop || !desktopPrefs}
+                        onChange={(e) =>
+                          void updateDesktopPref({ pomodoroNotificationsEnabled: e.target.checked })
+                        }
+                      />
+                      <span className="sn-chk-box" aria-hidden="true" />
+                    </span>
+                    <span className="text-[0.875rem]">Pomodoro Focus ↔ Break notifications</span>
+                  </label>
                 </div>
+                <p className="mt-2 text-[0.75rem] text-[var(--muted)]">
+                  Fullscreen Pomodoro transitions also display a subtle in-app banner so Focus Assist never hides a break or focus switch.
+                </p>
               </section>
             </div>
           </div>
         )}
 
-        {settingsTab === "desktop" && (
+        {settingsTab === "system" && (
           <div className="sn-settings-grid">
-            {/* LEFT COLUMN: DESKTOP & STARTUP */}
-            <section className="min-w-0" aria-label="Desktop and startup">
-              <h2 className="sn-settings-heading">Desktop &amp; startup</h2>
-              <div className="flex flex-col gap-0.5">
-                <label className="flex items-center gap-2 cursor-pointer min-h-[44px]">
-                  <span className="sn-chk">
-                    <input
-                      type="checkbox"
-                      disabled={busyDesktop || !desktopPrefs}
-                      checked={desktopPrefs?.launchAtStartup ?? false}
-                      onChange={(e) =>
-                        void updateDesktopPref({ launchAtStartup: e.target.checked })
-                      }
-                    />
-                    <span className="sn-chk-box" aria-hidden="true" />
-                  </span>
-                  <span className="text-[0.875rem]">Launch StudyNexus at OS startup</span>
-                </label>
+            {/* LEFT COLUMN: WINDOW & STARTUP + SCHEDULE REMINDERS */}
+            <div className="min-w-0 space-y-4">
+              <section className="min-w-0" aria-label="Window and startup">
+                <h2 className="sn-settings-heading">Window &amp; startup</h2>
+                <div className="flex flex-col gap-0.5">
+                  <label className="flex items-center gap-2 cursor-pointer min-h-[36px]">
+                    <span className="sn-chk">
+                      <input
+                        type="checkbox"
+                        disabled={busyDesktop || !desktopPrefs}
+                        checked={desktopPrefs?.launchAtStartup ?? false}
+                        onChange={(e) =>
+                          void updateDesktopPref({ launchAtStartup: e.target.checked })
+                        }
+                      />
+                      <span className="sn-chk-box" aria-hidden="true" />
+                    </span>
+                    <span className="text-[0.875rem]">Launch StudyNexus at OS startup</span>
+                  </label>
 
-                <label className="flex items-center gap-2 cursor-pointer min-h-[44px]">
-                  <span className="sn-chk">
-                    <input
-                      type="checkbox"
-                      disabled={busyDesktop || !desktopPrefs}
-                      checked={desktopPrefs?.startMinimizedToTray ?? false}
-                      onChange={(e) =>
-                        void updateDesktopPref({ startMinimizedToTray: e.target.checked })
-                      }
-                    />
-                    <span className="sn-chk-box" aria-hidden="true" />
-                  </span>
-                  <span className="text-[0.875rem]">Start minimized to system tray</span>
-                </label>
-              </div>
+                  <label className="flex items-center gap-2 cursor-pointer min-h-[36px]">
+                    <span className="sn-chk">
+                      <input
+                        type="checkbox"
+                        disabled={busyDesktop || !desktopPrefs}
+                        checked={desktopPrefs?.startMinimizedToTray ?? false}
+                        onChange={(e) =>
+                          void updateDesktopPref({ startMinimizedToTray: e.target.checked })
+                        }
+                      />
+                      <span className="sn-chk-box" aria-hidden="true" />
+                    </span>
+                    <span className="text-[0.875rem]">Start minimized to system tray</span>
+                  </label>
 
-              <div className="mt-3">
-                <div className="block text-[0.75rem] text-[var(--muted)] mb-1">
-                  Companion widget global shortcut
+                  <label className="flex items-center gap-2 cursor-pointer min-h-[36px]">
+                    <span className="sn-chk">
+                      <input
+                        type="checkbox"
+                        disabled={busyDesktop || !desktopPrefs}
+                        checked={desktopPrefs?.minimizeToTrayOnClose ?? false}
+                        onChange={(e) =>
+                          void updateDesktopPref({ minimizeToTrayOnClose: e.target.checked })
+                        }
+                      />
+                      <span className="sn-chk-box" aria-hidden="true" />
+                    </span>
+                    <span className="text-[0.875rem]">Minimize to tray on close</span>
+                  </label>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    className={`sn-btn font-mono text-[0.8125rem] min-w-[180px] justify-center ${
-                      recordingShortcut ? "sn-btn-primary" : ""
-                    }`}
-                    disabled={busyDesktop || !desktopPrefs}
-                    onClick={() => setRecordingShortcut((r) => !r)}
-                    onBlur={() => setRecordingShortcut(false)}
-                    onKeyDown={(e: ReactKeyboardEvent<HTMLButtonElement>) => {
-                      if (!recordingShortcut) return;
-                      e.preventDefault();
-                      e.stopPropagation();
-                      if (e.key === "Escape") {
-                        setRecordingShortcut(false);
-                        return;
+              </section>
+
+              <section className="sn-settings-divider space-y-2.5" aria-label="Schedule reminders">
+                <h2 className="sn-settings-heading">Schedule reminders</h2>
+
+                <label className="flex items-center gap-2 cursor-pointer min-h-[36px]">
+                  <span className="sn-chk">
+                    <input
+                      type="checkbox"
+                      checked={desktopPrefs?.taskRemindersEnabled ?? true}
+                      disabled={busyDesktop || !desktopPrefs}
+                      onChange={(e) =>
+                        void updateDesktopPref({ taskRemindersEnabled: e.target.checked })
                       }
-                      const modifierOnly = ["Control", "Shift", "Alt", "Meta"].includes(e.key);
-                      if (modifierOnly) return;
-                      if (!e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) return;
-                      const parts: string[] = [];
-                      if (e.ctrlKey) parts.push("Ctrl");
-                      if (e.altKey) parts.push("Alt");
-                      if (e.shiftKey) parts.push("Shift");
-                      if (e.metaKey) parts.push("Super");
-                      const keyLabel =
-                        e.key === " "
-                          ? "Space"
-                          : e.key.length === 1
-                            ? e.key.toUpperCase()
-                            : e.key;
-                      parts.push(keyLabel);
-                      const combo = parts.join("+");
-                      setRecordingShortcut(false);
-                      void updateDesktopPref({ widgetShortcut: combo });
-                    }}
-                  >
-                    {recordingShortcut
-                      ? "Click, then press keys… (Esc cancels)"
-                      : desktopPrefs?.widgetShortcut || "Ctrl+Shift+Space"}
-                  </button>
+                    />
+                    <span className="sn-chk-box" aria-hidden="true" />
+                  </span>
+                  <span className="text-[0.875rem]">Timed one-off task reminders</span>
+                </label>
+
+                <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
+                  <div>
+                    <label
+                      htmlFor="sn-pre-reminder"
+                      className="block text-[0.75rem] text-[var(--muted)] mb-1"
+                    >
+                      Class &amp; .ics event pre-reminder
+                    </label>
+                    <select
+                      id="sn-pre-reminder"
+                      className="sn-input max-w-[14rem]"
+                      disabled={busyDesktop || !desktopPrefs}
+                      value={desktopPrefs?.classReminderMinutes ?? 10}
+                      onChange={(e) =>
+                        void updateDesktopPref({ classReminderMinutes: Number(e.target.value) })
+                      }
+                    >
+                      <option value={0}>Off</option>
+                      <option value={5}>5 minutes before</option>
+                      <option value={10}>10 minutes before</option>
+                      <option value={15}>15 minutes before</option>
+                    </select>
+                  </div>
                   <button
                     type="button"
                     className="sn-btn"
-                    disabled={
-                      busyDesktop ||
-                      !desktopPrefs ||
-                      desktopPrefs.widgetShortcut === "Ctrl+Shift+Space"
-                    }
-                    onClick={() =>
-                      void updateDesktopPref({ widgetShortcut: "Ctrl+Shift+Space" })
-                    }
+                    disabled={busyDesktop}
+                    onClick={() => void handleTestNotification()}
                   >
-                    Reset
+                    Test Notification
                   </button>
                 </div>
-              </div>
-
-              <div className="sn-settings-divider space-y-3" aria-label="Notifications and reminders">
-                <h3 className="sn-settings-heading">Notifications</h3>
-                <div>
-                  <label className="block text-[0.75rem] text-[var(--muted)] mb-1">
-                    Class &amp; .ics event pre-reminder
-                  </label>
-                  <select
-                    className="sn-input max-w-[14rem]"
-                    disabled={busyDesktop || !desktopPrefs}
-                    value={desktopPrefs?.classReminderMinutes ?? 10}
-                    onChange={(e) =>
-                      void updateDesktopPref({ classReminderMinutes: Number(e.target.value) })
-                    }
-                  >
-                    <option value={0}>Off</option>
-                    <option value={5}>5 minutes before</option>
-                    <option value={10}>10 minutes before</option>
-                    <option value={15}>15 minutes before</option>
-                  </select>
-                </div>
-
-                <label className="flex items-center gap-2.5 text-sm cursor-pointer min-h-[44px]">
-                  <input
-                    type="checkbox"
-                    checked={desktopPrefs?.taskRemindersEnabled ?? true}
-                    disabled={busyDesktop || !desktopPrefs}
-                    onChange={(e) =>
-                      void updateDesktopPref({ taskRemindersEnabled: e.target.checked })
-                    }
-                  />
-                  <span>Timed one-off task reminders (Windows popup)</span>
-                </label>
-
-                <div className="space-y-1">
-                  <label className="flex items-center gap-2.5 text-sm cursor-pointer min-h-[44px]">
-                    <input
-                      type="checkbox"
-                      checked={desktopPrefs?.streakNudgeEnabled ?? false}
-                      disabled={busyDesktop || !desktopPrefs}
-                      onChange={(e) =>
-                        void updateDesktopPref({ streakNudgeEnabled: e.target.checked })
-                      }
-                    />
-                    <span>Daily streak reminder</span>
-                  </label>
-                  <p className="pl-6 text-xs text-[var(--muted)]">
-                    Desktop notification at {desktopPrefs?.streakNudgeTime ?? "20:00"} if you haven&apos;t hit today&apos;s streak minimum yet.
-                  </p>
-                  {(desktopPrefs?.streakNudgeEnabled ?? false) && (
-                    <div className="pl-6 pt-1 flex items-center gap-2">
-                      <label className="text-xs text-[var(--muted)]">Reminder time</label>
-                      <input
-                        type="time"
-                        className="sn-input w-[116px] tabular-nums"
-                        disabled={busyDesktop || !desktopPrefs}
-                        value={desktopPrefs?.streakNudgeTime ?? "20:00"}
-                        onChange={(e) =>
-                          void updateDesktopPref({ streakNudgeTime: e.target.value })
-                        }
-                      />
-                    </div>
-                  )}
-                </div>
-
-                <label className="flex items-center gap-2.5 text-sm cursor-pointer min-h-[44px]">
-                  <input
-                    type="checkbox"
-                    checked={desktopPrefs?.completionChimeEnabled ?? true}
-                    disabled={busyDesktop || !desktopPrefs}
-                    onChange={(e) =>
-                      void updateDesktopPref({ completionChimeEnabled: e.target.checked })
-                    }
-                  />
-                  <span>Play subtle completion chime on focus/break end</span>
-                </label>
-              </div>
-            </section>
+              </section>
+            </div>
 
             <div className="sn-vertical-rule" aria-hidden="true" />
 
-            {/* RIGHT COLUMN: APPEARANCE */}
-            <section className="min-w-0" aria-label="Appearance">
-              <h2 className="sn-settings-heading">Appearance</h2>
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <label
-                    htmlFor={themeSelectId}
-                    className="block text-[0.75rem] text-[var(--muted)]"
-                  >
-                    Color theme
-                  </label>
-                  <button
-                    type="button"
-                    className="text-[0.75rem] text-[var(--accent)] hover:underline cursor-pointer"
-                    onClick={() => void handleRefreshThemes()}
-                  >
-                    Refresh list
-                  </button>
-                </div>
-                <select
-                  id={themeSelectId}
-                  className="sn-input"
-                  value={activeThemeId}
-                  onChange={(e) => onSelectTheme(e.target.value)}
-                >
-                  <option value="dark">Warm Carbon (Dark)</option>
-                  <option value="light">Warm Alabaster (Light)</option>
-                  {customThemes.length > 0 && (
-                    <optgroup label="Custom (.sntheme)">
-                      {customThemes.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                          {t.author ? ` — ${t.author}` : ""} ({t.base})
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                </select>
-              </div>
-
-              <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {/* RIGHT COLUMN: COMPANION WIDGET + DIAGNOSTICS */}
+            <div className="min-w-0 space-y-4">
+              <section className="min-w-0 space-y-2" aria-label="Companion widget">
+                <h2 className="sn-settings-heading">Companion widget</h2>
                 <div>
-                  <label htmlFor={defaultDarkId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
-                    Default Dark
-                  </label>
-                  <select
-                    id={defaultDarkId}
-                    className="sn-input"
-                    value={desktopPrefs?.defaultDarkTheme ?? "dark"}
-                    onChange={(e) => {
-                      const next = e.target.value;
-                      void api
-                        .updateDesktopPrefs({ defaultDarkTheme: next })
-                        .then((prefs) => {
-                          setDesktopPrefs(prefs);
-                          if (activeThemeId === "dark" || customThemes.some((t) => t.id === activeThemeId && t.base === "dark")) {
-                            onSelectTheme(next);
-                          }
-                        })
-                        .catch((err) => onError(formatError(err)));
-                    }}
-                  >
-                    <option value="dark">Warm Carbon</option>
-                    {customThemes
-                      .filter((t) => t.base === "dark")
-                      .map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                        </option>
-                      ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label htmlFor={defaultLightId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
-                    Default Light
-                  </label>
-                  <select
-                    id={defaultLightId}
-                    className="sn-input"
-                    value={desktopPrefs?.defaultLightTheme ?? "light"}
-                    onChange={(e) => {
-                      const next = e.target.value;
-                      void api
-                        .updateDesktopPrefs({ defaultLightTheme: next })
-                        .then((prefs) => {
-                          setDesktopPrefs(prefs);
-                          if (activeThemeId === "light" || customThemes.some((t) => t.id === activeThemeId && t.base === "light")) {
-                            onSelectTheme(next);
-                          }
-                        })
-                        .catch((err) => onError(formatError(err)));
-                    }}
-                  >
-                    <option value="light">Warm Alabaster</option>
-                    {customThemes
-                      .filter((t) => t.base === "light")
-                      .map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                        </option>
-                      ))}
-                  </select>
-                </div>
-              </div>
-
-              <input
-                ref={themeInputRef}
-                type="file"
-                accept=".sntheme,.json,application/json"
-                className="hidden"
-                onChange={(e) => void handleLoadThemeFile(e)}
-              />
-
-              <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  className="sn-btn"
-                  disabled={busyDesktop}
-                  onClick={() => themeInputRef.current?.click()}
-                >
-                  Load .sntheme
-                </button>
-                <button
-                  type="button"
-                  className="sn-btn"
-                  disabled={busyDesktop}
-                  onClick={() => void handleOpenThemesFolder()}
-                >
-                  Open themes folder
-                </button>
-                <button
-                  type="button"
-                  className="sn-btn"
-                  disabled={busyDesktop}
-                  onClick={() => void handleExportThemeTemplate()}
-                >
-                  Export starter template
-                </button>
-              </div>
-
-              {customThemes.length > 0 && (
-                <div className="mt-3 space-y-1.5">
-                  <div className="text-[0.75rem] text-[var(--muted)]">
-                    Installed custom packs
+                  <div className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                    Global toggle shortcut
                   </div>
-                  <ul className="max-h-56 overflow-y-auto divide-y divide-[var(--border)] rounded-[var(--radius-md)] border border-[var(--border)]">
-                    {customThemes.map((t) => {
-                      const isActive = t.id === activeThemeId;
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(() => {
+                      const isMac =
+                        typeof navigator !== "undefined" &&
+                        /Mac|iPhone|iPad/i.test(navigator.userAgent);
+                      const defaultShortcut = isMac ? "Super+Shift+Space" : "Ctrl+Shift+Space";
                       return (
-                        <li
-                          key={t.id}
-                          className="flex min-h-[44px] items-center justify-between gap-2 px-3 py-1 text-xs"
-                        >
-                          <span className="truncate">
-                            <span className="font-medium text-[var(--ink)]">{t.name}</span>{" "}
-                            <span className="text-[var(--muted)]">({t.base})</span>
-                          </span>
-                          {isActive ? (
-                            <span className="inline-flex min-h-[44px] items-center font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--accent)]">
-                              Active
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              className="sn-btn-quiet text-[var(--danger)]"
-                              disabled={busyDesktop}
-                              onClick={() => {
-                                void (async () => {
-                                  try {
-                                    setBusyDesktop(true);
-                                    const updated = await api.deleteCustomTheme(t.fileName);
-                                    setDesktopPrefs(updated);
-                                    await onRefreshThemes();
-                                    onNotify(`Deleted theme "${t.name}".`);
-                                  } catch (err) {
-                                    onError(formatError(err));
-                                  } finally {
-                                    setBusyDesktop(false);
-                                  }
-                                })();
-                              }}
-                            >
-                              Delete
-                            </button>
-                          )}
-                        </li>
+                        <>
+                    <button
+                      type="button"
+                      className={`sn-btn font-mono text-[0.8125rem] min-w-[180px] justify-center ${
+                        recordingShortcut ? "sn-btn-primary" : ""
+                      }`}
+                      disabled={busyDesktop || !desktopPrefs}
+                      onClick={() => {
+                        setShortcutNotice(null);
+                        setRecordingShortcut((r) => !r);
+                      }}
+                      onBlur={() => {
+                        if (recordingShortcut) {
+                          setRecordingShortcut(false);
+                          setShortcutNotice("Shortcut recording cancelled.");
+                        }
+                      }}
+                      onKeyDown={(e: ReactKeyboardEvent<HTMLButtonElement>) => {
+                        if (!recordingShortcut) return;
+                        if (e.key === "Tab") {
+                          setRecordingShortcut(false);
+                          return;
+                        }
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (e.key === "Escape") {
+                          setRecordingShortcut(false);
+                          setShortcutNotice("Shortcut recording cancelled.");
+                          return;
+                        }
+                        const modifierOnly = [
+                          "ControlLeft",
+                          "ControlRight",
+                          "ShiftLeft",
+                          "ShiftRight",
+                          "AltLeft",
+                          "AltRight",
+                          "MetaLeft",
+                          "MetaRight",
+                        ].includes(e.code);
+                        if (modifierOnly) return;
+                        if (!e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) return;
+                        const parts: string[] = [];
+                        if (e.ctrlKey) parts.push("Ctrl");
+                        if (e.altKey) parts.push("Alt");
+                        if (e.shiftKey) parts.push("Shift");
+                        if (e.metaKey) parts.push("Super");
+                        const code = e.code;
+                        const keyLabel = code.startsWith("Key")
+                          ? code.slice(3)
+                          : code.startsWith("Digit")
+                            ? code.slice(5)
+                            : code === "Space"
+                              ? "Space"
+                              : e.key.length === 1
+                                ? e.key.toUpperCase()
+                                : e.key;
+                        parts.push(keyLabel);
+                        const combo = parts.join("+");
+                        setRecordingShortcut(false);
+                        setShortcutNotice(null);
+                        void updateDesktopPref({ widgetShortcut: combo });
+                      }}
+                    >
+                      {recordingShortcut
+                        ? "Press shortcut… (Esc cancels)"
+                        : desktopPrefs?.widgetShortcut || defaultShortcut}
+                    </button>
+                    <button
+                      type="button"
+                      className="sn-btn"
+                      disabled={
+                        busyDesktop ||
+                        !desktopPrefs ||
+                        desktopPrefs.widgetShortcut === defaultShortcut
+                      }
+                      onClick={() => {
+                        setShortcutNotice(null);
+                        void updateDesktopPref({ widgetShortcut: defaultShortcut });
+                      }}
+                    >
+                      Reset
+                    </button>
+                    {shortcutNotice && (
+                      <span className="text-[0.75rem] text-[var(--muted)]" role="status">
+                        {shortcutNotice}
+                      </span>
+                    )}
+                        </>
                       );
-                    })}
-                  </ul>
+                    })()}
+                  </div>
                 </div>
-              )}
+              </section>
 
-              <div className="sn-settings-divider">
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <span className="text-[0.75rem] text-[var(--muted)]">Interface zoom</span>
-                  <span className="font-mono text-[0.75rem] text-[var(--muted)]">
-                    Ctrl/Cmd + / - / 0 · Scroll
-                  </span>
-                </div>
+              <section className="sn-settings-divider space-y-2.5" aria-label="Diagnostics">
+                <h2 className="sn-settings-heading">Diagnostics</h2>
+                <p className="text-[0.8125rem] text-[var(--muted)]">
+                  Sanitized panic dumps (OS, version, backtrace only — zero study data) in app-data logs.
+                  {diagnostics ? ` Recorded: ${diagnostics.crashCount}.` : ""}
+                </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     className="sn-btn"
-                    aria-label="Zoom out"
-                    disabled={
-                      busyDesktop ||
-                      !desktopPrefs ||
-                      desktopPrefs.zoomFactor <= 0.8
-                    }
-                    onClick={() =>
-                      void updateDesktopPref({
-                        zoomFactor:
-                          Math.round(((desktopPrefs?.zoomFactor ?? 1) - 0.1) * 10) / 10,
-                      })
-                    }
+                    onClick={() => void handleOpenLogsFolder()}
                   >
-                    −
+                    Open logs folder
                   </button>
-                  <span className="font-mono text-[0.875rem] font-medium tabular-nums min-w-[3.5rem] text-center">
-                    {Math.round((desktopPrefs?.zoomFactor ?? 1) * 100)}%
-                  </span>
                   <button
                     type="button"
                     className="sn-btn"
-                    aria-label="Zoom in"
-                    disabled={
-                      busyDesktop ||
-                      !desktopPrefs ||
-                      desktopPrefs.zoomFactor >= 1.5
-                    }
-                    onClick={() =>
-                      void updateDesktopPref({
-                        zoomFactor:
-                          Math.round(((desktopPrefs?.zoomFactor ?? 1) + 0.1) * 10) / 10,
-                      })
-                    }
+                    onClick={() => void handleExportDiagnosticLogs()}
                   >
-                    +
+                    Export diagnostic logs
                   </button>
-                  {desktopPrefs && Math.abs(desktopPrefs.zoomFactor - 1.0) > 0.01 && (
+                  {diagnostics?.latestCrashPreview && (
                     <button
                       type="button"
                       className="sn-btn"
-                      disabled={busyDesktop}
-                      onClick={() => void updateDesktopPref({ zoomFactor: 1.0 })}
+                      onClick={() => void handleCopyLatestCrash()}
                     >
-                      Reset
+                      Copy latest crash report
                     </button>
                   )}
                 </div>
-              </div>
-            </section>
+              </section>
+            </div>
           </div>
         )}
 
@@ -1302,6 +1731,78 @@ export function SettingsScreen({
                 <p className="mt-2 text-[0.8125rem] text-[var(--muted)]">
                   Visibility toggles apply immediately without affecting streak rules.
                 </p>
+
+                <div className="sn-settings-divider space-y-1">
+                  <h3 className="sn-settings-heading">Daily streak reminder</h3>
+                  <label className="flex items-center gap-2 cursor-pointer min-h-[36px]">
+                    <span className="sn-chk">
+                      <input
+                        type="checkbox"
+                        checked={desktopPrefs?.streakNudgeEnabled ?? false}
+                        disabled={busyDesktop || !desktopPrefs}
+                        onChange={(e) =>
+                          void updateDesktopPref({ streakNudgeEnabled: e.target.checked })
+                        }
+                      />
+                      <span className="sn-chk-box" aria-hidden="true" />
+                    </span>
+                    <span className="text-[0.875rem]">Daily streak reminder</span>
+                  </label>
+                  <p className="pl-6 text-xs text-[var(--muted)]">
+                    Desktop notification at {desktopPrefs?.streakNudgeTime ?? "20:00"} if today&apos;s streak minimum isn&apos;t met.
+                  </p>
+                  {(desktopPrefs?.streakNudgeEnabled ?? false) && (
+                    <div className="pl-6 pt-1 flex items-center gap-2">
+                      <label htmlFor="sn-nudge-time" className="text-xs text-[var(--muted)]">
+                        Reminder time
+                      </label>
+                      <input
+                        id="sn-nudge-time"
+                        type="time"
+                        className="sn-input w-[116px] tabular-nums"
+                        disabled={busyDesktop || !desktopPrefs}
+                        value={nudgeTimeDraft}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setNudgeTimeDraft(val);
+                          if (nudgeTimerRef.current !== null) {
+                            window.clearTimeout(nudgeTimerRef.current);
+                          }
+                          nudgeTimerRef.current = window.setTimeout(() => {
+                            nudgeTimerRef.current = null;
+                            if (val) {
+                              void updateDesktopPref({ streakNudgeTime: val });
+                            }
+                          }, 400);
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-3 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg-subtle)] p-3 space-y-1 text-[0.8125rem]">
+                  <h3 className="sn-section-label">How Streaks &amp; Freezes Work</h3>
+                  <ul className="space-y-1 text-[var(--muted)] list-disc pl-4">
+                    <li>
+                      A day qualifies once logged focus time reaches your{" "}
+                      <strong className="text-[var(--text-primary)]">minimum daily minutes</strong> (floor{" "}
+                      <code className="font-mono">10m</code>).
+                    </li>
+                    <li>
+                      <strong className="text-[var(--text-primary)]">Standard:</strong> earn 1 freeze per 7
+                      consecutive qualified days (up to 3 banked), bridging up to 2 missed non-rest
+                      days.
+                    </li>
+                    <li>
+                      <strong className="text-[var(--text-primary)]">Strict / Flexible:</strong> Strict uses
+                      0 freezes &amp; 0 rest days; Flexible allows up to 2 scheduled rest days/week
+                      and 1 freeze.
+                    </li>
+                    <li>
+                      Loosening policy rules takes effect tomorrow so past streaks stay tamper-proof.
+                    </li>
+                  </ul>
+                </div>
               </div>
 
               <div className="sn-vertical-rule" aria-hidden="true" />
@@ -1320,6 +1821,7 @@ export function SettingsScreen({
                       <button
                         key={m.id}
                         type="button"
+                        aria-pressed={streakMode === m.id}
                         className={`sn-btn ${streakMode === m.id ? "sn-btn-primary" : ""}`}
                         title={m.hint}
                         onClick={() => {
@@ -1394,31 +1896,31 @@ export function SettingsScreen({
                     ? ` Pending from ${policyState.pendingPolicy.effectiveFrom}: ${policyState.pendingPolicy.streakMode} (${policyState.pendingPolicy.minDailyMinutes}m).`
                     : ""}
                 </p>
-              </div>
-            </div>
 
-            <div className="pt-3.5 border-t border-[var(--border)] flex flex-wrap items-center gap-3">
-              <button
-                type="submit"
-                className="sn-btn sn-btn-primary"
-                disabled={saving || !isPolicyDirty}
-              >
-                {saving ? "Applying…" : "Apply streak policy"}
-              </button>
-              {isPolicyDirty && policyState && (
-                <button
-                  type="button"
-                  className="sn-btn"
-                  disabled={saving}
-                  onClick={() => {
-                    setStreakMode(policyState.streakMode);
-                    setMinDailyMinutes(String(policyState.minDailyMinutes));
-                    setRestWeekdays(policyState.restWeekdays);
-                  }}
-                >
-                  Reset
-                </button>
-              )}
+                <div className="pt-2 flex flex-wrap items-center gap-3">
+                  <button
+                    type="submit"
+                    className="sn-btn sn-btn-primary"
+                    disabled={saving || !isPolicyDirty}
+                  >
+                    {saving ? "Applying…" : "Apply streak policy"}
+                  </button>
+                  {isPolicyDirty && policyState && (
+                    <button
+                      type="button"
+                      className="sn-btn"
+                      disabled={saving}
+                      onClick={() => {
+                        setStreakMode(policyState.streakMode);
+                        setMinDailyMinutes(String(policyState.minDailyMinutes));
+                        setRestWeekdays(policyState.restWeekdays);
+                      }}
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           </form>
         )}
@@ -1494,47 +1996,72 @@ export function SettingsScreen({
                       pendingImport.mode === "replace"
                         ? "border-[var(--danger)]"
                         : "border-[var(--border)]"
-                    } bg-[var(--bg-subtle)] p-3 flex flex-wrap items-center justify-between gap-2.5 rounded-[var(--radius-sm)]`}
+                    } bg-[var(--bg-subtle)] p-3 space-y-2.5 rounded-[var(--radius-sm)]`}
                   >
-                    <div className="text-[0.8125rem] min-w-0 break-words">
-                      {pendingImport.mode === "replace" ? (
-                        <>
-                          <strong>Replace all local data</strong> with &ldquo;{pendingImport.fileName}&rdquo;?
-                        </>
-                      ) : (
-                        <>
-                          <strong>Merge backup</strong> &ldquo;{pendingImport.fileName}&rdquo;?
-                        </>
-                      )}
+                    <div className="flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="text-[0.8125rem] min-w-0 break-words">
+                        {pendingImport.mode === "replace" ? (
+                          <>
+                            <strong>Replace all local data</strong> with &ldquo;{pendingImport.fileName}&rdquo;?
+                          </>
+                        ) : (
+                          <>
+                            <strong>Merge backup</strong> &ldquo;{pendingImport.fileName}&rdquo;?
+                          </>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-2 shrink-0">
+                        <button
+                          type="button"
+                          className={
+                            pendingImport.mode === "replace"
+                              ? "sn-btn sn-btn-danger"
+                              : "sn-btn sn-btn-primary"
+                          }
+                          disabled={busyBackup}
+                          onClick={() => void executeImport(pendingImport.rawJson, pendingImport.mode)}
+                        >
+                          {busyBackup
+                            ? pendingImport.mode === "replace"
+                              ? "Replacing…"
+                              : "Merging…"
+                            : pendingImport.mode === "replace"
+                              ? "Confirm replace"
+                              : "Confirm merge"}
+                        </button>
+                        <button
+                          type="button"
+                          className="sn-btn"
+                          disabled={busyBackup}
+                          onClick={() => setPendingImport(null)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex flex-wrap gap-2 shrink-0">
-                      <button
-                        type="button"
-                        className={
-                          pendingImport.mode === "replace"
-                            ? "sn-btn sn-btn-danger"
-                            : "sn-btn sn-btn-primary"
-                        }
-                        disabled={busyBackup}
-                        onClick={() => void executeImport(pendingImport.rawJson, pendingImport.mode)}
-                      >
-                        {busyBackup
-                          ? pendingImport.mode === "replace"
-                            ? "Replacing…"
-                            : "Merging…"
-                          : pendingImport.mode === "replace"
-                            ? "Confirm replace"
-                            : "Confirm merge"}
-                      </button>
-                      <button
-                        type="button"
-                        className="sn-btn"
-                        disabled={busyBackup}
-                        onClick={() => setPendingImport(null)}
-                      >
-                        Cancel
-                      </button>
-                    </div>
+                    {pendingImport.preview && (
+                      <div className="space-y-1.5 border-t border-[var(--border)] pt-2">
+                        {pendingImport.preview.warnsFewerData && (
+                          <div className="rounded-[var(--radius-sm)] border border-[var(--amber)] bg-[var(--surface)] px-2.5 py-1.5 text-[0.75rem] text-[var(--amber)]">
+                            Warning: This backup has fewer roadmaps or study sessions than your local database.
+                          </div>
+                        )}
+                        <div className="grid grid-cols-3 gap-1 text-[0.72rem] font-mono tabular-nums">
+                          <span className="text-[var(--muted)]">Entity</span>
+                          <span className="text-[var(--muted)]">Local</span>
+                          <span className="text-[var(--muted)]">Backup</span>
+                          <span>Roadmaps</span>
+                          <span>{pendingImport.preview.local.roadmaps}</span>
+                          <span>{pendingImport.preview.snapshot.roadmaps}</span>
+                          <span>Topics</span>
+                          <span>{pendingImport.preview.local.topics}</span>
+                          <span>{pendingImport.preview.snapshot.topics}</span>
+                          <span>Sessions</span>
+                          <span>{pendingImport.preview.local.sessions}</span>
+                          <span>{pendingImport.preview.snapshot.sessions}</span>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1547,131 +2074,31 @@ export function SettingsScreen({
                 )}
               </section>
 
-              <section className="sn-settings-divider" aria-label="Diagnostics and crash logs">
-                <h2 className="sn-settings-heading">Diagnostics &amp; crash logs</h2>
+              <section className="sn-settings-divider" aria-label="Clear all local data">
+                <h2 className="sn-settings-heading text-[var(--danger)]">Clear all local data</h2>
                 <p className="text-[0.8125rem] text-[var(--muted)] mb-2">
-                  Sanitized panic dumps (OS, version, backtrace only — zero study data) in app-data logs.
-                  {diagnostics ? ` Recorded: ${diagnostics.crashCount}.` : ""}
+                  Permanently deletes all roadmaps, topics, sessions, routines, and streak history
+                  from your local SQLite database. Type{" "}
+                  <code className="font-mono text-[var(--text-primary)]">DELETE</code> to confirm.
                 </p>
-                <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    className="sn-input max-w-[140px] font-mono text-xs"
+                    placeholder="Type DELETE"
+                    aria-label="Type DELETE to confirm clearing local data"
+                    value={clearDataConfirm}
+                    onChange={(e) => setClearDataConfirm(e.target.value)}
+                  />
                   <button
                     type="button"
-                    className="sn-btn"
-                    onClick={() => void handleOpenLogsFolder()}
+                    className="sn-btn sn-btn-danger"
+                    disabled={clearDataConfirm.trim() !== "DELETE" || busyClearData}
+                    onClick={() => void handleClearAllLocalData()}
                   >
-                    Open logs folder
+                    {busyClearData ? "Clearing…" : "Clear All Local Data"}
                   </button>
-                  {diagnostics?.latestCrashPreview && (
-                    <button
-                      type="button"
-                      className="sn-btn"
-                      onClick={() => void handleCopyLatestCrash()}
-                    >
-                      Copy latest crash report
-                    </button>
-                  )}
                 </div>
-              </section>
-
-              <section className="sn-settings-divider" aria-label="App updates">
-                <h2 className="sn-settings-heading">App updates</h2>
-                <p className="text-[0.8125rem] text-[var(--muted)] mb-2">
-                  Current version:{" "}
-                  <span className="font-mono text-[var(--text)]">{APP_DISPLAY_VERSION}</span>.
-                  Checks GitHub Releases for signed desktop updates.{" "}
-                  <span className="text-[0.75rem]">
-                    Linux in-app updates apply to .AppImage (.deb / .rpm update via package download).
-                  </span>
-                </p>
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    className="sn-btn"
-                    disabled={
-                      updateState.status === "checking" || updateState.status === "downloading"
-                    }
-                    onClick={() => void handleCheckForUpdates()}
-                  >
-                    {updateState.status === "checking" ? "Checking…" : "Check for updates"}
-                  </button>
-
-                  {updateState.status === "available" && (
-                    <button
-                      type="button"
-                      className="sn-btn sn-btn-primary"
-                      onClick={() => void handleDownloadUpdate()}
-                    >
-                      Download v{updateState.version}
-                    </button>
-                  )}
-
-                  {updateState.status === "ready" && (
-                    <button
-                      type="button"
-                      className="sn-btn sn-btn-primary"
-                      onClick={() => void handleInstallUpdate()}
-                    >
-                      {timerActive
-                        ? `Checkpoint & restart (v${updateState.version})`
-                        : `Restart to install v${updateState.version}`}
-                    </button>
-                  )}
-                </div>
-
-                {updateState.status === "up-to-date" && (
-                  <p className="text-[0.8125rem] text-[var(--muted)] mt-2">
-                    You&apos;re up to date (checked {updateState.checkedAt}).
-                  </p>
-                )}
-
-                {updateState.status === "available" && (
-                  <div className="mt-2 text-[0.8125rem] text-[var(--text)]">
-                    <span className="font-medium">v{updateState.version}</span> is ready to download.
-                    {updateState.body && (
-                      <p className="text-[0.75rem] text-[var(--muted)] mt-1 line-clamp-3 whitespace-pre-line">
-                        {updateState.body}
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                {updateState.status === "downloading" && (
-                  <div className="mt-2.5 space-y-1.5">
-                    <div className="flex items-center justify-between text-[0.75rem] text-[var(--muted)]">
-                      <span>Downloading v{updateState.version}…</span>
-                      <span className="font-mono">
-                        {updateState.total
-                          ? `${Math.min(100, Math.round((updateState.downloaded / updateState.total) * 100))}% (${formatUpdateBytes(updateState.downloaded)} / ${formatUpdateBytes(updateState.total)})`
-                          : formatUpdateBytes(updateState.downloaded)}
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-[3px] bg-[var(--surface-2)]">
-                      <div
-                        className="h-full bg-[var(--accent)] transition-all duration-150"
-                        style={{
-                          width: updateState.total
-                            ? `${Math.min(100, Math.round((updateState.downloaded / updateState.total) * 100))}%`
-                            : "35%",
-                        }}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {updateState.status === "ready" && (
-                  <p className="text-[0.8125rem] text-[var(--text)] mt-2">
-                    v{updateState.version} downloaded.{" "}
-                    {timerActive
-                      ? "A study timer is currently active — restarting will checkpoint your session and relaunch."
-                      : <>Click <strong>Restart to install</strong> to apply.</>}
-                  </p>
-                )}
-
-                {updateState.status === "error" && (
-                  <p className="text-[0.8125rem] text-[var(--danger)] mt-2">
-                    {updateState.message}
-                  </p>
-                )}
               </section>
             </div>
 
@@ -1863,22 +2290,210 @@ export function SettingsScreen({
                         type="button"
                         className="sn-btn"
                         disabled={busySync}
-                        onClick={() => setPendingCloudRestore("gdrive")}
+                        onClick={() => void handlePreviewGdriveRestore(null, null)}
                       >
-                        Restore latest backup
+                        Preview &amp; Restore latest
                       </button>
+                      <button
+                        type="button"
+                        className="sn-btn"
+                        disabled={busySync || loadingGdriveSnapshots}
+                        onClick={() => void handleLoadGdriveSnapshots()}
+                      >
+                        {loadingGdriveSnapshots ? "Loading…" : "Snapshot history"}
+                      </button>
+                      {confirmDisconnectDrive ? (
+                        <>
+                          <button
+                            type="button"
+                            className="sn-btn sn-btn-danger"
+                            disabled={busySync}
+                            onClick={() => {
+                              setConfirmDisconnectDrive(false);
+                              void handleDisconnectGoogleDrive();
+                            }}
+                          >
+                            Confirm disconnect
+                          </button>
+                          <button
+                            type="button"
+                            className="sn-btn"
+                            disabled={busySync}
+                            onClick={() => setConfirmDisconnectDrive(false)}
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="sn-btn sn-btn-danger"
+                          disabled={busySync}
+                          onClick={() => setConfirmDisconnectDrive(true)}
+                        >
+                          Disconnect
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {syncStatus?.gdriveConnected && gdriveSnapshots.length > 0 && (
+                  <div className="mt-3 border border-[var(--border)] rounded-[var(--radius-sm)] divide-y divide-[var(--border)]">
+                    {gdriveSnapshots.map((snap) => (
+                      <div
+                        key={snap.id}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[0.75rem]"
+                      >
+                        <div className="min-w-0 flex items-center gap-2">
+                          <span className="rounded-[3px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] uppercase">
+                            {snap.deviceType}
+                          </span>
+                          <span className="truncate font-mono text-[var(--text-primary)]">{snap.name}</span>
+                          {snap.sizeBytes != null && (
+                            <span className="text-[var(--muted)] shrink-0">
+                              ({Math.max(1, Math.round(snap.sizeBytes / 1024))} KB)
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          className="sn-btn shrink-0"
+                          disabled={busySync}
+                          onClick={() => void handlePreviewGdriveRestore(snap.id, snap.name)}
+                        >
+                          Preview
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {pendingGdrivePreview && (
+                <div
+                  ref={gdrivePreviewRef}
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Pre-restore snapshot comparison"
+                  className="mt-3 border border-[var(--border-strong)] bg-[var(--bg-subtle)] p-3.5 rounded-[var(--radius-sm)] space-y-2.5"
+                >
+                  <div className="text-[0.8125rem] font-medium">
+                    Restore preview:{" "}
+                    <span className="font-mono text-[0.75rem]">
+                      {pendingGdrivePreview.preview.snapshotName ?? "Google Drive snapshot"}
+                    </span>
+                  </div>
+                  {pendingGdrivePreview.preview.warnsFewerData && (
+                    <div className="rounded-[var(--radius-sm)] border border-[var(--amber)] bg-[var(--surface)] px-2.5 py-1.5 text-[0.75rem] text-[var(--amber)]">
+                      Warning: This snapshot has fewer roadmaps or study sessions than your local database.
+                    </div>
+                  )}
+                  <div className="grid grid-cols-3 gap-1.5 text-[0.75rem] font-mono tabular-nums">
+                    <span className="text-[var(--muted)]">Entity</span>
+                    <span className="text-[var(--muted)]">Local</span>
+                    <span className="text-[var(--muted)]">Snapshot</span>
+                    <span>Roadmaps</span>
+                    <span>{pendingGdrivePreview.preview.local.roadmaps}</span>
+                    <span>{pendingGdrivePreview.preview.snapshot.roadmaps}</span>
+                    <span>Topics</span>
+                    <span>{pendingGdrivePreview.preview.local.topics}</span>
+                    <span>{pendingGdrivePreview.preview.snapshot.topics}</span>
+                    <span>Sessions</span>
+                    <span>{pendingGdrivePreview.preview.local.sessions}</span>
+                    <span>{pendingGdrivePreview.preview.snapshot.sessions}</span>
+                    <span>Schedules</span>
+                    <span>{pendingGdrivePreview.preview.local.schedules}</span>
+                    <span>{pendingGdrivePreview.preview.snapshot.schedules}</span>
+                    <span>Tasks</span>
+                    <span>{pendingGdrivePreview.preview.local.oneOffTasks}</span>
+                    <span>{pendingGdrivePreview.preview.snapshot.oneOffTasks}</span>
+                    <span>Themes</span>
+                    <span>{pendingGdrivePreview.preview.local.customThemes}</span>
+                    <span>{pendingGdrivePreview.preview.snapshot.customThemes}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <button
+                      type="button"
+                      className="sn-btn sn-btn-primary"
+                      disabled={busySync}
+                      onClick={() => void handleConfirmGdrivePreviewRestore("merge")}
+                    >
+                      Merge
+                    </button>
+                    <button
+                      type="button"
+                      className="sn-btn sn-btn-danger"
+                      disabled={busySync}
+                      onClick={() => void handleConfirmGdrivePreviewRestore("replace")}
+                    >
+                      Replace all
+                    </button>
+                    <button
+                      type="button"
+                      className="sn-btn"
+                      disabled={busySync}
+                      onClick={() => setPendingGdrivePreview(null)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {syncStatus?.hasPreRestoreSafetyBackup && (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border border-[var(--border)] rounded-[var(--radius-sm)] px-3 py-2">
+                  <span className="text-[0.75rem] text-[var(--muted)]">
+                    Local safety snapshot saved before last Replace all.
+                  </span>
+                  {confirmUndoReplace ? (
+                    <span className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         className="sn-btn sn-btn-danger"
                         disabled={busySync}
-                        onClick={() => void handleDisconnectGoogleDrive()}
+                        onClick={() => {
+                          setConfirmUndoReplace(false);
+                          void handleUndoLastReplace();
+                        }}
                       >
-                        Disconnect
+                        Confirm undo
                       </button>
-                    </>
+                      <button
+                        type="button"
+                        className="sn-btn"
+                        disabled={busySync}
+                        onClick={() => setConfirmUndoReplace(false)}
+                      >
+                        Cancel
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="sn-btn"
+                      disabled={busySync}
+                      onClick={() => setConfirmUndoReplace(true)}
+                    >
+                      Undo last replace
+                    </button>
                   )}
                 </div>
-              </div>
+              )}
+
+              <details className="mt-3 border border-[var(--border)] rounded-[var(--radius-sm)] px-3 py-2 text-[0.75rem] text-[var(--muted)]">
+                <summary className="cursor-pointer font-medium text-[var(--text-primary)]">
+                  How sync &amp; privacy work
+                </summary>
+                <p className="mt-1.5 leading-relaxed">
+                  StudyNexus stores your primary database locally in SQLite. Google Drive sync uses
+                  the restricted <code className="font-mono">drive.appdata</code> folder (invisible
+                  to other apps) with gzipped JSON snapshots named{" "}
+                  <code className="font-mono">sn-backup-YYYYMMDD-HHmmss-desktop.json.gz</code>.
+                  Restoring is always explicit, and <code className="font-mono">Replace all</code>{" "}
+                  automatically saves a local safety snapshot first.
+                </p>
+              </details>
 
               {pendingCloudRestore && (
                 <div className="mt-3 border border-[var(--border)] bg-[var(--bg-subtle)] p-3 flex flex-wrap items-center justify-between gap-2.5 rounded-[var(--radius-sm)]">
@@ -1937,6 +2552,124 @@ export function SettingsScreen({
     }
   }
 
+  async function handleExportDiagnosticLogs() {
+    try {
+      const savedPath = await api.exportDiagnosticLogs();
+      if (savedPath) {
+        onNotify(`Saved diagnostic logs to ${savedPath}`);
+      }
+    } catch (err) {
+      onError(formatError(err));
+    }
+  }
+
+  async function handleClearAllLocalData() {
+    if (clearDataConfirm.trim() !== "DELETE") return;
+    try {
+      setBusyClearData(true);
+      await api.clearAllLocalData();
+      setClearDataConfirm("");
+      setLastImport(null);
+      setPendingImport(null);
+      setPendingCloudRestore(null);
+      setGdriveSnapshots([]);
+      setPendingGdrivePreview(null);
+      await onSaved();
+      const [nextSync, nextPolicy] = await Promise.all([
+        api.getBackupSyncStatus().catch(() => null),
+        api.getStreakPolicy().catch(() => null),
+      ]);
+      if (nextSync) setSyncStatus(nextSync);
+      if (nextPolicy) setPolicyState(nextPolicy);
+      onNotify("Cleared all local study data.");
+    } catch (err) {
+      onError(formatError(err));
+    } finally {
+      setBusyClearData(false);
+    }
+  }
+
+  async function handleTestNotification() {
+    try {
+      await api.testNotification();
+      onNotify("Sent test notification.");
+    } catch (err) {
+      onError(formatError(err));
+    }
+  }
+
+  async function handleLoadGdriveSnapshots() {
+    try {
+      setLoadingGdriveSnapshots(true);
+      const list = await api.listGdriveSnapshots();
+      setGdriveSnapshots(list);
+      if (list.length === 0) {
+        onNotify("No StudyNexus snapshots found in Google Drive.");
+      }
+    } catch (err) {
+      const next = await api.getBackupSyncStatus().catch(() => null);
+      if (next) setSyncStatus(next);
+      onError(formatError(err));
+    } finally {
+      setLoadingGdriveSnapshots(false);
+    }
+  }
+
+  async function handlePreviewGdriveRestore(
+    fileId: string | null,
+    snapshotName: string | null,
+  ) {
+    try {
+      setBusySync(true);
+      const preview = await api.previewGdriveSnapshotDiff(fileId, snapshotName);
+      setPendingGdrivePreview({ fileId, preview });
+    } catch (err) {
+      const next = await api.getBackupSyncStatus().catch(() => null);
+      if (next) setSyncStatus(next);
+      onError(formatError(err));
+    } finally {
+      setBusySync(false);
+    }
+  }
+
+  async function handleConfirmGdrivePreviewRestore(mode: "merge" | "replace") {
+    if (!pendingGdrivePreview) return;
+    try {
+      setBusySync(true);
+      const summary = await api.restoreGdriveSnapshot(pendingGdrivePreview.fileId, mode);
+      setLastImport(summary);
+      setPendingGdrivePreview(null);
+      await onSaved();
+      const next = await api.getBackupSyncStatus();
+      setSyncStatus(next);
+      onNotify(
+        `Restored ${summary.roadmapsImported} roadmaps and ${summary.sessionsImported} sessions.`,
+      );
+    } catch (err) {
+      onError(formatError(err));
+    } finally {
+      setBusySync(false);
+    }
+  }
+
+  async function handleUndoLastReplace() {
+    try {
+      setBusySync(true);
+      const summary = await api.undoLastReplace();
+      setLastImport(summary);
+      await onSaved();
+      const next = await api.getBackupSyncStatus();
+      setSyncStatus(next);
+      onNotify(
+        `Reverted last replace (${summary.roadmapsImported} roadmaps, ${summary.sessionsImported} sessions).`,
+      );
+    } catch (err) {
+      onError(formatError(err));
+    } finally {
+      setBusySync(false);
+    }
+  }
+
   async function handleOpenLogsFolder() {
     try {
       await api.openLogsFolder();
@@ -1991,8 +2724,8 @@ export function SettingsScreen({
   async function handleLoadThemeFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 512 * 1024) {
-      onError("Theme file exceeds 512 KB limit.");
+    if (file.size > 100 * 1024) {
+      onError("Theme file exceeds 100 KB limit.");
       if (themeInputRef.current) themeInputRef.current.value = "";
       return;
     }
@@ -2095,6 +2828,8 @@ export function SettingsScreen({
       setBusySync(true);
       const next = await api.disconnectGoogleDrive();
       setSyncStatus(next);
+      setGdriveSnapshots([]);
+      setPendingGdrivePreview(null);
       onNotify("Disconnected Google Drive.");
     } catch (err) {
       onError(formatError(err));
@@ -2259,7 +2994,8 @@ export function SettingsScreen({
     }
     try {
       const raw = await file.text();
-      setPendingImport({ fileName: file.name, rawJson: raw, mode: importMode });
+      const preview = await api.previewLocalBackupDiff(raw, file.name);
+      setPendingImport({ fileName: file.name, rawJson: raw, mode: importMode, preview });
       if (backupInputRef.current) backupInputRef.current.value = "";
     } catch (err) {
       onError(formatError(err));

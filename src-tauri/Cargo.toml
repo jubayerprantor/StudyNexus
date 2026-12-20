@@ -1,9 +1,11 @@
 [package]
 name = "studynexus-desktop"
-version = "0.1.0-beta.5"
+version = "0.1.0-rc.1"
 edition = "2021"
-license = "GPL-3.0"
+license = "GPL-3.0-only"
 description = "StudyNexus Desktop application backend"
+repository = "https://github.com/jubayerprantor/StudyNexus"
+homepage = "https://www.studynexus.app/"
 
 [lib]
 name = "studynexus_desktop_lib"

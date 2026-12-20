@@ -274,7 +274,7 @@ export function CommandPalette({
         />
       </div>
 
-      <div ref={listRef} className="max-h-80 overflow-y-auto">
+      <div ref={listRef} role="listbox" aria-label="Commands" className="max-h-80 overflow-y-auto">
         {actions.length === 0 ? (
           <p className="px-4 py-4 text-sm text-[var(--muted)]">No matching commands.</p>
         ) : (
@@ -289,6 +289,8 @@ export function CommandPalette({
                 )}
                 <button
                   type="button"
+                  role="option"
+                  aria-selected={idx === activeIdx}
                   className="sn-cmd-item"
                   data-selected={idx === activeIdx ? "true" : "false"}
                   onClick={() => execute(action)}

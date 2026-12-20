@@ -77,14 +77,12 @@ fn schedule_and_calendar_source_updates_and_bulk_delete() {
     assert!(!ics_updated.active);
 
     let mut db_mut = db;
-    let deleted = timetable_repo::bulk_delete_timetable_items(
-        db_mut.conn_mut(),
-        &[sched_id],
-        &[],
-    )
-    .unwrap();
+    let deleted =
+        timetable_repo::bulk_delete_timetable_items(db_mut.conn_mut(), &[sched_id], &[]).unwrap();
     assert_eq!(deleted, 1);
-    assert!(timetable_repo::list_schedules(db_mut.conn()).unwrap().is_empty());
+    assert!(timetable_repo::list_schedules(db_mut.conn())
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -277,7 +275,8 @@ fn roadmap_resource_update_topic_move_and_logged_minutes_rollup() {
     )
     .unwrap();
 
-    let moved = topic_repo::move_topic_to_milestone(db.conn_mut(), &numpy_topic_id, &day2_id).unwrap();
+    let moved =
+        topic_repo::move_topic_to_milestone(db.conn_mut(), &numpy_topic_id, &day2_id).unwrap();
     assert_eq!(moved.milestone_id, day2_id);
     assert_eq!(moved.logged_minutes, 40);
 
@@ -294,8 +293,12 @@ fn delete_custom_theme_resets_default_and_active_slots() {
     let config_dir = temp.path().join("config");
     let data_dir = temp.path().join("data");
 
-    let installed = install_custom_theme(&config_dir, "midnight.sntheme", &starter_theme_template_json())
-        .unwrap();
+    let installed = install_custom_theme(
+        &config_dir,
+        "midnight.sntheme",
+        &starter_theme_template_json(),
+    )
+    .unwrap();
     let prefs = StoredDesktopPrefs {
         active_theme: installed.id.clone(),
         default_dark_theme: installed.id.clone(),

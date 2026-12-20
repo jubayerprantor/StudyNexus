@@ -417,6 +417,7 @@ pub struct OverallStats {
     pub all_time_completed_milestones: i64,
     pub daily_goal_minutes: i64,
     pub yearly_goal_hours: i64,
+    pub total_sessions: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

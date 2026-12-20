@@ -176,3 +176,165 @@ fn timer_checkpoint_handles_60s_plus_session_recovery_and_logs_on_stop() {
         1
     );
 }
+
+#[test]
+fn timer_reset_auto_logs_60s_plus_and_skips_under_60s() {
+    let tmp = tempdir().unwrap();
+    let db_path = tmp.path().join("studynexus.db");
+    let backup_dir = tmp.path().join("backups");
+
+    // 1. Seed a 90s focus session -> reset should auto-log (2 min) and return to idle.
+    {
+        let db = Database::open_at(&db_path, &backup_dir).unwrap();
+        let mut seeded = studynexus_core::timer::TimerState::new(Default::default());
+        seeded.title = "Reset Auto Log".into();
+        seeded.start(0);
+        seeded.advance_to(90_000);
+        seeded.pause(90_000);
+        timer_repo::save_checkpoint(db.conn(), &seeded).unwrap();
+    }
+
+    {
+        let db = Database::open_at(&db_path, &backup_dir).unwrap();
+        let db_arc = Arc::new(Mutex::new(db));
+        let timer = TimerService::initialize(&db_arc).unwrap();
+
+        let res = timer.reset(&db_arc).unwrap();
+        assert_eq!(res.timer.phase, TimerPhase::Idle);
+        assert_eq!(res.timer.phase_elapsed_ms, 0);
+        let logged = res
+            .logged_session
+            .expect("reset with >= 60s focus elapsed should auto-log");
+        assert_eq!(logged.duration_minutes, 2);
+        assert_eq!(logged.title, "Reset Auto Log");
+        assert!(res.discarded_short_secs.is_none());
+
+        let guard = db_arc.lock().unwrap();
+        assert!(timer_repo::load_checkpoint(guard.conn()).unwrap().is_none());
+        assert_eq!(
+            session_repo::list_sessions(guard.conn(), Default::default())
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    // 2. Seed a 30s focus session -> reset should NOT create a log entry.
+    {
+        let db = Database::open_at(&db_path, &backup_dir).unwrap();
+        let mut seeded = studynexus_core::timer::TimerState::new(Default::default());
+        seeded.title = "Reset Short No Log".into();
+        seeded.start(0);
+        seeded.advance_to(30_000);
+        seeded.pause(30_000);
+        timer_repo::save_checkpoint(db.conn(), &seeded).unwrap();
+    }
+
+    {
+        let db = Database::open_at(&db_path, &backup_dir).unwrap();
+        let db_arc = Arc::new(Mutex::new(db));
+        let timer = TimerService::initialize(&db_arc).unwrap();
+
+        let res = timer.reset(&db_arc).unwrap();
+        assert_eq!(res.timer.phase, TimerPhase::Idle);
+        assert!(res.logged_session.is_none());
+        assert!(res.discarded_short_secs.is_none());
+
+        let guard = db_arc.lock().unwrap();
+        assert!(timer_repo::load_checkpoint(guard.conn()).unwrap().is_none());
+        assert_eq!(
+            session_repo::list_sessions(guard.conn(), Default::default())
+                .unwrap()
+                .len(),
+            1 // Still only the 1st session from the >= 60s reset
+        );
+    }
+}
+
+#[test]
+fn timer_reset_after_focus_target_elapsed_still_logs_completed_session() {
+    let tmp = tempdir().unwrap();
+    let db_path = tmp.path().join("studynexus.db");
+    let backup_dir = tmp.path().join("backups");
+
+    // Seed a Focus session whose 1500s (25m) target has already elapsed without being finalized yet.
+    {
+        let db = Database::open_at(&db_path, &backup_dir).unwrap();
+        let mut seeded = studynexus_core::timer::TimerState::new(Default::default());
+        seeded.title = "Elapsed Target Reset".into();
+        seeded.start(0);
+        seeded.advance_to(1_495_000);
+        seeded.pause(1_495_000);
+        // Simulate remaining 5s elapsing via phase_elapsed_ms >= phase_target_secs * 1000
+        // by advancing to 1_505_000 while running and saving before advance_to runs.
+        seeded.start(1_495_000);
+        seeded.phase_elapsed_ms = 1_505_000;
+        seeded.last_started_ms = Some(1_495_000);
+        seeded.is_running = false;
+        timer_repo::save_checkpoint(db.conn(), &seeded).unwrap();
+    }
+
+    let db = Database::open_at(&db_path, &backup_dir).unwrap();
+    let db_arc = Arc::new(Mutex::new(db));
+    let timer = TimerService::initialize(&db_arc).unwrap();
+
+    let res = timer.reset(&db_arc).unwrap();
+    assert_eq!(res.timer.phase, TimerPhase::Idle);
+    let logged = res
+        .logged_session
+        .expect("resetting right after Focus target elapsed must still log the session");
+    assert_eq!(logged.duration_minutes, 25);
+    assert_eq!(logged.title, "Elapsed Target Reset");
+}
+
+#[test]
+fn timer_corrupt_checkpoint_recovers_cleanly_add_time_caps_and_break_no_interruption() {
+    let tmp = tempdir().unwrap();
+    let db_path = tmp.path().join("studynexus.db");
+    let backup_dir = tmp.path().join("backups");
+
+    // 1. Seed a corrupt checkpoint row (invalid mode/phase) -> initialize must recover cleanly and clear it.
+    {
+        let db = Database::open_at(&db_path, &backup_dir).unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO timer_checkpoint (
+                    id, mode, phase, is_running, focus_duration_secs, break_duration_secs,
+                    auto_start_pomodoro, phase_target_secs, phase_elapsed_ms, session_focus_ms,
+                    interruptions, title, checkpointed_at, created_at, updated_at
+                 ) VALUES (
+                    'bad-cp', 'focus', 'focus', 0, 'corrupt_int', 300,
+                    0, 1500, 1000, 0,
+                    0, 'Corrupt', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
+                 )",
+                [],
+            )
+            .unwrap();
+    }
+
+    let db = Database::open_at(&db_path, &backup_dir).unwrap();
+    let db_arc = Arc::new(Mutex::new(db));
+    let timer = TimerService::initialize(&db_arc).unwrap();
+    let st = timer.get_state(&db_arc).unwrap();
+    assert_eq!(st.phase, TimerPhase::Idle);
+    assert!(!st.recovered);
+
+    // 2. add_time caps at 480 minutes.
+    timer.start(&db_arc).unwrap();
+    let err = timer.add_time(&db_arc, 481).unwrap_err();
+    assert!(err.to_string().contains("480"));
+
+    // 3. Pausing during Pomodoro Break does NOT increment interruptions.
+    let mut core_state =
+        studynexus_core::timer::TimerState::new(studynexus_core::timer::TimerConfig {
+            mode: TimerMode::Pomodoro,
+            focus_duration_secs: 60,
+            break_duration_secs: 300,
+            auto_start_pomodoro: false,
+        });
+    core_state.start(0);
+    core_state.advance_to(60_000);
+    assert_eq!(core_state.phase, TimerPhase::Break);
+    core_state.pause(70_000);
+    assert_eq!(core_state.interruptions, 0);
+}

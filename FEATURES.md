@@ -66,7 +66,7 @@ StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full work
 
 ### Roadmap `Notes & Resources` & `Study Sheet`
 - Toggle between **List**, **Notes & Resources**, and **Study Sheet** at the top of any Roadmap detail view.
-- **List:** Reorder milestones (`Move up` / `Move down`) and topics (`Rename | Up | Down | Move to Day... | Remove`), with logged-time badges on topics and milestones.
+- **List:** Reorder milestones (`Move up` / `Move down`) and topics (`Rename | Up | Down | Move to Milestone… | Remove`), with logged-time badges on topics and milestones.
 - **Notes & Resources:** Edit the **Roadmap Scratchpad** (`Write | Preview` with Markdown & KaTeX) and manage **Roadmap Resources** (icons for `Link`, `Video`, `YouTube`, `Book`, `Doc`, or inline `Custom…` labels, inline **Edit**, external browser open, and 5-second **Undo** delete).
 - **Study Sheet:** Automatically compiles the roadmap scratchpad, roadmap resources, every topic's Markdown/KaTeX notes, and all attached resource links in milestone order into one clean, readable document.
 - Click **Export Study Sheet (.md)** (or **Export Markdown**) to open the native **Save As** dialog and write the `.md` file to your chosen folder (the saved path is shown in the confirmation toast).
@@ -80,10 +80,10 @@ StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full work
 - **Add:** Create recurring weekly routines (`Class`, `Study`, `Task`, `Event`, `Work`) or dated one-off tasks with live helper descriptions.
 - **Feeds (.ics):** Subscribe to remote `.ics` calendar URLs or import local `.ics` files. StudyNexus expands `RRULE` recurrences locally in Rust (`studynexus-core`), lets you edit feed names/colors/URLs or toggle visibility anytime, and automatically refreshes active URL feeds ~15s after startup and every **60 minutes** (keeping cached events untouched offline).
 
-### Windows Notifications & Reminders (`Settings → Desktop → Notifications`)
+### Notifications & Reminders (`Settings → Desktop → Notifications & focus`)
 - **Class & `.ics` event pre-reminders:** `Off | 5 min | 10 min | 15 min` (default `10 min` before start).
-- **Timed one-off task reminders:** Optional Windows popup at the task's scheduled time.
-- **Daily streak reminder:** Optional Windows popup at a chosen time (default `20:00`, off by default) if you haven't met your daily streak minimum yet.
+- **Timed one-off task reminders:** Optional native notification at the task's scheduled time.
+- **Daily streak reminder:** Optional native notification at a chosen time (default `20:00`, off by default) if you haven't met your daily streak minimum yet.
 - Built-in 30-second ticker with `(local_date, item_id, kind, trigger_time)` deduplication and a `[0..=2 min]` wake-from-sleep guard so waking a device never blasts stale reminders.
 
 ### Streaks, Earned Freezes & Consistency
@@ -119,14 +119,14 @@ StudyNexus supports portable `.sntheme` JSON theme files without allowing raw CS
 
 ## 6. Data, Diagnostics & Dual Automatic Backup
 
-### Manual Backup & Diagnostics (**Settings → Data & Backup**)
+### Manual Backup (**Settings → Data & Backup**) & Diagnostics (**Settings → Desktop → Widget & diagnostics**)
 - **Export JSON Backup / Import & Restore:** Export your entire SQLite database (including roadmaps, topic notes, resources, sessions, routines, streak policy history, and settings) to JSON, or restore a StudyNexus JSON backup to merge with or replace local data.
 - **Optional Theme Sync:** Toggle **Include custom themes & appearance in backups/sync** (enabled by default). When on, valid `.sntheme` packs (`<= 100 KB`) and your active theme are bundled into manual backups and Local/Google Drive snapshots and merged non-destructively on restore; device-specific settings like local sync paths and window positions always stay local.
 - **Local Logging & Crash Reporting:** Runtime startup, sync, timer, and notification events are written to `logs/studynexus.log`, and sanitized panic logs (OS, app version, panic backtrace—zero personal study data) are saved alongside them. Use **Open logs folder** or **Copy latest crash report** if troubleshooting an issue.
-- **Signed In-App Updates:** Checks GitHub Releases quietly on startup (without blocking offline use) and manually in **Settings → Data → App updates**, showing download progress and a **Restart to install** action for signed desktop builds. *(On Linux, in-app self-updates apply to `.AppImage`; `.deb` and `.rpm` installs update via package download. On macOS, unsigned/un-notarized builds must be placed in `/Applications` and may require a manual `.dmg` fallback if Gatekeeper blocks in-place replacement.)*
+- **Signed In-App Updates:** Checks GitHub Releases quietly on startup (without blocking offline use) and manually in **Settings → General → About**, showing download progress and a **Restart to install** action for signed desktop builds. *(On Linux, in-app self-updates apply to `.AppImage`; `.deb` and `.rpm` installs update via package download. On macOS, unsigned/un-notarized builds must be placed in `/Applications` and may require a manual `.dmg` fallback if Gatekeeper blocks in-place replacement.)*
 
 ### Automatic Snapshot Backup (Local Sync + Google Drive)
-Automatic backups are strictly **Snapshot Backups**—StudyNexus never silently overwrites your local SQLite database on startup; restoring always requires an explicit **Restore latest backup** action.
+Automatic backups are strictly **Snapshot Backups**—StudyNexus never silently overwrites your local SQLite database on startup; restoring always requires an explicit **Restore latest** (local) or **Preview & Restore latest** (Google Drive) action.
 
 - **Local Sync Folder:** Pick any local directory (auto-suggesting detected OneDrive, iCloud Drive, Google Drive Desktop, or Dropbox folders). StudyNexus writes compressed snapshots on app exit and/or daily after completed sessions, automatically rotating to keep the latest 7 files.
-- **Google Drive (`drive.appdata`):** Uses desktop OAuth 2.0 PKCE with a temporary `127.0.0.1` loopback listener, scoped strictly to Google Drive's hidden `drive.appdata` folder. Refresh tokens are stored in your OS keychain (`keyring`). Supports **Connect Google Drive**, **Sync now**, **Restore latest backup**, and **Disconnect**.
+- **Google Drive (`drive.appdata`):** Uses desktop OAuth 2.0 PKCE with a temporary `127.0.0.1` loopback listener, scoped strictly to Google Drive's hidden `drive.appdata` folder. Refresh tokens are stored in your OS keychain (`keyring`). Supports **Connect Google Drive**, **Sync now**, **Preview & Restore latest**, and **Disconnect**.

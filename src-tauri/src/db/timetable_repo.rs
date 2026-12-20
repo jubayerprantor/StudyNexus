@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, HashSet};
 use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
 use rusqlite::{params, Connection, OptionalExtension};
-use studynexus_core::calendar::{base_event_utc_bounds, expand_ics_for_range, parse_ics, ParsedIcsEvent};
+use studynexus_core::calendar::{
+    base_event_utc_bounds, expand_ics_for_range, parse_ics, ParsedIcsEvent,
+};
 use studynexus_core::streak::parse_timezone;
 
 use super::models::{
@@ -61,7 +63,9 @@ pub fn create_schedule(
     let roadmap_id = normalize_optional_id(input.roadmap_id);
     if let Some(ref rid) = roadmap_id {
         let exists: Option<String> = conn
-            .query_row("SELECT id FROM roadmap WHERE id = ?1", params![rid], |r| r.get(0))
+            .query_row("SELECT id FROM roadmap WHERE id = ?1", params![rid], |r| {
+                r.get(0)
+            })
             .optional()?;
         if exists.is_none() {
             return Err(DbError::NotFound(format!("roadmap '{rid}'")));
@@ -183,9 +187,11 @@ pub fn update_schedule(
                 None
             } else {
                 let exists: Option<String> = conn
-                    .query_row("SELECT id FROM roadmap WHERE id = ?1", params![trimmed], |r| {
-                        r.get(0)
-                    })
+                    .query_row(
+                        "SELECT id FROM roadmap WHERE id = ?1",
+                        params![trimmed],
+                        |r| r.get(0),
+                    )
                     .optional()?;
                 if exists.is_none() {
                     return Err(DbError::NotFound(format!("roadmap '{trimmed}'")));
@@ -356,9 +362,7 @@ pub fn save_ics_source(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
     if source_kind == "url" && clean_url.is_none() {
-        return Err(DbError::Validation(
-            "calendar URL cannot be empty".into(),
-        ));
+        return Err(DbError::Validation("calendar URL cannot be empty".into()));
     }
 
     let settings = get_settings(conn)?;
@@ -457,7 +461,9 @@ pub fn update_calendar_source(
         Some(n) => {
             let trimmed = n.trim().to_string();
             if trimmed.is_empty() {
-                return Err(DbError::Validation("calendar source name cannot be empty".into()));
+                return Err(DbError::Validation(
+                    "calendar source name cannot be empty".into(),
+                ));
             }
             trimmed
         }
@@ -491,7 +497,14 @@ pub fn update_calendar_source(
         "UPDATE calendar_source
          SET name = ?2, ical_url = ?3, color = ?4, active = ?5, updated_at = ?6
          WHERE id = ?1",
-        params![source_id, name, ical_url, color, to_sqlite_bool(active), now],
+        params![
+            source_id,
+            name,
+            ical_url,
+            color,
+            to_sqlite_bool(active),
+            now
+        ],
     )?;
 
     get_calendar_source_by_id(conn, source_id)
@@ -556,20 +569,23 @@ pub(crate) fn expand_active_ics_for_range(
         let expanded = expand_ics_for_range(&raw_ics, start_date, end_date, tz)?;
         for ev in expanded {
             let date = ev.local_date.clone();
-            ics_by_date.entry(date.clone()).or_default().push(TimetableIcsItem {
-                id: format!("{source_id}:{}", ev.id),
-                uid: ev.uid,
-                source_id: source_id.clone(),
-                source_name: source_name.clone(),
-                color: color.clone(),
-                title: ev.title,
-                description: ev.description,
-                location: ev.location,
-                is_all_day: ev.is_all_day,
-                start_time: ev.start_time,
-                end_time: ev.end_time,
-                date,
-            });
+            ics_by_date
+                .entry(date.clone())
+                .or_default()
+                .push(TimetableIcsItem {
+                    id: format!("{source_id}:{}", ev.id),
+                    uid: ev.uid,
+                    source_id: source_id.clone(),
+                    source_name: source_name.clone(),
+                    color: color.clone(),
+                    title: ev.title,
+                    description: ev.description,
+                    location: ev.location,
+                    is_all_day: ev.is_all_day,
+                    start_time: ev.start_time,
+                    end_time: ev.end_time,
+                    date,
+                });
         }
     }
     Ok(ics_by_date)
@@ -596,7 +612,11 @@ pub fn get_timetable_week(
         let end_wd = WEEKDAY_LABELS[end_date.weekday().num_days_from_sunday() as usize];
         format!("Today first · {start_wd} – {end_wd}")
     } else {
-        format!("{} – {}", start_date.format("%b %-d"), end_date.format("%b %-d"))
+        format!(
+            "{} – {}",
+            start_date.format("%b %-d"),
+            end_date.format("%b %-d")
+        )
     };
 
     // Load completions within the visible 7-day range.
@@ -611,7 +631,15 @@ pub fn get_timetable_week(
         })?
         .collect::<Result<HashSet<_>, _>>()?;
 
-    let schedules = list_schedules(conn)?;
+    let schedules: Vec<ScheduleRecord> = list_schedules(conn)?
+        .into_iter()
+        .filter(|s| {
+            s.day_of_week.is_some()
+                || s.date
+                    .as_deref()
+                    .is_some_and(|d| d >= start_str.as_str() && d <= end_str.as_str())
+        })
+        .collect();
 
     // Load one-off tasks within the visible 7-day range.
     let mut one_off_stmt = conn.prepare(
@@ -739,7 +767,7 @@ fn validate_and_parse_ics(
     Ok(parsed)
 }
 
-fn insert_calendar_events_for_source(
+pub(crate) fn insert_calendar_events_for_source(
     tx: &Connection,
     source_id: &str,
     parsed: &[ParsedIcsEvent],

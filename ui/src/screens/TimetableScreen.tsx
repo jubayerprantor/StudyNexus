@@ -23,6 +23,7 @@ import {
 } from "../types";
 import { useDelayedDelete } from "../utils/delayedDelete";
 import { formatClockTime, formatError } from "../utils/format";
+import { SmartTimeInput } from "../components/SmartTimeInput";
 
 interface TimetableScreenProps {
   settings: SettingsRecord | null;
@@ -231,6 +232,10 @@ export function TimetableScreen({
     if (!trimmed) return;
     try {
       if (selectedItem.entry.itemType === "schedule") {
+        if (editEnd <= editStart) {
+          onError("End time must be after start time.");
+          return;
+        }
         await api.updateSchedule(selectedItem.entry.id, {
           title: trimmed,
           kind: editKind,
@@ -292,9 +297,11 @@ export function TimetableScreen({
 
   const headingId = useId();
   const visibleDays =
-    weekView?.days.filter((col) =>
-      dayRange === "7" ? true : col.weekdayLabel !== "Sat" && col.weekdayLabel !== "Sun",
-    ) ?? [];
+    weekView?.days.filter((col) => {
+      if (dayRange === "7") return true;
+      const dow = new Date(`${col.date}T12:00:00Z`).getUTCDay();
+      return dow !== 0 && dow !== 6;
+    }) ?? [];
   const gridTemplateColumns =
     visibleDays.length > 0
       ? visibleDays
@@ -382,7 +389,28 @@ export function TimetableScreen({
         )}
       </header>
 
-      <div role="tablist" aria-label="Timetable views" className="sn-mode-bar mb-4">
+      <div
+        role="tablist"
+        aria-label="Timetable views"
+        className="sn-mode-bar mb-4"
+        onKeyDown={(e) => {
+          const tabs = ["schedule", "add", "feeds"] as const;
+          const idx = tabs.indexOf(ttTab);
+          if (e.key === "ArrowRight") {
+            e.preventDefault();
+            setTtTab(tabs[(idx + 1) % tabs.length]);
+          } else if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            setTtTab(tabs[(idx - 1 + tabs.length) % tabs.length]);
+          } else if (e.key === "Home") {
+            e.preventDefault();
+            setTtTab(tabs[0]);
+          } else if (e.key === "End") {
+            e.preventDefault();
+            setTtTab(tabs[tabs.length - 1]);
+          }
+        }}
+      >
         <button
           type="button"
           role="tab"
@@ -421,7 +449,11 @@ export function TimetableScreen({
           ) : weekView ? (
             <div
               className="sn-tt-grid mb-4"
-              style={gridTemplateColumns ? { gridTemplateColumns } : undefined}
+              style={
+                gridTemplateColumns
+                  ? ({ "--sn-tt-cols": gridTemplateColumns } as CSSProperties)
+                  : undefined
+              }
             >
               {visibleDays.map((col) => (
                 <div
@@ -429,15 +461,14 @@ export function TimetableScreen({
                   className="sn-tt-col"
                   data-today={col.isToday}
                 >
-                  <div className="sn-tt-head">
-                    <span>
-                      {col.weekdayLabel} {col.dayNumberLabel} {col.monthLabel}
+                  <div
+                    className="sn-tt-head"
+                    aria-current={col.isToday ? "date" : undefined}
+                  >
+                    <span className="sn-tt-head-weekday">{col.weekdayLabel}</span>
+                    <span className="sn-tt-head-date">
+                      {col.monthLabel} {col.dayNumberLabel}
                     </span>
-                    {col.isToday && (
-                      <span className="text-[0.6875rem] uppercase tracking-[0.06em] font-semibold text-[var(--accent)]">
-                        Today
-                      </span>
-                    )}
                   </div>
 
                   <div className="sn-tt-body">
@@ -724,22 +755,24 @@ export function TimetableScreen({
               </div>
               <div>
                 <label className="section-lbl mb-1 block">Start</label>
-                <input
-                  type="time"
+                <SmartTimeInput
                   className="sn-input tabular-nums"
                   value={editStart}
-                  onChange={(e) => setEditStart(e.target.value)}
+                  onChange={setEditStart}
+                  timeFormat={timeFormat}
                   required
+                  aria-label="Edit start time"
                 />
               </div>
               <div className="sm:col-span-2">
                 <label className="section-lbl mb-1 block">End</label>
-                <input
-                  type="time"
+                <SmartTimeInput
                   className="sn-input tabular-nums"
                   value={editEnd}
-                  onChange={(e) => setEditEnd(e.target.value)}
+                  onChange={setEditEnd}
+                  timeFormat={timeFormat}
                   required
+                  aria-label="Edit end time"
                 />
               </div>
               <div className="sm:col-span-2">
@@ -840,11 +873,13 @@ export function TimetableScreen({
               <div className="flex items-end gap-2">
                 <div className="flex-1">
                   <label className="section-lbl mb-1 block">Time</label>
-                  <input
-                    type="time"
+                  <SmartTimeInput
                     className="sn-input tabular-nums"
                     value={editTaskTime}
-                    onChange={(e) => setEditTaskTime(e.target.value)}
+                    onChange={setEditTaskTime}
+                    timeFormat={timeFormat}
+                    allowEmpty
+                    aria-label="Edit task time"
                   />
                 </div>
                 <button type="submit" className="sn-btn sn-btn-primary">
@@ -901,8 +936,9 @@ export function TimetableScreen({
 
           {addKind === "routine" ? (
             <AddRoutinePanel
-              roadmaps={roadmaps}
+              roadmaps={roadmaps.filter((rm) => !rm.archivedAt)}
               defaultDate={weekView?.todayDate ?? ""}
+              timeFormat={timeFormat}
               onCreated={async () => {
                 await reloadAll();
                 setTtTab("schedule");
@@ -912,6 +948,7 @@ export function TimetableScreen({
           ) : (
             <AddQuickTaskPanel
               defaultDate={weekView?.todayDate ?? ""}
+              timeFormat={timeFormat}
               onCreated={async () => {
                 await reloadAll();
                 setTtTab("schedule");
@@ -939,6 +976,7 @@ export function TimetableScreen({
 interface AddRoutinePanelProps {
   roadmaps: RoadmapSummary[];
   defaultDate: string;
+  timeFormat: "12h" | "24h";
   onCreated: () => Promise<void>;
   onNotify: (message: string) => void;
 }
@@ -946,6 +984,7 @@ interface AddRoutinePanelProps {
 function AddRoutinePanel({
   roadmaps,
   defaultDate,
+  timeFormat,
   onCreated,
   onNotify,
 }: AddRoutinePanelProps) {
@@ -994,6 +1033,10 @@ function AddRoutinePanel({
     }
     if (scheduleMode === "date" && !specificDate) {
       setFormError("Choose a date for the one-time schedule.");
+      return;
+    }
+    if (endTime <= startTime) {
+      setFormError("End time must be after start time.");
       return;
     }
 
@@ -1088,13 +1131,13 @@ function AddRoutinePanel({
               <label htmlFor={startId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
                 Start
               </label>
-              <input
+              <SmartTimeInput
                 id={startId}
-                type="time"
                 required
+                timeFormat={timeFormat}
                 className="sn-input tabular-nums"
                 value={startTime}
-                onChange={(e) => setStartTime(e.target.value)}
+                onChange={setStartTime}
               />
             </div>
 
@@ -1102,13 +1145,13 @@ function AddRoutinePanel({
               <label htmlFor={endId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
                 End
               </label>
-              <input
+              <SmartTimeInput
                 id={endId}
-                type="time"
                 required
+                timeFormat={timeFormat}
                 className="sn-input tabular-nums"
                 value={endTime}
-                onChange={(e) => setEndTime(e.target.value)}
+                onChange={setEndTime}
               />
             </div>
 
@@ -1153,7 +1196,7 @@ function AddRoutinePanel({
                 aria-pressed={scheduleMode === "date"}
                 onClick={() => setScheduleMode("date")}
               >
-                Specific date
+                Single Date
               </button>
             </div>
 
@@ -1229,12 +1272,14 @@ function AddRoutinePanel({
 
 interface AddQuickTaskPanelProps {
   defaultDate: string;
+  timeFormat: "12h" | "24h";
   onCreated: () => Promise<void>;
   onNotify: (message: string) => void;
 }
 
 function AddQuickTaskPanel({
   defaultDate,
+  timeFormat,
   onCreated,
   onNotify,
 }: AddQuickTaskPanelProps) {
@@ -1334,12 +1379,13 @@ function AddQuickTaskPanel({
               <label htmlFor={timeId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
                 Time (optional)
               </label>
-              <input
+              <SmartTimeInput
                 id={timeId}
-                type="time"
+                timeFormat={timeFormat}
+                allowEmpty
                 className="sn-input tabular-nums"
                 value={time}
-                onChange={(e) => setTime(e.target.value)}
+                onChange={setTime}
               />
             </div>
           </div>
@@ -1353,7 +1399,7 @@ function AddQuickTaskPanel({
             </p>
             <p className="font-mono text-xs">
               Scheduled date: {date || "Select a date"}
-              {time ? ` at ${time}` : " (anytime)"}
+              {time ? ` at ${formatClockTime(time, timeFormat)}` : " (anytime)"}
             </p>
           </div>
 
@@ -1434,12 +1480,24 @@ function CalendarSourcesPanel({
   async function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      onError("Calendar file exceeds the 5 MB limit.");
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+      return;
+    }
 
     try {
       setImportingFile(true);
       const rawIcs = await file.text();
-      const derivedName =
-        fileName.trim() || file.name.replace(/\.ics$/i, "") || "Imported calendar";
+      const unfoldedIcs = rawIcs.replace(/\r?\n[ \t]/g, "");
+      const calNameMatch = /^X-WR-CALNAME(?:;[^:]*)?:(.+)$/im.exec(unfoldedIcs);
+      const baseCalName =
+        calNameMatch?.[1]?.trim() ||
+        file.name.replace(/\.ics$/i, "").trim() ||
+        "Calendar";
+      const derivedName = fileName.trim() || `${baseCalName} (Imported)`;
       const created = await api.addIcsFileSource({
         name: derivedName,
         rawIcs,
@@ -1753,7 +1811,7 @@ function CalendarSourcesPanel({
 
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {CURATED_SWATCHES.slice(0, 4).map((sw) => (
+                    {CURATED_SWATCHES.map((sw) => (
                       <button
                         key={sw.hex}
                         type="button"
@@ -1816,7 +1874,7 @@ function CalendarSourcesPanel({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  {CURATED_SWATCHES.slice(0, 4).map((sw) => (
+                  {CURATED_SWATCHES.map((sw) => (
                     <button
                       key={sw.hex}
                       type="button"

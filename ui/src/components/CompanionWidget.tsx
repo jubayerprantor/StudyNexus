@@ -1,6 +1,8 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useMemo, useState, type MouseEvent } from "react";
 import { api } from "../api";
+import { ContrastThemeIcon } from "./Icons";
+import { formatClock, formatClockTime } from "../utils/format";
 import type {
   NextUpOneOffItem,
   NextUpScheduleItem,
@@ -15,6 +17,7 @@ interface CompanionWidgetProps {
   displaySecs: number;
   overview: TodayOverview | null;
   roadmaps: RoadmapSummary[];
+  timeFormat?: "12h" | "24h";
   theme: "light" | "dark";
   onToggleTheme: () => void;
   onStartOrPause: () => void;
@@ -25,22 +28,12 @@ interface CompanionWidgetProps {
   onSelectTopic?: (topic: NextUpTopicItem | null) => void;
 }
 
-function formatWidgetClock(totalSeconds: number): string {
-  const s = Math.max(0, Math.floor(totalSeconds));
-  const hrs = Math.floor(s / 3600);
-  const mins = Math.floor((s % 3600) / 60);
-  const secs = s % 60;
-  if (hrs > 0) {
-    return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-  }
-  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-}
-
 export function CompanionWidget({
   timer,
   displaySecs,
   overview,
   roadmaps,
+  timeFormat = "12h",
   theme,
   onToggleTheme,
   onStartOrPause,
@@ -168,43 +161,7 @@ export function CompanionWidget({
             aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
             onClick={onToggleTheme}
           >
-            {theme === "dark" ? (
-              <svg
-                width="13"
-                height="13"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <circle cx="12" cy="12" r="5" />
-                <line x1="12" y1="1" x2="12" y2="3" />
-                <line x1="12" y1="21" x2="12" y2="23" />
-                <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
-                <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
-                <line x1="1" y1="12" x2="3" y2="12" />
-                <line x1="21" y1="12" x2="23" y2="12" />
-                <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
-                <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
-              </svg>
-            ) : (
-              <svg
-                width="13"
-                height="13"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-              </svg>
-            )}
+            <ContrastThemeIcon size={13} />
           </button>
 
           <button
@@ -212,7 +169,7 @@ export function CompanionWidget({
             className="sn-widget-icon-btn sn-widget-close"
             title="Close widget and return to StudyNexus"
             aria-label="Close widget and return to StudyNexus"
-            onClick={() => void api.closeFloatWindow()}
+            onClick={() => void api.closeFloatWindow().catch(() => {})}
           >
             <svg
               width="12"
@@ -281,7 +238,7 @@ export function CompanionWidget({
           className="font-mono text-[1.6875rem] font-semibold tabular-nums tracking-[-0.03em] leading-none"
           style={{ color: timer?.isRunning ? "var(--accent)" : "var(--text-primary)" }}
         >
-          {formatWidgetClock(displaySecs)}
+          {formatClock(displaySecs)}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
@@ -378,7 +335,7 @@ export function CompanionWidget({
                         {entry.title}
                       </span>
                       <span className="block font-mono text-[0.6875rem] text-[var(--text-muted)] tabular-nums">
-                        {entry.startTime}–{entry.endTime}
+                        {formatClockTime(entry.startTime, timeFormat)}–{formatClockTime(entry.endTime, timeFormat)}
                       </span>
                     </div>
                   </li>

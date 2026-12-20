@@ -21,7 +21,7 @@ use super::roadmap_repo::{get_roadmap, list_roadmaps};
 use super::settings_repo::{get_settings, list_streak_policy_records};
 use super::{
     from_sqlite_bool, new_id, normalize_curated_color, now_utc_rfc3339, to_sqlite_bool,
-    validate_timer_style, CURATED_ROADMAP_COLORS, DEFAULT_ROADMAP_COLOR, DbError,
+    validate_timer_style, DbError, CURATED_ROADMAP_COLORS, DEFAULT_ROADMAP_COLOR,
 };
 
 pub const DESKTOP_BACKUP_VERSION: &str = "studynexus-desktop-1.0";
@@ -31,6 +31,27 @@ pub const DESKTOP_BACKUP_VERSION: &str = "studynexus-desktop-1.0";
 pub enum ImportMode {
     Merge,
     Replace,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreCounts {
+    pub roadmaps: usize,
+    pub topics: usize,
+    pub sessions: usize,
+    pub schedules: usize,
+    pub one_off_tasks: usize,
+    pub custom_themes: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreDiffPreview {
+    pub snapshot_name: Option<String>,
+    pub format: String,
+    pub local: RestoreCounts,
+    pub snapshot: RestoreCounts,
+    pub warns_fewer_data: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,6 +166,8 @@ pub fn export_backup_json_with_themes(
     custom_themes: Option<Vec<BackupCustomTheme>>,
     active_theme: Option<String>,
 ) -> Result<String, DbError> {
+    let tx = conn.unchecked_transaction()?;
+    let conn: &Connection = &tx;
     let settings = get_settings(conn)?;
 
     let mut subj_stmt = conn.prepare(
@@ -218,9 +241,8 @@ pub fn export_backup_json_with_themes(
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
-    let mut comp_stmt = conn.prepare(
-        "SELECT id, schedule_id, date, created_at, updated_at FROM schedule_completion",
-    )?;
+    let mut comp_stmt = conn
+        .prepare("SELECT id, schedule_id, date, created_at, updated_at FROM schedule_completion")?;
     let schedule_completions = comp_stmt
         .query_map([], |r| {
             Ok(BackupScheduleCompletion {
@@ -343,12 +365,7 @@ pub fn import_backup_json(
         let parsed: DesktopBackup = serde_json::from_value(val)
             .map_err(|e| DbError::Validation(format!("invalid desktop backup schema: {e}")))?;
         import_desktop_backup(conn, parsed, mode)
-    } else if version == "3.0"
-        || val
-            .get("data")
-            .and_then(|d| d.get("trackers"))
-            .is_some()
-    {
+    } else if version == "3.0" || val.get("data").and_then(|d| d.get("trackers")).is_some() {
         import_legacy_v3_backup(conn, &val, mode, now_utc)
     } else {
         Err(DbError::Validation(
@@ -418,6 +435,39 @@ fn wipe_user_tables(tx: &Connection) -> Result<(), DbError> {
          DELETE FROM roadmap;
          DELETE FROM subject;",
     )?;
+    Ok(())
+}
+
+/// Wipes all user study data, schedules, roadmaps, sessions, and streak policy history,
+/// resetting `settings` columns to clean defaults (zero schema changes).
+pub fn clear_all_local_data(conn: &mut Connection, now_utc: DateTime<Utc>) -> Result<(), DbError> {
+    let now = now_utc.to_rfc3339();
+    let tx = conn.transaction()?;
+    wipe_user_tables(&tx)?;
+    tx.execute(
+        "UPDATE settings
+         SET name = NULL,
+             nickname = NULL,
+             avatar_path = NULL,
+             time_format = '12h',
+             default_timer_style = 'focus',
+             focus_duration_mins = 25,
+             break_duration_mins = 5,
+             strict_focus = 0,
+             timer_increment_mins = 10,
+             auto_consume_freeze = 1,
+             auto_start_pomodoro = 0,
+             show_quote = 1,
+             custom_quote_text = NULL,
+             custom_quote_author = NULL,
+             dashboard_metric = 'topics',
+             daily_goal_minutes = 60,
+             yearly_goal_hours = 500,
+             completed_task_retention = 'next_day',
+             updated_at = ?1",
+        params![now],
+    )?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -557,6 +607,9 @@ fn import_desktop_backup(
         }
 
         for res in &detail.resources {
+            if !super::is_valid_http_url(&res.url) {
+                continue;
+            }
             tx.execute(
                 "INSERT OR IGNORE INTO resource
                     (id, roadmap_id, title, url, type, created_at, updated_at)
@@ -628,7 +681,13 @@ fn import_desktop_backup(
             "INSERT OR IGNORE INTO schedule_completion
                 (id, schedule_id, date, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![comp.id, comp.schedule_id, comp.date, comp.created_at, comp.updated_at],
+            params![
+                comp.id,
+                comp.schedule_id,
+                comp.date,
+                comp.created_at,
+                comp.updated_at
+            ],
         )?;
     }
 
@@ -652,6 +711,8 @@ fn import_desktop_backup(
     }
 
     let mut calendar_sources_imported = 0_usize;
+    let tz = parse_timezone(&backup.settings.timezone).unwrap_or(chrono_tz::Tz::UTC);
+    let now = now_utc_rfc3339();
     for cal in &backup.calendar_sources {
         let changed = tx.execute(
             "INSERT OR IGNORE INTO calendar_source
@@ -672,6 +733,15 @@ fn import_desktop_backup(
             ],
         )?;
         calendar_sources_imported += changed;
+        if changed > 0 {
+            if let Some(ref raw_ics) = cal.raw_ics {
+                if let Ok(parsed) = studynexus_core::calendar::parse_ics(raw_ics) {
+                    let _ = super::timetable_repo::insert_calendar_events_for_source(
+                        &tx, &cal.id, &parsed, tz, &now,
+                    );
+                }
+            }
+        }
     }
 
     for frz in &backup.freeze_events {
@@ -827,10 +897,7 @@ fn import_legacy_v3_backup(
             }
             let color = map_to_curated_color(s.get("color").and_then(|v| v.as_str()));
             let icon = s.get("icon").and_then(|v| v.as_str());
-            let created_at = s
-                .get("createdAt")
-                .and_then(|v| v.as_str())
-                .unwrap_or(&now);
+            let created_at = s.get("createdAt").and_then(|v| v.as_str()).unwrap_or(&now);
             tx.execute(
                 "INSERT INTO subject (id, name, color, icon, created_at, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -868,17 +935,18 @@ fn import_legacy_v3_backup(
             let color = map_to_curated_color(t.get("color").and_then(|v| v.as_str()));
             let icon = t.get("icon").and_then(|v| v.as_str());
             let status = normalize_roadmap_status(t.get("status").and_then(|v| v.as_str()));
-            let target_days = t.get("targetDays").and_then(|v| v.as_i64()).unwrap_or(90).max(1);
+            let target_days = t
+                .get("targetDays")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(90)
+                .max(1);
             let timer_style = t
                 .get("defaultTimerStyle")
                 .and_then(|v| v.as_str())
                 .filter(|s| validate_timer_style(s).is_ok())
                 .unwrap_or("focus");
             let scratchpad = t.get("scratchpad").and_then(|v| v.as_str());
-            let created_at = t
-                .get("createdAt")
-                .and_then(|v| v.as_str())
-                .unwrap_or(&now);
+            let created_at = t.get("createdAt").and_then(|v| v.as_str()).unwrap_or(&now);
 
             tx.execute(
                 "INSERT INTO roadmap
@@ -941,7 +1009,10 @@ fn import_legacy_v3_backup(
                             if trimmed.is_empty() {
                                 continue;
                             }
-                            if let Some(rest) = trimmed.strip_prefix("[x]").or_else(|| trimmed.strip_prefix("[X]")) {
+                            if let Some(rest) = trimmed
+                                .strip_prefix("[x]")
+                                .or_else(|| trimmed.strip_prefix("[X]"))
+                            {
                                 parsed_topics.push((rest.trim().to_string(), true));
                             } else if let Some(rest) = trimmed.strip_prefix("[ ]") {
                                 parsed_topics.push((rest.trim().to_string(), false));
@@ -950,7 +1021,8 @@ fn import_legacy_v3_backup(
                             }
                         } else if let Some(obj) = rt.as_object() {
                             if let Some(title) = obj.get("title").and_then(|v| v.as_str()) {
-                                let done = obj.get("done").and_then(|v| v.as_bool()).unwrap_or(false);
+                                let done =
+                                    obj.get("done").and_then(|v| v.as_bool()).unwrap_or(false);
                                 parsed_topics.push((title.trim().to_string(), done));
                             }
                         }
@@ -1022,6 +1094,9 @@ fn import_legacy_v3_backup(
                     let Some(url) = r.get("url").and_then(|v| v.as_str()) else {
                         continue;
                     };
+                    if !super::is_valid_http_url(url) {
+                        continue;
+                    }
                     let rtype = r.get("type").and_then(|v| v.as_str()).unwrap_or("link");
                     tx.execute(
                         "INSERT INTO resource (id, roadmap_id, title, url, type, created_at, updated_at)
@@ -1036,12 +1111,13 @@ fn import_legacy_v3_backup(
     let mut sessions_imported = 0_usize;
     if let Some(entries) = data.get("entries").and_then(|v| v.as_array()) {
         for e in entries {
-            let duration = e.get("duration").and_then(|v| v.as_i64()).unwrap_or(0).max(1);
+            let duration = e
+                .get("duration")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0)
+                .max(1);
             let notes = e.get("notes").and_then(|v| v.as_str());
-            let created_raw = e
-                .get("createdAt")
-                .and_then(|v| v.as_str())
-                .unwrap_or(&now);
+            let created_raw = e.get("createdAt").and_then(|v| v.as_str()).unwrap_or(&now);
             let occurred_utc = DateTime::parse_from_rfc3339(created_raw)
                 .map(|dt| dt.with_timezone(&Utc))
                 .unwrap_or(now_utc);
@@ -1110,7 +1186,10 @@ fn import_legacy_v3_backup(
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .unwrap_or("Class");
-                let day_of_week = sc.get("dayOfWeek").and_then(|v| v.as_i64()).filter(|d| (0..=6).contains(d));
+                let day_of_week = sc
+                    .get("dayOfWeek")
+                    .and_then(|v| v.as_i64())
+                    .filter(|d| (0..=6).contains(d));
                 let date = sc.get("date").and_then(|v| v.as_str()).map(str::to_string);
                 let (day_of_week, date) = if day_of_week.is_none() && date.is_none() {
                     (Some(1), None)
@@ -1178,9 +1257,15 @@ fn import_legacy_v3_backup(
                     .get("date")
                     .and_then(|v| v.as_str())
                     .map(|s| s.chars().take(10).collect::<String>())
-                    .unwrap_or_else(|| local_date_in_tz(now_utc, tz).format("%Y-%m-%d").to_string());
+                    .unwrap_or_else(|| {
+                        local_date_in_tz(now_utc, tz).format("%Y-%m-%d").to_string()
+                    });
                 let time = o.get("time").and_then(|v| v.as_str());
-                let completed_at = if o.get("completed").and_then(|v| v.as_bool()).unwrap_or(false) {
+                let completed_at = if o
+                    .get("completed")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+                {
                     Some(now.as_str())
                 } else {
                     o.get("completedAt").and_then(|v| v.as_str())
@@ -1211,13 +1296,14 @@ fn import_legacy_v3_backup(
                     };
                 let color = map_to_curated_color(cal.get("color").and_then(|v| v.as_str()));
                 let active = cal.get("active").and_then(|v| v.as_bool()).unwrap_or(true);
+                let cal_id = new_id();
                 tx.execute(
                     "INSERT INTO calendar_source
                         (id, name, source_kind, ical_url, raw_ics, color, active,
                          last_synced_at, created_at, updated_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?8)",
                     params![
-                        new_id(),
+                        cal_id,
                         name.trim(),
                         source_kind,
                         ical_url,
@@ -1227,6 +1313,13 @@ fn import_legacy_v3_backup(
                         now,
                     ],
                 )?;
+                if let Some(raw) = raw_ics {
+                    if let Ok(parsed) = studynexus_core::calendar::parse_ics(raw) {
+                        let _ = super::timetable_repo::insert_calendar_events_for_source(
+                            &tx, &cal_id, &parsed, tz, &now,
+                        );
+                    }
+                }
                 calendar_sources_imported += 1;
             }
         }
@@ -1283,4 +1376,105 @@ fn map_to_curated_color(raw: Option<&str>) -> String {
         return CURATED_ROADMAP_COLORS[sum % CURATED_ROADMAP_COLORS.len()].to_string();
     }
     DEFAULT_ROADMAP_COLOR.to_string()
+}
+
+fn count_table(conn: &Connection, table: &str) -> Result<usize, DbError> {
+    let sql = format!("SELECT COUNT(*) FROM {table}");
+    let count: i64 = conn.query_row(&sql, [], |r| r.get(0))?;
+    Ok(count.max(0) as usize)
+}
+
+/// Computes local SQLite vs. snapshot entity counts without mutating the database.
+pub fn preview_restore_diff(
+    conn: &Connection,
+    raw_json: &str,
+    snapshot_name: Option<String>,
+    local_custom_themes: usize,
+) -> Result<RestoreDiffPreview, DbError> {
+    let local = RestoreCounts {
+        roadmaps: count_table(conn, "roadmap")?,
+        topics: count_table(conn, "topic")?,
+        sessions: count_table(conn, "session")?,
+        schedules: count_table(conn, "schedule")?,
+        one_off_tasks: count_table(conn, "one_off_task")?,
+        custom_themes: local_custom_themes,
+    };
+
+    let root: Value = serde_json::from_str(raw_json)
+        .map_err(|e| DbError::Validation(format!("invalid backup JSON: {e}")))?;
+
+    let (format, snapshot) =
+        if root.get("version").and_then(|v| v.as_str()) == Some(DESKTOP_BACKUP_VERSION) {
+            let backup: DesktopBackup = serde_json::from_value(root)
+                .map_err(|e| DbError::Validation(format!("invalid desktop backup schema: {e}")))?;
+            let topics = backup
+                .roadmaps
+                .iter()
+                .flat_map(|rm| rm.milestones.iter())
+                .map(|ms| ms.topics.len())
+                .sum();
+            let counts = RestoreCounts {
+                roadmaps: backup.roadmaps.len(),
+                topics,
+                sessions: backup.sessions.len(),
+                schedules: backup.schedules.len(),
+                one_off_tasks: backup.one_off_tasks.len(),
+                custom_themes: backup.custom_themes.as_ref().map_or(0, Vec::len),
+            };
+            ("studynexus-desktop-1.0".to_string(), counts)
+        } else if let Some(data) = root.get("data").and_then(|v| v.as_object()) {
+            let trackers_arr = data.get("trackers").and_then(|v| v.as_array());
+            let roadmaps_arr = trackers_arr.map_or(0, Vec::len);
+            let topics_count = trackers_arr
+                .map(|rms| {
+                    rms.iter()
+                        .filter_map(|t| t.get("roadmap").and_then(|r| r.as_array()))
+                        .flatten()
+                        .filter_map(|item| {
+                            item.get("topics")
+                                .or_else(|| item.get("tasks"))
+                                .and_then(|t| t.as_array())
+                        })
+                        .map(Vec::len)
+                        .sum()
+                })
+                .unwrap_or(0);
+            let sessions_count = data
+                .get("entries")
+                .and_then(|v| v.as_array())
+                .map_or(0, Vec::len);
+            let tt = data.get("timetable").and_then(|v| v.as_object());
+            let schedules_count = tt
+                .and_then(|obj| obj.get("classSchedules"))
+                .and_then(|v| v.as_array())
+                .map_or(0, Vec::len);
+            let tasks_count = tt
+                .and_then(|obj| obj.get("oneOffTasks"))
+                .and_then(|v| v.as_array())
+                .map_or(0, Vec::len);
+            let counts = RestoreCounts {
+                roadmaps: roadmaps_arr,
+                topics: topics_count,
+                sessions: sessions_count,
+                schedules: schedules_count,
+                one_off_tasks: tasks_count,
+                custom_themes: 0,
+            };
+            ("legacy-v3.0".to_string(), counts)
+        } else {
+            return Err(DbError::Validation(
+                "unrecognized backup JSON format (missing desktop version or legacy data object)"
+                    .into(),
+            ));
+        };
+
+    let warns_fewer_data = snapshot.roadmaps < local.roadmaps || snapshot.sessions < local.sessions;
+
+    Ok(RestoreDiffPreview {
+        snapshot_name,
+        format,
+        local,
+        snapshot,
+        warns_fewer_data,
+    })
 }

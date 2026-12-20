@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { api } from "../api";
 import type { TopicRecord, TopicResource } from "../types";
-import { formatError } from "../utils/format";
+import { formatError, isTauriRuntime } from "../utils/format";
 import { MarkdownMath } from "./MarkdownMath";
 
 interface TopicDrawerProps {
@@ -32,17 +32,50 @@ export function TopicDrawer({
   const timerRef = useRef<number | null>(null);
   const topicIdRef = useRef<string | null>(null);
   const resTitleInputRef = useRef<HTMLInputElement>(null);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
 
   const notesInputId = useId();
   const resTitleId = useId();
   const resUrlId = useId();
+  const notesDraftRef = useRef(notesDraft);
+  notesDraftRef.current = notesDraft;
+
+  const flushNotes = useCallback(
+    async (targetTopicId: string, value: string) => {
+      if (!dirtyRef.current) return;
+      dirtyRef.current = false;
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      setSaveState("Saving…");
+      try {
+        await api.updateTopicNotes(targetTopicId, value.trim() ? value : null);
+        setSaveState("Saved");
+        await onUpdated();
+      } catch (err) {
+        dirtyRef.current = true;
+        setSaveState("Unsaved");
+        onError(formatError(err));
+      }
+    },
+    [onError, onUpdated],
+  );
 
   useEffect(() => {
+    let focusTimeoutId: number | null = null;
     if (!topic) {
+      if (topicIdRef.current && dirtyRef.current) {
+        void flushNotes(topicIdRef.current, notesDraftRef.current);
+      }
       topicIdRef.current = null;
       return;
     }
     if (topicIdRef.current !== topic.id) {
+      if (topicIdRef.current && dirtyRef.current) {
+        void flushNotes(topicIdRef.current, notesDraftRef.current);
+      }
       topicIdRef.current = topic.id;
       dirtyRef.current = false;
       if (timerRef.current !== null) {
@@ -55,31 +88,28 @@ export function TopicDrawer({
       setResTitle("");
       setResUrl("");
       if (initialFocus === "resources") {
-        window.setTimeout(() => resTitleInputRef.current?.focus(), 40);
+        focusTimeoutId = window.setTimeout(() => resTitleInputRef.current?.focus(), 40);
       }
     }
-  }, [topic, initialFocus]);
+    return () => {
+      if (focusTimeoutId !== null) {
+        window.clearTimeout(focusTimeoutId);
+      }
+    };
+  }, [topic, initialFocus, flushNotes]);
 
-  const flushNotes = useCallback(
-    async (targetTopicId: string, value: string) => {
-      if (!dirtyRef.current) return;
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-        timerRef.current = null;
+  useEffect(() => {
+    return () => {
+      if (topicIdRef.current && dirtyRef.current) {
+        void api
+          .updateTopicNotes(
+            topicIdRef.current,
+            notesDraftRef.current.trim() ? notesDraftRef.current : null,
+          )
+          .catch(() => {});
       }
-      setSaveState("Saving…");
-      try {
-        await api.updateTopicNotes(targetTopicId, value.trim() ? value : null);
-        dirtyRef.current = false;
-        setSaveState("Saved");
-        await onUpdated();
-      } catch (err) {
-        setSaveState("Unsaved");
-        onError(formatError(err));
-      }
-    },
-    [onError, onUpdated],
-  );
+    };
+  }, []);
 
   const handleClose = useCallback(async () => {
     if (topic && dirtyRef.current) {
@@ -89,16 +119,51 @@ export function TopicDrawer({
   }, [flushNotes, notesDraft, onClose, topic]);
 
   useEffect(() => {
-    if (!topic) return;
+    if (!topic) {
+      prevFocusRef.current?.focus();
+      prevFocusRef.current = null;
+      return;
+    }
+    prevFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusTimer = window.setTimeout(() => {
+      if (initialFocus !== "resources") {
+        const first = drawerRef.current?.querySelector<HTMLElement>(
+          'button:not([disabled]), textarea:not([disabled]), input:not([disabled])',
+        );
+        first?.focus();
+      }
+    }, 0);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         void handleClose();
+        return;
+      }
+      if (e.key === "Tab" && drawerRef.current) {
+        const focusables = Array.from(
+          drawerRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleClose, topic]);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [handleClose, initialFocus, topic]);
 
   if (!topic) return null;
 
@@ -148,7 +213,11 @@ export function TopicDrawer({
   };
 
   const handleOpenResource = (url: string) => {
-    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+    if (!/^https?:\/\//i.test(url.trim())) {
+      onError("Only http:// and https:// links are allowed.");
+      return;
+    }
+    if (isTauriRuntime()) {
       void api.openExternalUrl(url).catch((err) => onError(formatError(err)));
     } else {
       window.open(url, "_blank", "noopener,noreferrer");
@@ -157,6 +226,7 @@ export function TopicDrawer({
 
   return (
     <div
+      ref={drawerRef}
       className="sn-drawer-backdrop"
       role="dialog"
       aria-modal="true"

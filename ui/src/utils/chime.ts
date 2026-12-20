@@ -1,3 +1,6 @@
+let activeCtx: AudioContext | null = null;
+let closeTimerId: number | null = null;
+
 /**
  * Plays a gentle two-tone WebAudio chime when a Focus or Pomodoro block completes.
  * Fails silently if the WebAudio API is unavailable or blocked.
@@ -9,7 +12,17 @@ export function playCompletionChime(): void {
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
 
+    if (closeTimerId !== null) {
+      window.clearTimeout(closeTimerId);
+      closeTimerId = null;
+    }
+    if (activeCtx) {
+      void activeCtx.close().catch(() => {});
+      activeCtx = null;
+    }
+
     const ctx = new AudioCtx();
+    activeCtx = ctx;
     const now = ctx.currentTime;
 
     const playTone = (freq: number, startOffset: number, duration: number) => {
@@ -29,7 +42,11 @@ export function playCompletionChime(): void {
     playTone(587.33, 0, 0.28); // D5
     playTone(880.0, 0.14, 0.42); // A5
 
-    window.setTimeout(() => {
+    closeTimerId = window.setTimeout(() => {
+      closeTimerId = null;
+      if (activeCtx === ctx) {
+        activeCtx = null;
+      }
       void ctx.close().catch(() => {});
     }, 800);
   } catch {

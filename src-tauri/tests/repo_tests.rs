@@ -4,12 +4,12 @@ use studynexus_desktop_lib::db::backup_repo::ImportMode;
 use studynexus_desktop_lib::db::models::{
     AddResourceInput, CreateMilestoneInput, CreateOneOffTaskInput, CreateRoadmapInput,
     CreateScheduleInput, CreateSubjectInput, CreateTopicInput, LogSessionInput, NextUpEntry,
-    RoadmapListFilter, SessionFilter, TimetableDayEntry, UpdateRoadmapInput, UpdateSettingsInput,
-    UpdateStreakPolicyInput,
+    RoadmapListFilter, SessionFilter, TimetableDayEntry, UpdateMilestoneInput, UpdateRoadmapInput,
+    UpdateSettingsInput, UpdateStreakPolicyInput,
 };
 use studynexus_desktop_lib::db::{
-    backup_repo, roadmap_repo, session_repo, settings_repo, timetable_repo, today_repo,
-    topic_repo, Database, DbError,
+    backup_repo, roadmap_repo, session_repo, settings_repo, timetable_repo, today_repo, topic_repo,
+    Database, DbError,
 };
 
 #[test]
@@ -33,7 +33,9 @@ fn settings_update_and_quote_resolution() {
     assert_eq!(updated.daily_goal_minutes, 90);
 
     let now: DateTime<Utc> = "2026-06-01T15:00:00Z".parse().unwrap();
-    let custom_q = settings_repo::get_daily_quote(db.conn(), now).unwrap().unwrap();
+    let custom_q = settings_repo::get_daily_quote(db.conn(), now)
+        .unwrap()
+        .unwrap();
     assert!(custom_q.is_custom);
     assert_eq!(custom_q.text, "Ship small steps daily.");
     assert_eq!(custom_q.author, "Owner");
@@ -45,7 +47,9 @@ fn settings_update_and_quote_resolution() {
     }))
     .unwrap();
     settings_repo::update_settings(db.conn(), clear_patch).unwrap();
-    let bundled_q = settings_repo::get_daily_quote(db.conn(), now).unwrap().unwrap();
+    let bundled_q = settings_repo::get_daily_quote(db.conn(), now)
+        .unwrap()
+        .unwrap();
     assert!(!bundled_q.is_custom);
     assert!(!bundled_q.text.is_empty());
 
@@ -143,9 +147,11 @@ fn roadmap_markdown_create_archive_restore_and_permanent_delete() {
     let archived = roadmap_repo::archive_roadmap(db.conn(), &detail.roadmap.id).unwrap();
     assert!(archived.archived_at.is_some());
     assert!(!archived.is_pinned);
-    assert!(roadmap_repo::list_roadmaps(db.conn(), RoadmapListFilter::Active)
-        .unwrap()
-        .is_empty());
+    assert!(
+        roadmap_repo::list_roadmaps(db.conn(), RoadmapListFilter::Active)
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         roadmap_repo::list_roadmaps(db.conn(), RoadmapListFilter::Archived)
             .unwrap()
@@ -204,8 +210,14 @@ fn topic_toggles_roll_up_milestone_status_and_promote_planned_roadmap() {
                 objective: None,
                 duration_days: Some(5),
                 topics: vec![
-                    CreateTopicInput { title: "BFS".into(), done: false },
-                    CreateTopicInput { title: "DFS".into(), done: false },
+                    CreateTopicInput {
+                        title: "BFS".into(),
+                        done: false,
+                    },
+                    CreateTopicInput {
+                        title: "DFS".into(),
+                        done: false,
+                    },
                 ],
             }],
             markdown: None,
@@ -249,7 +261,13 @@ fn topic_toggles_roll_up_milestone_status_and_promote_planned_roadmap() {
         &[t3.id.clone(), t1.clone(), t2.clone()],
     )
     .unwrap();
-    assert_eq!(reordered.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), vec!["Dijkstra", "BFS", "DFS"]);
+    assert_eq!(
+        reordered
+            .iter()
+            .map(|t| t.title.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Dijkstra", "BFS", "DFS"]
+    );
 
     topic_repo::delete_topic(db.conn_mut(), &t3.id).unwrap();
     assert_eq!(
@@ -301,7 +319,10 @@ fn milestone_reordering_resources_and_roadmap_updates() {
     let reversed = roadmap_repo::reorder_milestones(
         db.conn_mut(),
         &detail.roadmap.id,
-        &[detail.milestones[1].id.clone(), detail.milestones[0].id.clone()],
+        &[
+            detail.milestones[1].id.clone(),
+            detail.milestones[0].id.clone(),
+        ],
     )
     .unwrap();
     assert_eq!(reversed[0].title, "Eigenvalues");
@@ -339,7 +360,10 @@ fn milestone_reordering_resources_and_roadmap_updates() {
     )
     .unwrap();
     assert!(updated.roadmap.is_pinned);
-    assert_eq!(updated.roadmap.scratchpad.as_deref(), Some("Review basis changes"));
+    assert_eq!(
+        updated.roadmap.scratchpad.as_deref(),
+        Some("Review basis changes")
+    );
 }
 
 #[test]
@@ -389,7 +413,8 @@ fn session_logging_consumes_freezes_and_deletion_refunds_orphaned_freeze() {
     .unwrap();
     assert_eq!(s2.local_date, "2026-01-03");
 
-    let stats = session_repo::get_stats(db.conn(), "2026-01-03T20:00:00Z".parse().unwrap()).unwrap();
+    let stats =
+        session_repo::get_stats(db.conn(), "2026-01-03T20:00:00Z".parse().unwrap()).unwrap();
     assert_eq!(stats.total_minutes, 75);
     // Under 0006_streak_policy, 0 banked freezes exist on day 1, so gap of 2 resets streak to 1.
     assert_eq!(stats.active_streak, 1);
@@ -444,8 +469,14 @@ fn today_overview_computes_timezone_week_strip_and_merged_next_up() {
                 objective: None,
                 duration_days: None,
                 topics: vec![
-                    CreateTopicInput { title: "Fork and exec".into(), done: false },
-                    CreateTopicInput { title: "Signals".into(), done: false },
+                    CreateTopicInput {
+                        title: "Fork and exec".into(),
+                        done: false,
+                    },
+                    CreateTopicInput {
+                        title: "Signals".into(),
+                        done: false,
+                    },
                 ],
             }],
             markdown: None,
@@ -502,14 +533,20 @@ fn today_overview_computes_timezone_week_strip_and_merged_next_up() {
     assert_eq!(overview.week_total_minutes, 45);
 
     assert_eq!(overview.next_up.len(), 3);
-    assert!(matches!(&overview.next_up[0], NextUpEntry::Schedule(s) if s.title == "OS Lab" && !s.done));
-    assert!(matches!(&overview.next_up[1], NextUpEntry::OneOff(o) if o.title == "Read paper" && !o.done));
+    assert!(
+        matches!(&overview.next_up[0], NextUpEntry::Schedule(s) if s.title == "OS Lab" && !s.done)
+    );
+    assert!(
+        matches!(&overview.next_up[1], NextUpEntry::OneOff(o) if o.title == "Read paper" && !o.done)
+    );
     assert!(matches!(&overview.next_up[2], NextUpEntry::Topic(t) if t.title == "Fork and exec"));
 
     // Toggle both one-off task and schedule completion.
     let done_task = today_repo::toggle_one_off_task(db.conn(), &task.id, true).unwrap();
     assert!(done_task.done);
-    assert!(today_repo::toggle_schedule_completion(db.conn(), "sched-sat", "2026-12-05", true).unwrap());
+    assert!(
+        today_repo::toggle_schedule_completion(db.conn(), "sched-sat", "2026-12-05", true).unwrap()
+    );
 
     let after = today_repo::get_today_overview(db.conn(), now).unwrap();
     assert!(matches!(&after.next_up[0], NextUpEntry::Schedule(s) if s.done));
@@ -900,7 +937,10 @@ END:VCALENDAR\r\n";
         })
         .collect();
 
-    assert_eq!(class_titles, vec!["Parallel Computing CSC 410", "Afternoon Lab"]);
+    assert_eq!(
+        class_titles,
+        vec!["Parallel Computing CSC 410", "Afternoon Lab"]
+    );
 }
 
 #[test]
@@ -990,4 +1030,145 @@ fn streak_policy_history_earns_freezes_and_prevents_retroactive_breakage() {
     let stats_still_7 =
         session_repo::get_stats(db.conn(), "2026-01-13T18:00:00Z".parse().unwrap()).unwrap();
     assert_eq!(stats_still_7.longest_streak, 7);
+}
+
+#[test]
+fn milestone_crud_syncs_roadmap_target_days() {
+    let mut db = Database::open_in_memory().unwrap();
+    let created = roadmap_repo::create_roadmap(
+        db.conn_mut(),
+        CreateRoadmapInput {
+            subject_id: None,
+            name: "Target Days Sync".into(),
+            description: None,
+            color: None,
+            icon: None,
+            status: None,
+            target_days: Some(40),
+            default_timer_style: None,
+            scratchpad: None,
+            is_pinned: false,
+            milestones: vec![CreateMilestoneInput {
+                day_number: Some(1),
+                title: "Phase 1".into(),
+                objective: None,
+                duration_days: Some(40),
+                topics: vec![],
+            }],
+            markdown: None,
+        },
+    )
+    .unwrap();
+    let roadmap_id = created.roadmap.id;
+    assert_eq!(created.roadmap.target_days, 40);
+
+    // 1. Adding a 2-day milestone updates target_days -> 42.
+    let ms2 = roadmap_repo::add_milestone(
+        db.conn_mut(),
+        &roadmap_id,
+        CreateMilestoneInput {
+            day_number: None,
+            title: "Phase 2".into(),
+            objective: None,
+            duration_days: Some(2),
+            topics: vec![],
+        },
+    )
+    .unwrap();
+    let detail_after_add = roadmap_repo::get_roadmap(db.conn(), &roadmap_id).unwrap();
+    assert_eq!(detail_after_add.roadmap.target_days, 42);
+
+    // 2. Updating ms2 duration_days 2 -> 5 updates target_days -> 45.
+    roadmap_repo::update_milestone(
+        db.conn(),
+        &ms2.id,
+        UpdateMilestoneInput {
+            day_number: None,
+            title: None,
+            objective: None,
+            status: None,
+            duration_days: Some(5),
+        },
+    )
+    .unwrap();
+    let detail_after_update = roadmap_repo::get_roadmap(db.conn(), &roadmap_id).unwrap();
+    assert_eq!(detail_after_update.roadmap.target_days, 45);
+
+    // 3. Deleting ms2 updates target_days back to 40.
+    roadmap_repo::delete_milestone(db.conn(), &ms2.id).unwrap();
+    let detail_after_delete = roadmap_repo::get_roadmap(db.conn(), &roadmap_id).unwrap();
+    assert_eq!(detail_after_delete.roadmap.target_days, 40);
+
+    // 4. Deleting the LAST milestone must succeed cleanly without violating target_days > 0.
+    let last_ms_id = detail_after_delete.milestones[0].id.clone();
+    roadmap_repo::delete_milestone(db.conn(), &last_ms_id).unwrap();
+    let detail_after_last = roadmap_repo::get_roadmap(db.conn(), &roadmap_id).unwrap();
+    assert!(detail_after_last.milestones.is_empty());
+    assert!(detail_after_last.roadmap.target_days >= 1);
+}
+
+#[test]
+fn markdown_create_syncs_target_days_overdue_tasks_move_and_same_day_policy_tighten() {
+    let mut db = Database::open_in_memory().unwrap();
+
+    // M10: Markdown import with 2 milestones (3d + 4d = 7d) syncs target_days automatically.
+    let md = "| Day | Milestone | Objective | Topics | Duration |\n| --- | --- | --- | --- | --- |\n| 1 | Intro | Basics | [ ] Setup | 3 |\n| 2 | Core | Practice | [ ] Build | 4 |";
+    let created = roadmap_repo::create_roadmap(
+        db.conn_mut(),
+        CreateRoadmapInput {
+            subject_id: None,
+            name: "MD Sync".into(),
+            description: None,
+            color: None,
+            icon: None,
+            status: None,
+            target_days: Some(90),
+            default_timer_style: None,
+            scratchpad: None,
+            is_pinned: false,
+            milestones: vec![],
+            markdown: Some(md.into()),
+        },
+    )
+    .unwrap();
+    assert_eq!(created.roadmap.target_days, 7);
+
+    // M16: move_unfinished_tasks_to_tomorrow moves overdue tasks (date < today) as well as today's.
+    let jan10: DateTime<Utc> = "2026-01-10T15:00:00Z".parse().unwrap();
+    today_repo::create_one_off_task(
+        db.conn(),
+        CreateOneOffTaskInput {
+            title: "Overdue task".into(),
+            date: Some("2026-01-08".into()),
+            time: None,
+        },
+        jan10,
+    )
+    .unwrap();
+    let moved = today_repo::move_unfinished_tasks_to_tomorrow(db.conn(), jan10).unwrap();
+    assert_eq!(moved, 1);
+
+    // M16: Loosening then tightening on the same day removes the stale future policy row.
+    settings_repo::update_streak_policy(
+        db.conn(),
+        UpdateStreakPolicyInput {
+            streak_mode: Some("flexible".into()),
+            min_daily_minutes: Some(10),
+            ..Default::default()
+        },
+        jan10,
+    )
+    .unwrap();
+    let tightened = settings_repo::update_streak_policy(
+        db.conn(),
+        UpdateStreakPolicyInput {
+            streak_mode: Some("strict".into()),
+            min_daily_minutes: Some(30),
+            ..Default::default()
+        },
+        jan10,
+    )
+    .unwrap();
+    assert!(tightened.pending_policy.is_none());
+    assert_eq!(tightened.streak_mode, "strict");
 }

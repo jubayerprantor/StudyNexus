@@ -93,10 +93,7 @@ END:VCALENDAR
 
 #[test]
 fn rejects_invalid_ics_and_skips_cancelled_events() {
-    assert_eq!(
-        parse_ics("not a calendar"),
-        Err(CalendarError::InvalidIcs)
-    );
+    assert_eq!(parse_ics("not a calendar"), Err(CalendarError::InvalidIcs));
 
     let ics = "\
 BEGIN:VCALENDAR
@@ -112,4 +109,39 @@ END:VCALENDAR
     let d = NaiveDate::from_ymd_opt(2026, 12, 5).unwrap();
     let events = expand_ics_for_range(ics, d, d, chrono_tz::UTC).unwrap();
     assert!(events.is_empty());
+}
+
+#[test]
+fn extreme_rrule_interval_and_huge_duration_do_not_panic() {
+    // 1. Huge INTERVAL + BYMONTH/BYMONTHDAY bounded cleanly to query range.
+    let ics_huge_interval = "\
+BEGIN:VCALENDAR
+BEGIN:VEVENT
+UID:huge-interval
+SUMMARY:Bounded RRULE
+DTSTART:20200101T090000Z
+DTEND:20200101T100000Z
+RRULE:FREQ=YEARLY;INTERVAL=999999999;BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12
+END:VEVENT
+END:VCALENDAR
+";
+    let d = NaiveDate::from_ymd_opt(2026, 12, 5).unwrap();
+    let res = expand_ics_for_range(ics_huge_interval, d, d, chrono_tz::UTC).unwrap();
+    assert!(res.is_empty());
+
+    // 2. Huge DURATION returns InvalidDateTime instead of overflowing/panicking.
+    let ics_huge_duration = "\
+BEGIN:VCALENDAR
+BEGIN:VEVENT
+UID:huge-dur
+SUMMARY:Huge Duration
+DTSTART:20261205T090000Z
+DURATION:P99999999999999W
+END:VEVENT
+END:VCALENDAR
+";
+    assert!(matches!(
+        expand_ics_for_range(ics_huge_duration, d, d, chrono_tz::UTC),
+        Err(CalendarError::InvalidDateTime(_))
+    ));
 }

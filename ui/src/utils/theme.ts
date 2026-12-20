@@ -75,15 +75,53 @@ export function resolveThemeState(
   return { id: "dark", base: "dark" };
 }
 
+const ALLOWED_THEME_COLOR_TOKENS = new Set([
+  "--topbar-bg",
+  "--canvas-bg",
+  "--sidebar-bg",
+  "--sidebar-active",
+  "--surface",
+  "--surface-hover",
+  "--border-subtle",
+  "--border-strong",
+  "--text-primary",
+  "--text-secondary",
+  "--text-muted",
+  "--accent",
+  "--swatch-1",
+  "--swatch-2",
+  "--swatch-3",
+  "--swatch-4",
+  "--swatch-5",
+  "--swatch-6",
+  "--swatch-7",
+  "--swatch-8",
+]);
+
+function isSafeCssColor(value: string): boolean {
+  const v = value.trim();
+  if (!v || v.length > 64) return false;
+  if (/[;{}<>]|url\(|var\(|expression\(/i.test(v)) return false;
+  return (
+    /^#[0-9a-fA-F]{3,8}$/.test(v) ||
+    /^rgba?\(\s*[0-9.%\s,/]+\)$/i.test(v) ||
+    /^hsla?\(\s*[0-9.%\s,/+-]+(?:deg|rad|grad|turn)?[0-9.%\s,/]*\)$/i.test(v)
+  );
+}
+
 export function applyThemeToDocument(state: ActiveThemeState): void {
   const root = document.documentElement;
   for (const key of MANAGED_VARS) {
     root.style.removeProperty(key);
   }
   root.dataset.theme = state.base === "light" ? "light" : "dark";
+  root.style.colorScheme = state.base === "light" ? "light" : "dark";
 
   if (state.colors) {
     for (const [token, value] of Object.entries(state.colors)) {
+      if (!ALLOWED_THEME_COLOR_TOKENS.has(token) || typeof value !== "string" || !isSafeCssColor(value)) {
+        continue;
+      }
       root.style.setProperty(token, value);
       switch (token) {
         case "--canvas-bg":

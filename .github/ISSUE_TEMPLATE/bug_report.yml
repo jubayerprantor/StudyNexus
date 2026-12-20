@@ -25,7 +25,7 @@ body:
     id: version
     attributes:
       label: StudyNexus Version
-      placeholder: e.g. v0.1.0-beta.5
+      placeholder: e.g. v0.1.0-rc.1
     validations:
       required: true
   - type: dropdown
@@ -44,4 +44,4 @@ body:
     id: logs
     attributes:
       label: Logs / Crash Report (optional)
-      description: You can copy sanitized crash logs from Settings → Data → Diagnostics & crash logs.
+      description: You can copy sanitized crash logs from Settings → Desktop → Widget & diagnostics.

@@ -49,8 +49,8 @@ impl From<String> for CommandError {
 }
 
 /// Builds the Tauri invoke handler for both the desktop app and the IPC test harness.
-pub fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static
-{
+pub fn invoke_handler<R: tauri::Runtime>(
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         settings::get_settings,
         settings::update_settings,
@@ -114,6 +114,8 @@ pub fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> 
         desktop::set_float_expanded,
         desktop::is_float_window_open,
         desktop::open_external_url,
+        desktop::set_display_awake,
+        desktop::test_notification,
         today::get_today_overview,
         today::create_one_off_task,
         today::update_one_off_task,
@@ -149,6 +151,13 @@ pub fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> 
         backup::restore_latest_local_backup,
         backup::connect_google_drive,
         backup::disconnect_google_drive,
+        backup::list_gdrive_snapshots,
+        backup::preview_gdrive_snapshot_diff,
+        backup::preview_local_backup_diff,
+        backup::restore_gdrive_snapshot,
         backup::restore_latest_gdrive_backup,
+        backup::undo_last_replace,
+        backup::clear_all_local_data,
+        backup::export_diagnostic_logs,
     ]
 }

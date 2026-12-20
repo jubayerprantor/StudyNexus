@@ -48,6 +48,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "0006_streak_policy",
         sql: include_str!("../../migrations/0006_streak_policy.sql"),
     },
+    Migration {
+        version: 7,
+        name: "0007_indexes",
+        sql: include_str!("../../migrations/0007_indexes.sql"),
+    },
 ];
 
 /// Returns the current `PRAGMA user_version` of `conn`.
@@ -67,10 +72,13 @@ pub fn run_migrations(
     migrations: &[Migration],
 ) -> Result<Option<PathBuf>, DbError> {
     let current = current_user_version(conn)?;
-    let pending: Vec<&Migration> = migrations
-        .iter()
-        .filter(|m| m.version > current)
-        .collect();
+    let max_known = migrations.iter().map(|m| m.version).max().unwrap_or(0);
+    if current > max_known {
+        return Err(DbError::Validation(format!(
+            "Database schema version v{current} is newer than this version of StudyNexus supports (max v{max_known}). Please upgrade StudyNexus instead of downgrading."
+        )));
+    }
+    let pending: Vec<&Migration> = migrations.iter().filter(|m| m.version > current).collect();
 
     if pending.is_empty() {
         return Ok(None);
@@ -108,7 +116,15 @@ fn backup_database_file(
 ) -> Result<PathBuf, DbError> {
     fs::create_dir_all(backup_dir)?;
     // Flush WAL frames into the main DB file so a plain file copy is complete.
-    let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+    let (busy, _log_frames, _checkpointed): (i64, i64, i64) =
+        conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
+    if busy != 0 {
+        return Err(DbError::Validation(
+            "Database is busy; could not flush WAL checkpoint before pre-migration backup.".into(),
+        ));
+    }
 
     let stamp = Utc::now().format("%Y%m%dT%H%M%S%.3fZ");
     let filename = format!("pre_migration_v{from_version}_to_v{to_version}_{stamp}.db");

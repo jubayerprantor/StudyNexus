@@ -31,9 +31,18 @@ function stripLegacyFonts(): Plugin {
 export default defineConfig({
   plugins: [stripLegacyFonts(), react(), tailwindcss()],
   define: {
-    __APP_VERSION__: JSON.stringify(tauriConf.version ?? "0.1.0-beta.5"),
+    __APP_VERSION__: JSON.stringify(tauriConf.version ?? "0.1.0-rc.1"),
   },
   clearScreen: false,
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          katex: ["katex"],
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     strictPort: true,

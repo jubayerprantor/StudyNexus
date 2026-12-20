@@ -1,5 +1,5 @@
 import katex from "katex";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, memo, type ReactNode, useMemo } from "react";
 import { api } from "../api";
 
 interface MarkdownMathProps {
@@ -8,6 +8,7 @@ interface MarkdownMathProps {
 }
 
 function openLink(url: string) {
+  if (!/^https?:\/\//i.test(url.trim())) return;
   if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
     void api.openExternalUrl(url).catch(() => {});
   } else {
@@ -30,6 +31,9 @@ function renderKatexHtml(tex: string, displayMode: boolean): string {
       displayMode,
       throwOnError: false,
       strict: "ignore",
+      trust: false,
+      maxExpand: 500,
+      maxSize: 100,
     });
   } catch {
     return escapeHtml(tex);
@@ -126,11 +130,15 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
   return nodes;
 }
 
-export function MarkdownMath({ content, className }: MarkdownMathProps) {
-  const lines = content.replace(/\r\n/g, "\n").split("\n");
-  const blocks: ReactNode[] = [];
-  let i = 0;
-  let blockKey = 0;
+export const MarkdownMath = memo(function MarkdownMath({
+  content,
+  className,
+}: MarkdownMathProps) {
+  const blocks = useMemo(() => {
+    const lines = content.replace(/\r\n/g, "\n").split("\n");
+    const blocks: ReactNode[] = [];
+    let i = 0;
+    let blockKey = 0;
 
   while (i < lines.length) {
     const line = lines[i];
@@ -287,5 +295,8 @@ export function MarkdownMath({ content, className }: MarkdownMathProps) {
     );
   }
 
+    return blocks;
+  }, [content]);
+
   return <div className={`sn-md-body ${className ?? ""}`}>{blocks}</div>;
-}
+});

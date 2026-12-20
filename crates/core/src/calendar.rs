@@ -94,7 +94,9 @@ struct RRule {
 /// Parses raw `.ics` text into base `VEVENT` definitions.
 pub fn parse_ics(raw: &str) -> Result<Vec<ParsedIcsEvent>, CalendarError> {
     let lines = unfold_ics_lines(raw);
-    if !lines.iter().any(|l| l.eq_ignore_ascii_case("BEGIN:VCALENDAR") || l.eq_ignore_ascii_case("BEGIN:VEVENT")) {
+    if !lines.iter().any(|l| {
+        l.eq_ignore_ascii_case("BEGIN:VCALENDAR") || l.eq_ignore_ascii_case("BEGIN:VEVENT")
+    }) {
         return Err(CalendarError::InvalidIcs);
     }
 
@@ -373,8 +375,19 @@ fn expand_single_event(
 
     let mut occ_idx: usize = 0;
 
+    let max_date = {
+        let win_end_local =
+            window_end_utc.with_timezone(&event_tz).date_naive() + Duration::days(1);
+        match until_utc {
+            Some(u) => {
+                win_end_local.min(u.with_timezone(&event_tz).date_naive() + Duration::days(1))
+            }
+            None => win_end_local,
+        }
+    };
+
     for (emitted_count, candidate_date) in
-        (0_u32..).zip(generate_rrule_dates(anchor_local.date(), &rrule))
+        (0_u32..).zip(generate_rrule_dates(anchor_local.date(), &rrule, max_date))
     {
         let candidate_local = candidate_date.and_time(anchor_local.time());
         let occ_start_utc = resolve_naive_in_tz(candidate_local, event_tz);
@@ -435,10 +448,7 @@ fn expand_all_day_event(
                 .date_naive();
             (end_d - start_date).num_days().max(1)
         }
-        None => ev
-            .duration
-            .map(|d| d.num_days().max(1))
-            .unwrap_or(1),
+        None => ev.duration.map(|d| d.num_days().max(1)).unwrap_or(1),
     };
 
     let ex_dates: HashSet<NaiveDate> = ev
@@ -452,31 +462,32 @@ fn expand_all_day_event(
         })
         .collect();
 
-    let push_all_day = |occ_start: NaiveDate, occ_idx: usize, out: &mut Vec<ExpandedCalendarEvent>| {
-        let occ_end_excl = occ_start + Duration::days(span_days);
-        if occ_start <= range_end && occ_end_excl > range_start {
-            let start_utc = resolve_local_midnight_utc(occ_start, user_tz);
-            let end_utc = resolve_local_midnight_utc(occ_end_excl, user_tz);
-            out.push(ExpandedCalendarEvent {
-                id: if ev.rrule.is_some() {
-                    format!("{}-{occ_idx}", ev.uid)
-                } else {
-                    ev.uid.clone()
-                },
-                uid: ev.uid.clone(),
-                title: ev.title.clone(),
-                description: ev.description.clone(),
-                location: ev.location.clone(),
-                is_all_day: true,
-                local_date: occ_start.format("%Y-%m-%d").to_string(),
-                start_time: "00:00".to_string(),
-                end_time: "23:59".to_string(),
-                start_at: start_utc.to_rfc3339(),
-                end_at: end_utc.to_rfc3339(),
-                recurrence: ev.rrule.clone(),
-            });
-        }
-    };
+    let push_all_day =
+        |occ_start: NaiveDate, occ_idx: usize, out: &mut Vec<ExpandedCalendarEvent>| {
+            let occ_end_excl = occ_start + Duration::days(span_days);
+            if occ_start <= range_end && occ_end_excl > range_start {
+                let start_utc = resolve_local_midnight_utc(occ_start, user_tz);
+                let end_utc = resolve_local_midnight_utc(occ_end_excl, user_tz);
+                out.push(ExpandedCalendarEvent {
+                    id: if ev.rrule.is_some() {
+                        format!("{}-{occ_idx}", ev.uid)
+                    } else {
+                        ev.uid.clone()
+                    },
+                    uid: ev.uid.clone(),
+                    title: ev.title.clone(),
+                    description: ev.description.clone(),
+                    location: ev.location.clone(),
+                    is_all_day: true,
+                    local_date: occ_start.format("%Y-%m-%d").to_string(),
+                    start_time: "00:00".to_string(),
+                    end_time: "23:59".to_string(),
+                    start_at: start_utc.to_rfc3339(),
+                    end_at: end_utc.to_rfc3339(),
+                    recurrence: ev.rrule.clone(),
+                });
+            }
+        };
 
     let Some(ref rrule_raw) = ev.rrule else {
         push_all_day(start_date, 0, out);
@@ -491,8 +502,15 @@ fn expand_all_day_event(
             .date_naive(),
     });
 
+    let max_date = match until_date {
+        Some(u) => range_end.min(u),
+        None => range_end,
+    };
+
     let mut occ_idx: usize = 0;
-    for (emitted_count, candidate_date) in (0_u32..).zip(generate_rrule_dates(start_date, &rrule)) {
+    for (emitted_count, candidate_date) in
+        (0_u32..).zip(generate_rrule_dates(start_date, &rrule, max_date))
+    {
         if let Some(until) = until_date {
             if candidate_date > until {
                 break;
@@ -598,18 +616,27 @@ fn resolve_naive_in_tz(ndt: NaiveDateTime, tz: Tz) -> DateTime<Utc> {
     }
 }
 
-fn generate_rrule_dates(start: NaiveDate, rule: &RRule) -> Vec<NaiveDate> {
+fn generate_rrule_dates(start: NaiveDate, rule: &RRule, max_date: NaiveDate) -> Vec<NaiveDate> {
+    if start > max_date {
+        return Vec::new();
+    }
     let mut dates = Vec::new();
-    let step = i64::from(rule.interval.max(1));
+    let step = i64::from(rule.interval.clamp(1, 10_000));
 
     match rule.freq {
         Freq::Daily => {
             let mut cur = start;
             for _ in 0..MAX_RRULE_ITERATIONS {
+                if cur > max_date || dates.len() >= MAX_RRULE_ITERATIONS {
+                    break;
+                }
                 if matches_by_filters(cur, rule) {
                     dates.push(cur);
                 }
-                cur += Duration::days(step);
+                cur = match cur.checked_add_signed(Duration::days(step)) {
+                    Some(next) => next,
+                    None => break,
+                };
                 if let Some(count) = rule.count {
                     if dates.len() >= count as usize {
                         break;
@@ -621,19 +648,33 @@ fn generate_rrule_dates(start: NaiveDate, rule: &RRule) -> Vec<NaiveDate> {
             let target_days: Vec<Weekday> = if rule.by_day.is_empty() {
                 vec![start.weekday()]
             } else {
-                rule.by_day.iter().map(|(_, wd)| *wd).collect()
+                rule.by_day.iter().take(14).map(|(_, wd)| *wd).collect()
             };
             let start_sun_offset = i64::from(start.weekday().num_days_from_sunday());
-            let mut week_sun = start - Duration::days(start_sun_offset);
+            let mut week_sun = match start.checked_sub_signed(Duration::days(start_sun_offset)) {
+                Some(d) => d,
+                None => return dates,
+            };
 
             for _ in 0..MAX_RRULE_ITERATIONS {
+                if week_sun > max_date || dates.len() >= MAX_RRULE_ITERATIONS {
+                    break;
+                }
                 for offset in 0..7_i64 {
-                    let d = week_sun + Duration::days(offset);
+                    let Some(d) = week_sun.checked_add_signed(Duration::days(offset)) else {
+                        return dates;
+                    };
                     if d < start {
                         continue;
                     }
+                    if d > max_date {
+                        return dates;
+                    }
                     if target_days.contains(&d.weekday()) && matches_by_month(d, rule) {
                         dates.push(d);
+                        if dates.len() >= MAX_RRULE_ITERATIONS {
+                            return dates;
+                        }
                         if let Some(count) = rule.count {
                             if dates.len() >= count as usize {
                                 return dates;
@@ -641,7 +682,10 @@ fn generate_rrule_dates(start: NaiveDate, rule: &RRule) -> Vec<NaiveDate> {
                         }
                     }
                 }
-                week_sun += Duration::weeks(step);
+                week_sun = match week_sun.checked_add_signed(Duration::weeks(step)) {
+                    Some(next) => next,
+                    None => break,
+                };
             }
         }
         Freq::Monthly => {
@@ -649,10 +693,22 @@ fn generate_rrule_dates(start: NaiveDate, rule: &RRule) -> Vec<NaiveDate> {
             let mut month = start.month();
 
             for _ in 0..MAX_RRULE_ITERATIONS {
+                let Some(first_of_month) = NaiveDate::from_ymd_opt(year, month, 1) else {
+                    break;
+                };
+                if first_of_month > max_date || dates.len() >= MAX_RRULE_ITERATIONS {
+                    break;
+                }
                 let candidates = monthly_candidates(year, month, start.day(), rule);
                 for d in candidates {
+                    if d > max_date {
+                        return dates;
+                    }
                     if d >= start && matches_by_month(d, rule) {
                         dates.push(d);
+                        if dates.len() >= MAX_RRULE_ITERATIONS {
+                            return dates;
+                        }
                         if let Some(count) = rule.count {
                             if dates.len() >= count as usize {
                                 return dates;
@@ -660,23 +716,43 @@ fn generate_rrule_dates(start: NaiveDate, rule: &RRule) -> Vec<NaiveDate> {
                         }
                     }
                 }
-                let total_months = (year * 12 + (month as i32 - 1)) + step as i32;
+                let Some(ym) = year
+                    .checked_mul(12)
+                    .and_then(|y| y.checked_add(month as i32 - 1))
+                else {
+                    break;
+                };
+                let Some(total_months) = ym.checked_add(step as i32) else {
+                    break;
+                };
                 year = total_months.div_euclid(12);
                 month = (total_months.rem_euclid(12) + 1) as u32;
             }
         }
         Freq::Yearly => {
             let mut year = start.year();
+            let months: Vec<u32> = if rule.by_month.is_empty() {
+                vec![start.month()]
+            } else {
+                rule.by_month.iter().copied().take(12).collect()
+            };
             for _ in 0..MAX_RRULE_ITERATIONS {
-                let months = if rule.by_month.is_empty() {
-                    vec![start.month()]
-                } else {
-                    rule.by_month.clone()
+                let Some(first_of_year) = NaiveDate::from_ymd_opt(year, 1, 1) else {
+                    break;
                 };
-                for m in months {
+                if first_of_year > max_date || dates.len() >= MAX_RRULE_ITERATIONS {
+                    break;
+                }
+                for &m in &months {
                     for d in monthly_candidates(year, m, start.day(), rule) {
+                        if d > max_date {
+                            return dates;
+                        }
                         if d >= start {
                             dates.push(d);
+                            if dates.len() >= MAX_RRULE_ITERATIONS {
+                                return dates;
+                            }
                             if let Some(count) = rule.count {
                                 if dates.len() >= count as usize {
                                     return dates;
@@ -685,7 +761,10 @@ fn generate_rrule_dates(start: NaiveDate, rule: &RRule) -> Vec<NaiveDate> {
                         }
                     }
                 }
-                year += step as i32;
+                year = match year.checked_add(step as i32) {
+                    Some(next) => next,
+                    None => break,
+                };
             }
         }
     }
@@ -694,10 +773,9 @@ fn generate_rrule_dates(start: NaiveDate, rule: &RRule) -> Vec<NaiveDate> {
 }
 
 fn matches_by_filters(date: NaiveDate, rule: &RRule) -> bool {
-    let day_ok = rule.by_day.is_empty()
-        || rule.by_day.iter().any(|(_, wd)| *wd == date.weekday());
-    let month_day_ok = rule.by_month_day.is_empty()
-        || rule.by_month_day.iter().any(|&d| d == date.day() as i32);
+    let day_ok = rule.by_day.is_empty() || rule.by_day.iter().any(|(_, wd)| *wd == date.weekday());
+    let month_day_ok =
+        rule.by_month_day.is_empty() || rule.by_month_day.iter().any(|&d| d == date.day() as i32);
     day_ok && month_day_ok && matches_by_month(date, rule)
 }
 
@@ -756,12 +834,17 @@ fn monthly_candidates(year: i32, month: u32, default_day: u32, rule: &RRule) -> 
 
 fn days_in_ym(year: i32, month: u32) -> u32 {
     let (next_y, next_m) = if month == 12 {
-        (year + 1, 1)
+        match year.checked_add(1) {
+            Some(y) => (y, 1),
+            None => return 31,
+        }
     } else {
         (year, month + 1)
     };
-    let first_of_next = NaiveDate::from_ymd_opt(next_y, next_m, 1).expect("valid next month");
-    (first_of_next - Duration::days(1)).day()
+    NaiveDate::from_ymd_opt(next_y, next_m, 1)
+        .and_then(|d| d.pred_opt())
+        .map(|d| d.day())
+        .unwrap_or(0)
 }
 
 fn parse_rrule(raw: &str) -> Result<RRule, CalendarError> {
@@ -891,16 +974,13 @@ fn parse_ics_datetime(raw: &str, params: &[(&str, &str)]) -> Result<IcsDateTime,
     if let Some(stripped) = val.strip_suffix('Z') {
         let ndt = NaiveDateTime::parse_from_str(stripped, "%Y%m%dT%H%M%S")
             .map_err(|_| CalendarError::InvalidDateTime(val.to_string()))?;
-        return Ok(IcsDateTime::Utc(DateTime::<Utc>::from_naive_utc_and_offset(
-            ndt, Utc,
-        )));
+        return Ok(IcsDateTime::Utc(
+            DateTime::<Utc>::from_naive_utc_and_offset(ndt, Utc),
+        ));
     }
 
     let ndt = NaiveDateTime::parse_from_str(val, "%Y%m%dT%H%M%S")
-        .or_else(|_| {
-            NaiveDate::parse_from_str(val, "%Y%m%d")
-                .map(|d| d.and_time(NaiveTime::MIN))
-        })
+        .or_else(|_| NaiveDate::parse_from_str(val, "%Y%m%d").map(|d| d.and_time(NaiveTime::MIN)))
         .map_err(|_| CalendarError::InvalidDateTime(val.to_string()))?;
 
     if let Some((_, tz_raw)) = params.iter().find(|(k, _)| k.eq_ignore_ascii_case("TZID")) {
@@ -956,17 +1036,32 @@ fn parse_ics_duration(raw: &str) -> Result<Duration, CalendarError> {
             .parse::<i64>()
             .map_err(|_| CalendarError::InvalidDateTime(raw.to_string()))?;
         num_buf.clear();
-        match (in_time, ch) {
-            (false, 'W') => total_secs += n * 7 * 86_400,
-            (false, 'D') => total_secs += n * 86_400,
-            (true, 'H') => total_secs += n * 3_600,
-            (true, 'M') => total_secs += n * 60,
-            (true, 'S') => total_secs += n,
+        let unit_secs = match (in_time, ch) {
+            (false, 'W') => n.checked_mul(7 * 86_400),
+            (false, 'D') => n.checked_mul(86_400),
+            (true, 'H') => n.checked_mul(3_600),
+            (true, 'M') => n.checked_mul(60),
+            (true, 'S') => Some(n),
             _ => return Err(CalendarError::InvalidDateTime(raw.to_string())),
         }
+        .ok_or_else(|| CalendarError::InvalidDateTime(raw.to_string()))?;
+        total_secs = total_secs
+            .checked_add(unit_secs)
+            .ok_or_else(|| CalendarError::InvalidDateTime(raw.to_string()))?;
     }
 
-    Ok(Duration::seconds(total_secs * sign))
+    if !num_buf.is_empty() {
+        return Err(CalendarError::InvalidDateTime(raw.to_string()));
+    }
+    let signed_secs = total_secs
+        .checked_mul(sign)
+        .ok_or_else(|| CalendarError::InvalidDateTime(raw.to_string()))?;
+    // Cap duration to +-100 years to prevent chrono::DateTime arithmetic overflow.
+    const MAX_DURATION_SECS: i64 = 100 * 366 * 86_400;
+    if signed_secs.abs() > MAX_DURATION_SECS {
+        return Err(CalendarError::InvalidDateTime(raw.to_string()));
+    }
+    Ok(Duration::seconds(signed_secs))
 }
 
 fn unfold_ics_lines(raw: &str) -> Vec<String> {

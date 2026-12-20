@@ -1,4 +1,4 @@
-import { useId, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { api } from "../api";
 import {
   CURATED_SWATCHES,
@@ -15,7 +15,13 @@ import {
   type TodayOverview,
 } from "../types";
 import { useDelayedDelete } from "../utils/delayedDelete";
-import { formatClock, formatError } from "../utils/format";
+import {
+  formatClock,
+  formatClockTime,
+  formatError,
+  getCurrentHhMmInTz,
+} from "../utils/format";
+import { SmartTimeInput } from "../components/SmartTimeInput";
 
 const MODE_OPTIONS: { id: TimerMode; label: string }[] = [
   { id: "focus", label: "Focus" },
@@ -134,8 +140,43 @@ export function TodayScreen({
     : undefined;
 
   const incrementMins = settings?.timerIncrementMins ?? 10;
+  const timeFormat = settings?.timeFormat ?? "12h";
+  const [nowHhMm, setNowHhMm] = useState(() =>
+    getCurrentHhMmInTz(settings?.timezone ?? "UTC"),
+  );
   const displayName = settings?.nickname?.trim() || settings?.name?.trim() || "";
   const greetingPeriod = overview?.greetingPeriod ?? "afternoon";
+  const [goalPickerOpen, setGoalPickerOpen] = useState(false);
+  const [expandedGoalRm, setExpandedGoalRm] = useState<string | null>(null);
+  const goalPickerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setNowHhMm(getCurrentHhMmInTz(settings?.timezone ?? "UTC"));
+    const id = window.setInterval(() => {
+      setNowHhMm(getCurrentHhMmInTz(settings?.timezone ?? "UTC"));
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, [settings?.timezone]);
+
+  useEffect(() => {
+    if (!goalPickerOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (goalPickerRef.current && !goalPickerRef.current.contains(e.target as Node)) {
+        setGoalPickerOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setGoalPickerOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [goalPickerOpen]);
 
   const statusText = !timer
     ? "Loading"
@@ -243,14 +284,24 @@ export function TodayScreen({
     }
   };
 
-  const scheduleItems = useMemo(
+  const classItems = useMemo(
     () =>
       (overview?.nextUp ?? []).filter(
         (e): e is NextUpScheduleItem | TimetableIcsItem =>
-          e.itemType === "ics" ||
-          (e.itemType === "schedule" && (e.kind === "class" || e.kind === "event")),
+          e.itemType === "ics" || (e.itemType === "schedule" && e.kind === "class"),
       ),
     [overview?.nextUp],
+  );
+  const eventItems = useMemo(
+    () =>
+      (overview?.nextUp ?? []).filter(
+        (e): e is NextUpScheduleItem => e.itemType === "schedule" && e.kind === "event",
+      ),
+    [overview?.nextUp],
+  );
+  const scheduleItems = useMemo(
+    () => [...classItems, ...eventItems],
+    [classItems, eventItems],
   );
   const taskScheduleItems = useMemo(
     () =>
@@ -323,7 +374,7 @@ export function TodayScreen({
                     id={rmDaysId}
                     type="number"
                     min={1}
-                    max={365}
+                    max={730}
                     className="sn-input tabular"
                     value={newRmDays}
                     onChange={(e) => setNewRmDays(Number(e.target.value))}
@@ -450,11 +501,19 @@ export function TodayScreen({
             Good {greetingPeriod}
             {displayName ? `, ${displayName}.` : "."}
           </h1>
-          {quote && (
-            <p className="sn-quote-line mb-7">
-              &ldquo;{quote.text}&rdquo;{quote.author ? ` — ${quote.author}` : ""}
-            </p>
-          )}
+          {quote && (() => {
+            const isRtlQuote = /[\u0591-\u07FF\uFB1D-\uFDFD\uFE70-\uFEFC]/.test(quote.text);
+            return (
+              <p className="sn-quote-line mb-7">
+                <span dir="auto">
+                  {isRtlQuote ? `«${quote.text}»` : `“${quote.text}”`}
+                </span>
+                {quote.author && (
+                  <span> — {quote.author}</span>
+                )}
+              </p>
+            );
+          })()}
           {!quote && <div className="mb-7" />}
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] mb-4">
@@ -504,7 +563,7 @@ export function TodayScreen({
               <label htmlFor={topicPickerId} className="visually-hidden">
                 Link session to topic
               </label>
-              <div className="flex items-center gap-2 min-w-0 max-w-md flex-1">
+              <div className="relative flex items-center gap-2 min-w-0 max-w-md flex-1">
                 {activeRoadmap && (
                   <span
                     className="sn-swatch-dot shrink-0"
@@ -512,27 +571,96 @@ export function TodayScreen({
                     aria-hidden="true"
                   />
                 )}
-                <select
+                <button
+                  ref={(el) => {
+                    goalPickerRef.current = el?.parentElement as HTMLDivElement | null;
+                  }}
                   id={topicPickerId}
-                  className="sn-input"
-                  value={linkedTopicMatch?.topicId ?? ""}
-                  onChange={(e) => handleTopicSelection(e.target.value)}
+                  type="button"
+                  aria-expanded={goalPickerOpen}
+                  aria-haspopup="listbox"
+                  className="sn-input flex items-center justify-between gap-2 text-left min-w-0 w-full"
+                  onClick={() => setGoalPickerOpen((v) => !v)}
                 >
-                  <option value="">
-                    {activeRoadmap && !linkedTopicMatch
-                      ? `${activeRoadmap.name} · ${timer?.title || "Session"}`
-                      : "Personal study (unlinked)"}
-                  </option>
-                  {groupedTopics.map(([rmName, items]) => (
-                    <optgroup key={rmName} label={rmName}>
-                      {items.map((topic) => (
-                        <option key={topic.topicId} value={topic.topicId}>
-                          {topic.title}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
+                  <span className="truncate">
+                    {linkedTopicMatch
+                      ? `${linkedTopicMatch.roadmapName} · ${linkedTopicMatch.title}`
+                      : activeRoadmap
+                        ? `${activeRoadmap.name} · ${timer?.title || "Session"}`
+                        : "Personal study (unlinked)"}
+                  </span>
+                  <span className="text-[11px] text-[var(--muted)] shrink-0" aria-hidden="true">
+                    {goalPickerOpen ? "▴" : "▾"}
+                  </span>
+                </button>
+
+                {goalPickerOpen && (
+                  <div
+                    role="listbox"
+                    aria-label="Link session to roadmap topic"
+                    className="absolute left-0 top-full z-30 mt-1.5 w-full max-h-64 overflow-y-auto rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] shadow-lg p-1.5 space-y-1"
+                  >
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={!linkedTopicMatch && !activeRoadmap}
+                      className={`w-full text-left px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[0.8125rem] truncate cursor-pointer ${
+                        !linkedTopicMatch && !activeRoadmap
+                          ? "bg-[var(--sidebar-active)] font-medium text-[var(--ink)]"
+                          : "hover:bg-[var(--surface-hover)] text-[var(--text-primary)]"
+                      }`}
+                      onClick={() => {
+                        handleTopicSelection("");
+                        setGoalPickerOpen(false);
+                      }}
+                    >
+                      Personal study (unlinked)
+                    </button>
+                    {groupedTopics.map(([rmName, items]) => {
+                      const isExpanded =
+                        expandedGoalRm === rmName ||
+                        items.some((t) => t.topicId === linkedTopicMatch?.topicId);
+                      return (
+                        <div key={rmName} className="border-t border-[var(--border-subtle)] pt-1">
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            className="w-full flex items-center justify-between gap-2 px-2.5 py-1 text-[11px] font-mono uppercase tracking-[0.06em] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                            onClick={() =>
+                              setExpandedGoalRm((prev) => (prev === rmName ? null : rmName))
+                            }
+                          >
+                            <span className="truncate">{rmName}</span>
+                            <span className="shrink-0">{isExpanded ? "▾" : "▸"}</span>
+                          </button>
+                          {isExpanded && (
+                            <div className="space-y-0.5 pl-2 pb-1">
+                              {items.map((topic) => (
+                                <button
+                                  key={topic.topicId}
+                                  type="button"
+                                  role="option"
+                                  aria-selected={linkedTopicMatch?.topicId === topic.topicId}
+                                  className={`w-full text-left px-2.5 py-1 rounded-[var(--radius-sm)] text-[0.8125rem] truncate cursor-pointer ${
+                                    linkedTopicMatch?.topicId === topic.topicId
+                                      ? "bg-[var(--sidebar-active)] font-medium text-[var(--ink)]"
+                                      : "hover:bg-[var(--surface-hover)] text-[var(--text-primary)]"
+                                  }`}
+                                  onClick={() => {
+                                    handleTopicSelection(topic.topicId);
+                                    setGoalPickerOpen(false);
+                                  }}
+                                >
+                                  {topic.title}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <button
@@ -657,7 +785,10 @@ export function TodayScreen({
                 const elapsedFocusSecs =
                   timer.mode === "continuous"
                     ? displaySecs
-                    : Math.floor((timer.sessionFocusMs ?? 0) / 1000);
+                    : timer.phase === "focus"
+                      ? Math.floor((timer.sessionFocusMs ?? 0) / 1000) +
+                        Math.max(0, timer.phaseTargetSecs - displaySecs)
+                      : Math.floor((timer.sessionFocusMs ?? 0) / 1000);
                 if (elapsedFocusSecs >= 60) {
                   const mins = Math.max(1, Math.round(elapsedFocusSecs / 60));
                   return (
@@ -743,7 +874,7 @@ export function TodayScreen({
                 {timer.sessionFocusMs > 0
                   ? ` · Accumulated focus: ${Math.floor(timer.sessionFocusMs / 60000)}m`
                   : ""}{" "}
-                · Strict focus: {settings?.strictFocus ? "On" : "Off"} · Sessions under 60s are discarded on stop.
+                · Strict focus: {settings?.strictFocus ? "On" : "Off"} · Sessions 60s or longer log automatically.
               </p>
             ) : (
               <p className="mt-5 text-xs text-[var(--muted)]">
@@ -789,71 +920,106 @@ export function TodayScreen({
                   No classes or events today.
                 </p>
               ) : (
-                <>
-                  <div className="sn-plan-section-title">Classes &amp; Events</div>
-                  <ul className="space-y-1.5">
-                    {scheduleItems.map((entry) => {
-                      if (entry.itemType === "ics") {
-                        return (
-                          <li key={`ics-${entry.id}`} className="sn-plan-row items-start">
-                            <span
-                              className="sn-event-square"
-                              style={{ backgroundColor: entry.color }}
-                              aria-hidden="true"
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="text-[13px] font-medium leading-snug text-[var(--ink)]">
-                                {entry.title}
+                <div className="space-y-3">
+                  {classItems.length > 0 && (
+                    <div>
+                      <div className="sn-plan-section-title">Classes</div>
+                      <ul className="space-y-1.5">
+                        {classItems.map((entry) => {
+                          if (entry.itemType === "ics") {
+                            const isPast = !entry.isAllDay && nowHhMm > entry.endTime;
+                            return (
+                              <li key={`ics-${entry.id}`} className="sn-plan-row items-start">
+                                <span
+                                  className="sn-event-square"
+                                  style={{ backgroundColor: entry.color }}
+                                  aria-hidden="true"
+                                />
+                                <div className={`min-w-0 flex-1 ${isPast ? "opacity-55" : ""}`}>
+                                  <div
+                                    className={`text-[13px] font-medium leading-snug ${
+                                      isPast ? "line-through text-[var(--muted)]" : "text-[var(--ink)]"
+                                    }`}
+                                  >
+                                    {entry.title}
+                                  </div>
+                                  <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
+                                    {entry.isAllDay
+                                      ? "All day"
+                                      : `${formatClockTime(entry.startTime, timeFormat)}–${formatClockTime(entry.endTime, timeFormat)}`}
+                                    {` · ${entry.sourceName}`}
+                                  </div>
+                                </div>
+                              </li>
+                            );
+                          }
+                          const isPast = nowHhMm > entry.endTime;
+                          return (
+                            <li key={`sched-${entry.id}`} className="sn-plan-row items-start">
+                              <span
+                                className="sn-event-square"
+                                style={entry.color ? { backgroundColor: entry.color } : undefined}
+                                aria-hidden="true"
+                              />
+                              <div className={`min-w-0 flex-1 ${isPast ? "opacity-55" : ""}`}>
+                                <div
+                                  className={`text-[13px] font-medium leading-snug ${
+                                    entry.done || isPast
+                                      ? "line-through text-[var(--muted)]"
+                                      : "text-[var(--ink)]"
+                                  }`}
+                                >
+                                  {entry.title}
+                                </div>
+                                <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
+                                  {formatClockTime(entry.startTime, timeFormat)}–
+                                  {formatClockTime(entry.endTime, timeFormat)}
+                                  {entry.roadmapName ? ` · ${entry.roadmapName}` : ""}
+                                </div>
                               </div>
-                              <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
-                                {entry.isAllDay ? "All day" : `${entry.startTime}–${entry.endTime}`}
-                                {` · ${entry.sourceName}`}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  )}
+
+                  {eventItems.length > 0 && (
+                    <div>
+                      <div className="sn-plan-section-title">Events</div>
+                      <ul className="space-y-1.5">
+                        {eventItems.map((entry) => {
+                          const isPast = nowHhMm > entry.endTime;
+                          return (
+                            <li key={`event-${entry.id}`} className="sn-plan-row items-start">
+                              <span
+                                className="sn-event-square"
+                                style={entry.color ? { backgroundColor: entry.color } : undefined}
+                                aria-hidden="true"
+                              />
+                              <div className={`min-w-0 flex-1 ${isPast ? "opacity-55" : ""}`}>
+                                <div
+                                  className={`text-[13px] font-medium leading-snug ${
+                                    entry.done || isPast
+                                      ? "line-through text-[var(--muted)]"
+                                      : "text-[var(--ink)]"
+                                  }`}
+                                >
+                                  {entry.title}
+                                </div>
+                                <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
+                                  {formatClockTime(entry.startTime, timeFormat)}–
+                                  {formatClockTime(entry.endTime, timeFormat)}
+                                  {entry.roadmapName ? ` · ${entry.roadmapName}` : ""}
+                                </div>
                               </div>
-                            </div>
-                          </li>
-                        );
-                      }
-                      const isCheckable = entry.kind === "task" || entry.kind === "study";
-                      const date = overview?.todayDate ?? "";
-                      return (
-                        <li key={`sched-${entry.id}`} className="sn-plan-row items-start">
-                          {isCheckable ? (
-                            <button
-                              type="button"
-                              className="sn-chk-btn -mt-1.5"
-                              aria-label={`Mark ${entry.title} done`}
-                              aria-pressed={entry.done}
-                              onClick={() =>
-                                onToggleSchedule(entry.id, date, !entry.done, entry.title)
-                              }
-                            >
-                              <span className="sn-chk-box" />
-                            </button>
-                          ) : (
-                            <span
-                              className="sn-event-square"
-                              style={entry.color ? { backgroundColor: entry.color } : undefined}
-                              aria-hidden="true"
-                            />
-                          )}
-                          <div className="min-w-0 flex-1">
-                            <div
-                              className={`text-[13px] font-medium leading-snug ${
-                                entry.done ? "line-through text-[var(--muted)]" : "text-[var(--ink)]"
-                              }`}
-                            >
-                              {entry.title}
-                            </div>
-                            <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
-                              {entry.startTime}–{entry.endTime}
-                              {entry.roadmapName ? ` · ${entry.roadmapName}` : ""}
-                            </div>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -882,9 +1048,10 @@ export function TodayScreen({
                       <li key={`sched-task-${entry.id}`} className="sn-plan-row items-start">
                         <button
                           type="button"
+                          role="checkbox"
                           className="sn-chk-btn -mt-1.5"
                           aria-label={`Mark ${entry.title} done`}
-                          aria-pressed={entry.done}
+                          aria-checked={entry.done}
                           onClick={() =>
                             onToggleSchedule(entry.id, date, !entry.done, entry.title)
                           }
@@ -900,7 +1067,8 @@ export function TodayScreen({
                             {entry.title}
                           </div>
                           <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
-                            {entry.startTime}–{entry.endTime}
+                            {formatClockTime(entry.startTime, timeFormat)}–
+                            {formatClockTime(entry.endTime, timeFormat)}
                             {entry.roadmapName ? ` · ${entry.roadmapName}` : ""}
                           </div>
                         </div>
@@ -934,11 +1102,12 @@ export function TodayScreen({
                             aria-label="Edit task title"
                             required
                           />
-                          <input
-                            type="time"
-                            className="sn-input w-[112px]"
+                          <SmartTimeInput
+                            className="sn-input w-[112px] tabular-nums"
                             value={editTaskTime}
-                            onChange={(e) => setEditTaskTime(e.target.value)}
+                            onChange={setEditTaskTime}
+                            timeFormat={timeFormat}
+                            allowEmpty
                             aria-label="Edit task time"
                           />
                           <button type="submit" className="sn-btn sn-btn-primary">
@@ -956,9 +1125,10 @@ export function TodayScreen({
                         <>
                           <button
                             type="button"
+                            role="checkbox"
                             className="sn-chk-btn"
                             aria-label={`Mark ${entry.title} done`}
-                            aria-pressed={entry.done}
+                            aria-checked={entry.done}
                             onClick={() => onToggleOneOff(entry.id, !entry.done, entry.title)}
                           >
                             <span className="sn-chk-box" />
@@ -969,7 +1139,7 @@ export function TodayScreen({
                             </div>
                             {entry.time && (
                               <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
-                                {entry.time}
+                                {formatClockTime(entry.time, timeFormat)}
                               </div>
                             )}
                           </div>
@@ -1045,13 +1215,13 @@ export function TodayScreen({
                       onChange={(e) => setNewTaskTitle(e.target.value)}
                       required
                     />
-                    <input
-                      type="time"
+                    <SmartTimeInput
                       className="sn-input w-[112px] tabular-nums"
                       aria-label="Optional reminder time"
-                      title="Optional reminder time"
                       value={newTaskTime}
-                      onChange={(e) => setNewTaskTime(e.target.value)}
+                      onChange={setNewTaskTime}
+                      timeFormat={timeFormat}
+                      allowEmpty
                     />
                     <button type="submit" className="sn-btn sn-btn-primary">
                       Add
@@ -1088,9 +1258,10 @@ export function TodayScreen({
                         <li key={`oneoff-done-${entry.id}`} className="sn-plan-row group opacity-70">
                           <button
                             type="button"
+                            role="checkbox"
                             className="sn-chk-btn"
                             aria-label={`Mark ${entry.title} incomplete`}
-                            aria-pressed={entry.done}
+                            aria-checked={entry.done}
                             onClick={() => onToggleOneOff(entry.id, !entry.done, entry.title)}
                           >
                             <span className="sn-chk-box" />
@@ -1140,9 +1311,10 @@ export function TodayScreen({
                     <li key={`topic-${entry.topicId}`} className="sn-plan-row">
                       <button
                         type="button"
+                        role="checkbox"
                         className="sn-chk-btn"
                         aria-label={`Mark ${entry.title} done`}
-                        aria-pressed={entry.done}
+                        aria-checked={entry.done}
                         onClick={() => onToggleTopic(entry.topicId, !entry.done, entry.title)}
                       >
                         <span className="sn-chk-box" />

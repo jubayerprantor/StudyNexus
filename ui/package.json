@@ -1,8 +1,10 @@
 {
   "name": "studynexus-ui",
   "private": true,
-  "version": "0.1.0-beta.5",
-  "license": "GPL-3.0",
+  "version": "0.1.0-rc.1",
+  "license": "GPL-3.0-only",
+  "repository": "https://github.com/jubayerprantor/StudyNexus",
+  "homepage": "https://www.studynexus.app/",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,18 +12,17 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@fontsource/dm-serif-display": "^5.2.5",
     "@fontsource/inter": "^5.2.5",
     "@tauri-apps/api": "^2.9.0",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
-    "@types/katex": "^0.16.8",
     "katex": "^0.19.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.0",
+    "@types/katex": "^0.16.8",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "@vitejs/plugin-react": "^4.5.0",

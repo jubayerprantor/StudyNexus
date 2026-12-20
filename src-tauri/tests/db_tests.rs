@@ -5,7 +5,7 @@ use tempfile::tempdir;
 #[test]
 fn in_memory_database_initializes_schema_and_default_settings() {
     let db = Database::open_in_memory().expect("in-memory init");
-    assert_eq!(db.schema_version().unwrap(), 6);
+    assert_eq!(db.schema_version().unwrap(), 7);
 
     let fk_enabled: i64 = db
         .conn()
@@ -68,7 +68,7 @@ fn fresh_file_install_creates_parents_enables_wal_and_is_idempotent() {
 
     {
         let db = Database::open_at(&db_path, &backup_dir).expect("fresh file install");
-        assert_eq!(db.schema_version().unwrap(), 6);
+        assert_eq!(db.schema_version().unwrap(), 7);
         let journal: String = db
             .conn()
             .query_row("PRAGMA journal_mode", [], |r| r.get(0))
@@ -78,7 +78,7 @@ fn fresh_file_install_creates_parents_enables_wal_and_is_idempotent() {
 
     // Reopening with no pending migrations should not create unnecessary backups.
     let db2 = Database::open_at(&db_path, &backup_dir).expect("reopen");
-    assert_eq!(db2.schema_version().unwrap(), 6);
+    assert_eq!(db2.schema_version().unwrap(), 7);
     assert!(!backup_dir.exists());
 }
 
@@ -98,33 +98,34 @@ fn upgrade_migration_backs_up_database_file_before_applying_sql() {
             .unwrap();
     }
 
-    let v1_to_v7 = [
+    let v1_to_v8 = [
         studynexus_desktop_lib::db::migrations::MIGRATIONS[0],
         studynexus_desktop_lib::db::migrations::MIGRATIONS[1],
         studynexus_desktop_lib::db::migrations::MIGRATIONS[2],
         studynexus_desktop_lib::db::migrations::MIGRATIONS[3],
         studynexus_desktop_lib::db::migrations::MIGRATIONS[4],
         studynexus_desktop_lib::db::migrations::MIGRATIONS[5],
+        studynexus_desktop_lib::db::migrations::MIGRATIONS[6],
         Migration {
-            version: 7,
-            name: "0007_test_upgrade",
+            version: 8,
+            name: "0008_test_upgrade",
             sql: "ALTER TABLE subject ADD COLUMN notes TEXT;",
         },
     ];
 
     let (upgraded, backup_path) =
-        Database::open_at_with_migrations(&db_path, &backup_dir, &v1_to_v7).unwrap();
-    assert_eq!(upgraded.schema_version().unwrap(), 7);
+        Database::open_at_with_migrations(&db_path, &backup_dir, &v1_to_v8).unwrap();
+    assert_eq!(upgraded.schema_version().unwrap(), 8);
 
     let backup_path = backup_path.expect("pre-migration backup must be created");
     assert!(backup_path.exists());
 
-    // Backup holds the pre-migration v6 schema and data.
+    // Backup holds the pre-migration v7 schema and data.
     let backup_conn = rusqlite::Connection::open(&backup_path).unwrap();
     let backup_version: u32 = backup_conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(backup_version, 6);
+    assert_eq!(backup_version, 7);
     let subject_name: String = backup_conn
         .query_row("SELECT name FROM subject WHERE id='sub1'", [], |r| r.get(0))
         .unwrap();
@@ -157,7 +158,8 @@ fn deleting_roadmap_preserves_sessions_and_cascades_milestones_and_topics() {
     )
     .unwrap();
 
-    conn.execute("DELETE FROM roadmap WHERE id = 'r1'", []).unwrap();
+    conn.execute("DELETE FROM roadmap WHERE id = 'r1'", [])
+        .unwrap();
 
     let milestone_count: i64 = conn
         .query_row("SELECT COUNT(*) FROM milestone", [], |r| r.get(0))
@@ -230,7 +232,9 @@ fn completed_one_off_task_cleanup_respects_retention_and_scope() {
     )
     .unwrap();
 
-    let now = chrono::Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).unwrap();
+    let now = chrono::Utc
+        .with_ymd_and_hms(2026, 12, 10, 12, 0, 0)
+        .unwrap();
 
     // With "never", nothing is deleted.
     settings_repo::update_settings(
@@ -241,7 +245,10 @@ fn completed_one_off_task_cleanup_respects_retention_and_scope() {
         },
     )
     .unwrap();
-    assert_eq!(today_repo::cleanup_completed_one_off_tasks(conn, now).unwrap(), 0);
+    assert_eq!(
+        today_repo::cleanup_completed_one_off_tasks(conn, now).unwrap(),
+        0
+    );
 
     // With "after_7_days", only o_old is deleted.
     settings_repo::update_settings(
@@ -252,7 +259,10 @@ fn completed_one_off_task_cleanup_respects_retention_and_scope() {
         },
     )
     .unwrap();
-    assert_eq!(today_repo::cleanup_completed_one_off_tasks(conn, now).unwrap(), 1);
+    assert_eq!(
+        today_repo::cleanup_completed_one_off_tasks(conn, now).unwrap(),
+        1
+    );
 
     // With "next_day", o_yest is deleted; o_today and o_active remain.
     settings_repo::update_settings(
@@ -263,7 +273,10 @@ fn completed_one_off_task_cleanup_respects_retention_and_scope() {
         },
     )
     .unwrap();
-    assert_eq!(today_repo::cleanup_completed_one_off_tasks(conn, now).unwrap(), 1);
+    assert_eq!(
+        today_repo::cleanup_completed_one_off_tasks(conn, now).unwrap(),
+        1
+    );
 
     // Manual clear deletes remaining completed one-off task (o_today), leaving o_active.
     assert_eq!(today_repo::clear_completed_one_off_tasks(conn).unwrap(), 1);
@@ -277,8 +290,12 @@ fn completed_one_off_task_cleanup_respects_retention_and_scope() {
     assert_eq!(remaining, vec!["o_active"]);
 
     // Topic & schedule remain untouched.
-    let topics: i64 = conn.query_row("SELECT COUNT(*) FROM topic", [], |r| r.get(0)).unwrap();
-    let schedules: i64 = conn.query_row("SELECT COUNT(*) FROM schedule", [], |r| r.get(0)).unwrap();
+    let topics: i64 = conn
+        .query_row("SELECT COUNT(*) FROM topic", [], |r| r.get(0))
+        .unwrap();
+    let schedules: i64 = conn
+        .query_row("SELECT COUNT(*) FROM schedule", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(topics, 1);
     assert_eq!(schedules, 1);
 }
@@ -301,7 +318,8 @@ fn custom_sntheme_validation_blocks_css_injection_and_installs_cleanly() {
     let bad_token = r#"{"name":"Bad","base":"dark","colors":{"background-image":"url(evil)"}}"#;
     assert!(parse_and_validate_sntheme(bad_token).is_err());
 
-    let bad_color = r##"{"name":"Inject","base":"dark","colors":{"--accent":"#fff; content: 'x'"}}"##;
+    let bad_color =
+        r##"{"name":"Inject","base":"dark","colors":{"--accent":"#fff; content: 'x'"}}"##;
     assert!(parse_and_validate_sntheme(bad_color).is_err());
 
     // Install and list from temp config directory.
@@ -339,7 +357,9 @@ fn compressed_snapshot_roundtrip_and_local_7_file_rotation() {
 
     // Write 9 dated snapshots; rotation must retain only the latest 7.
     for day in 1..=9_u32 {
-        let instant = chrono::Utc.with_ymd_and_hms(2026, 12, day, 12, 0, 0).unwrap();
+        let instant = chrono::Utc
+            .with_ymd_and_hms(2026, 12, day, 12, 0, 0)
+            .unwrap();
         let (filename, gz_bytes) = build_compressed_snapshot(db.conn(), instant).unwrap();
         write_local_snapshot_and_rotate(&sync_dir, &filename, &gz_bytes).unwrap();
     }
@@ -355,7 +375,9 @@ fn compressed_snapshot_roundtrip_and_local_7_file_rotation() {
     assert!(kept.iter().any(|n| n.contains("20261209")));
 
     // Wipe local roadmap and verify explicit restore brings it back.
-    db.conn().execute("DELETE FROM roadmap WHERE id = 'r1'", []).unwrap();
+    db.conn()
+        .execute("DELETE FROM roadmap WHERE id = 'r1'", [])
+        .unwrap();
     let summary = restore_latest_local_snapshot(db.conn_mut(), &sync_dir, ImportMode::Replace)
         .expect("explicit restore succeeds");
     assert_eq!(summary.roadmaps_imported, 1);
@@ -459,8 +481,8 @@ fn theme_sync_export_restore_and_security() {
     assert_eq!(active.as_deref(), Some("custom:nord-slate.sntheme"));
 
     let db = Database::open_in_memory().unwrap();
-    let exported = export_backup_json_with_themes(db.conn(), Utc::now(), Some(themes_vec), active)
-        .unwrap();
+    let exported =
+        export_backup_json_with_themes(db.conn(), Utc::now(), Some(themes_vec), active).unwrap();
     let (ext_themes, ext_active) = extract_backup_themes(&exported);
     assert_eq!(ext_themes.as_ref().unwrap().len(), 1);
     assert_eq!(ext_active.as_deref(), Some("custom:nord-slate.sntheme"));
@@ -482,6 +504,7 @@ fn theme_sync_export_restore_and_security() {
         rx_cfg_off.path(),
         ext_themes.as_deref(),
         ext_active.as_deref(),
+        true,
     )
     .unwrap();
     assert!(restored_off.is_none());
@@ -514,6 +537,7 @@ fn theme_sync_export_restore_and_security() {
         rx_cfg_on.path(),
         Some(&malicious_themes),
         ext_active.as_deref(),
+        true,
     )
     .unwrap();
     assert_eq!(restored_on.as_deref(), Some("custom:nord-slate.sntheme"));
@@ -523,11 +547,18 @@ fn theme_sync_export_restore_and_security() {
 
     // Legacy backup without customThemes / activeTheme / streakPolicyHistory imports cleanly.
     let mut db2 = Database::open_in_memory().unwrap();
-    let plain_backup = studynexus_desktop_lib::db::backup_repo::export_backup_json(db.conn(), Utc::now()).unwrap();
+    let plain_backup =
+        studynexus_desktop_lib::db::backup_repo::export_backup_json(db.conn(), Utc::now()).unwrap();
     let (plain_themes, plain_active) = extract_backup_themes(&plain_backup);
     assert!(plain_themes.is_none());
     assert!(plain_active.is_none());
-    import_backup_json(db2.conn_mut(), &plain_backup, ImportMode::Replace, Utc::now()).unwrap();
+    import_backup_json(
+        db2.conn_mut(),
+        &plain_backup,
+        ImportMode::Replace,
+        Utc::now(),
+    )
+    .unwrap();
 
     // Corrupted JSON in Replace mode must fail without wiping existing rows.
     let before_count: i64 = db
@@ -552,7 +583,26 @@ fn theme_sync_export_restore_and_security() {
     assert_eq!(before_count, 1);
     let kept: i64 = db_atomic
         .conn()
-        .query_row("SELECT COUNT(*) FROM subject WHERE id = 's1'", [], |r| r.get(0))
+        .query_row("SELECT COUNT(*) FROM subject WHERE id = 's1'", [], |r| {
+            r.get(0)
+        })
         .unwrap();
     assert_eq!(kept, 1);
+}
+
+#[test]
+fn rejects_opening_newer_schema_version_on_downgrade() {
+    let tmp = tempdir().unwrap();
+    let db_path = tmp.path().join("studynexus.db");
+    let backup_dir = tmp.path().join("backups");
+
+    {
+        let db = Database::open_at(&db_path, &backup_dir).unwrap();
+        db.conn()
+            .pragma_update(None, "user_version", 999_u32)
+            .unwrap();
+    }
+
+    let res = Database::open_at(&db_path, &backup_dir);
+    assert!(res.is_err(), "opening a newer schema version must fail");
 }

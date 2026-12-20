@@ -28,9 +28,6 @@ AUDIT*.md
 !README.md
 !FEATURES.md
 
-#plans
-plan.md
-
 # Impeccable local machine state & agent config
 .impeccable/config.local.json
 .impeccable/live/

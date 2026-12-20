@@ -59,7 +59,11 @@ pub fn parse_markdown_table(markdown: &str) -> Result<Vec<ParsedMilestone>, Pars
             day_number: row.day_number,
             title: row.title,
             objective: row.objective,
-            topics: row.topics.iter().map(|t| ParsedTopic::from_raw(t)).collect(),
+            topics: row
+                .topics
+                .iter()
+                .map(|t| ParsedTopic::from_raw(t))
+                .collect(),
             duration_days: row.duration_days,
         })
         .collect())
@@ -122,10 +126,7 @@ pub fn parse_markdown_table_raw(markdown: &str) -> Result<Vec<RawParsedMilestone
             cleaned_title
         };
 
-        let objective = cells
-            .get(2)
-            .map(|c| strip_html_tags(c))
-            .unwrap_or_default();
+        let objective = cells.get(2).map(|c| strip_html_tags(c)).unwrap_or_default();
 
         let topics = match task_col_idx {
             Some(idx) => extract_topic_strings(cells.get(idx).copied().unwrap_or("")),
@@ -187,10 +188,7 @@ fn js_parse_int(input: &str) -> Option<i64> {
         (1_i64, trimmed)
     };
 
-    let digit_len = rest
-        .bytes()
-        .take_while(|b| b.is_ascii_digit())
-        .count();
+    let digit_len = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
     if digit_len == 0 {
         return None;
     }
@@ -219,7 +217,7 @@ fn extract_checkbox_matches(input: &str) -> Vec<String> {
 
     while i + 3 < bytes.len() {
         let is_checkbox = bytes[i] == b'['
-            && (bytes[i + 1] == b' ' || bytes[i + 1] == b'x')
+            && (bytes[i + 1] == b' ' || bytes[i + 1] == b'x' || bytes[i + 1] == b'X')
             && bytes[i + 2] == b']';
 
         if is_checkbox {

@@ -2,6 +2,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { MouseEvent } from "react";
 import type { AppScreen } from "../types";
 import { BrandMark } from "./BrandMark";
+import { ContrastThemeIcon, SnowflakeFreezeIcon } from "./Icons";
+import { formatClock, isTauriRuntime } from "../utils/format";
 
 interface TitlebarProps {
   activeScreen: AppScreen;
@@ -10,15 +12,15 @@ interface TitlebarProps {
   showStreakPill?: boolean;
   showFreezes?: boolean;
   floatOpen?: boolean;
+  timerActive?: boolean;
+  timerRunning?: boolean;
+  timerDisplaySecs?: number;
+  onGoToToday?: () => void;
   theme: "light" | "dark";
   onToggleTheme: () => void;
   onToggleFloat: () => void;
   onOpenAnalytics: () => void;
   onOpenSettings: () => void;
-}
-
-function isTauriRuntime(): boolean {
-  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
 export function Titlebar({
@@ -28,6 +30,10 @@ export function Titlebar({
   showStreakPill = true,
   showFreezes = true,
   floatOpen = false,
+  timerActive = false,
+  timerRunning = false,
+  timerDisplaySecs = 0,
+  onGoToToday,
   theme,
   onToggleTheme,
   onToggleFloat,
@@ -78,6 +84,24 @@ export function Titlebar({
 
       {/* Top-Right Concave Tab — seamlessly merges into main canvas */}
       <div className="sn-tab-right">
+        {timerActive && activeScreen !== "today" && !floatOpen && onGoToToday && (
+          <button
+            type="button"
+            className="sn-streak-pill tabular-nums"
+            title="Return to active timer on Today"
+            aria-label={`Active timer ${formatClock(timerDisplaySecs)}, return to Today`}
+            onClick={onGoToToday}
+          >
+            <span
+              className="w-1.5 h-1.5 rounded-full shrink-0"
+              style={{
+                backgroundColor: timerRunning ? "var(--accent)" : "var(--text-muted)",
+              }}
+              aria-hidden="true"
+            />
+            <span className="font-mono text-[11.5px]">{formatClock(timerDisplaySecs)}</span>
+          </button>
+        )}
         {showStreakPill && (
           <button
             type="button"
@@ -114,25 +138,7 @@ export function Titlebar({
                 <span className="opacity-40" aria-hidden="true">
                   ·
                 </span>
-                <svg
-                  width="14"
-                  height="14"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  style={{ color: "var(--text-muted)" }}
-                  aria-hidden="true"
-                >
-                  <line x1="2" y1="12" x2="22" y2="12" />
-                  <line x1="12" y1="2" x2="12" y2="22" />
-                  <path d="M20 16l-4-4 4-4" />
-                  <path d="M4 8l4 4-4 4" />
-                  <path d="M16 4l-4 4-4-4" />
-                  <path d="M8 20l4-4 4 4" />
-                </svg>
+                <SnowflakeFreezeIcon size={14} style={{ color: "var(--text-muted)" }} />
                 <span>{freezesRemaining}</span>
               </>
             )}
@@ -171,43 +177,7 @@ export function Titlebar({
           aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
           onClick={onToggleTheme}
         >
-          {theme === "dark" ? (
-            <svg
-              width="15"
-              height="15"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <circle cx="12" cy="12" r="5" />
-              <line x1="12" y1="1" x2="12" y2="3" />
-              <line x1="12" y1="21" x2="12" y2="23" />
-              <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
-              <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
-              <line x1="1" y1="12" x2="3" y2="12" />
-              <line x1="21" y1="12" x2="23" y2="12" />
-              <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
-              <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
-            </svg>
-          ) : (
-            <svg
-              width="15"
-              height="15"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-            </svg>
-          )}
+          <ContrastThemeIcon size={15} />
         </button>
 
         <button

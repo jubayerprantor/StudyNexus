@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { CommandPalette } from "./components/CommandPalette";
 import { CompanionWidget } from "./components/CompanionWidget";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FocusSanctuary } from "./components/FocusSanctuary";
 import { Sidebar } from "./components/Sidebar";
 import { SplashScreen } from "./components/SplashScreen";
@@ -39,6 +40,10 @@ interface ToastItem {
   quickLogTopic?: {
     topicId: string;
     roadmapId?: string | null;
+    title: string;
+  };
+  markDoneTopic?: {
+    topicId: string;
     title: string;
   };
 }
@@ -231,10 +236,15 @@ export function App() {
   const [nowPerfMs, setNowPerfMs] = useState<number>(() => performance.now());
 
   const anchorRef = useRef<{ payload: TimerSyncPayload; receivedAtPerfMs: number } | null>(null);
+  const lastRenderedSecsRef = useRef<number>(-1);
   const toastSeqRef = useRef(0);
   const toastTimersRef = useRef<Map<number, number>>(new Map());
+  const notifiedSessionIdsRef = useRef<Set<string | number>>(new Set());
   const zoomRef = useRef<number>(1.0);
   const completionChimeEnabledRef = useRef<boolean>(true);
+  const [keepAwakeFullscreen, setKeepAwakeFullscreen] = useState<boolean>(true);
+  const overviewRef = useRef<TodayOverview | null>(null);
+  overviewRef.current = overview;
 
   const lastBlurMsRef = useRef<number>(0);
 
@@ -273,8 +283,10 @@ export function App() {
   );
 
   const syncTimerState = useCallback((next: TimerSyncPayload) => {
-    anchorRef.current = { payload: next, receivedAtPerfMs: performance.now() };
-    setNowPerfMs(performance.now());
+    const now = performance.now();
+    anchorRef.current = { payload: next, receivedAtPerfMs: now };
+    lastRenderedSecsRef.current = computeDisplaySeconds(next, now, now);
+    setNowPerfMs(now);
     setTimer(next);
   }, []);
 
@@ -343,23 +355,64 @@ export function App() {
       setDataVersion((v) => v + 1);
       return;
     }
-    const [nextSettings, nextStats, nextOverview, nextRoadmaps, nextQuote, nextSessions] =
+    const [nextSettings, nextStats, nextOverview, nextRoadmaps, nextQuote] =
       await Promise.all([
         api.getSettings(),
         api.getStats(),
         api.getTodayOverview(),
         api.listRoadmaps(),
         api.getQuote(),
-        api.listSessions({ limit: 500 }),
       ]);
     setSettings(nextSettings);
     setStats(nextStats);
     setOverview(nextOverview);
     setRoadmaps(nextRoadmaps);
     setQuote(nextQuote);
-    setSessionCount(nextSessions.length);
+    setSessionCount(nextStats.totalSessions ?? 0);
     setDataVersion((v) => v + 1);
   }, [isFloatWindow]);
+
+  const handleLoggedSession = useCallback(
+    (logged: NonNullable<TimerActionResult["loggedSession"]>) => {
+      if (notifiedSessionIdsRef.current.has(logged.id)) {
+        return;
+      }
+      notifiedSessionIdsRef.current.add(logged.id);
+      if (notifiedSessionIdsRef.current.size > 30) {
+        const oldest = notifiedSessionIdsRef.current.values().next().value;
+        if (oldest !== undefined) {
+          notifiedSessionIdsRef.current.delete(oldest);
+        }
+      }
+
+      if (completionChimeEnabledRef.current) {
+        playCompletionChime();
+      }
+      const incompleteTopic =
+        logged.durationMinutes >= 5 && logged.topicId
+          ? overviewRef.current?.availableTopics.find((t) => t.topicId === logged.topicId)
+          : undefined;
+      if (incompleteTopic) {
+        const id = ++toastSeqRef.current;
+        setToasts((prev) => [
+          ...prev.slice(-2),
+          {
+            id,
+            message: `Logged ${logged.durationMinutes}m on "${incompleteTopic.title}". Mark topic completed?`,
+            markDoneTopic: {
+              topicId: incompleteTopic.topicId,
+              title: incompleteTopic.title,
+            },
+          },
+        ]);
+        scheduleToastDismiss(id, 10000);
+      } else {
+        pushToast(`Logged ${logged.durationMinutes}m — ${logged.title}`);
+      }
+      void refreshData();
+    },
+    [pushToast, refreshData, scheduleToastDismiss],
+  );
 
   useEffect(() => {
     document.title = `${SCREEN_TITLES[screen]} | StudyNexus`;
@@ -376,7 +429,7 @@ export function App() {
           const version = update.version;
           void update.close().catch(() => {});
           if (!cancelled) {
-            pushToast(`Update v${version} available — open Settings → Data to install.`);
+            pushToast(`Update v${version} available — open Settings → General to install.`);
           }
         })
         .catch(() => {
@@ -426,8 +479,9 @@ export function App() {
         setCustomThemes(installed);
         zoomRef.current = prefs.zoomFactor;
         completionChimeEnabledRef.current = prefs.completionChimeEnabled ?? true;
-        const darkPref = prefs.defaultDarkTheme || "dark";
-        const lightPref = prefs.defaultLightTheme || "light";
+        setKeepAwakeFullscreen(prefs.keepAwakeFullscreen ?? true);
+        const darkPref = prefs.activeDarkThemeId || prefs.defaultDarkTheme || "dark";
+        const lightPref = prefs.activeLightThemeId || prefs.defaultLightTheme || "light";
         setDefaultDarkTheme(darkPref);
         setDefaultLightTheme(lightPref);
         try {
@@ -472,8 +526,13 @@ export function App() {
               if (!mounted) return;
               zoomRef.current = prefs.zoomFactor;
               completionChimeEnabledRef.current = prefs.completionChimeEnabled ?? true;
-              if (prefs.defaultDarkTheme) setDefaultDarkTheme(prefs.defaultDarkTheme);
-              if (prefs.defaultLightTheme) setDefaultLightTheme(prefs.defaultLightTheme);
+              setKeepAwakeFullscreen(prefs.keepAwakeFullscreen ?? true);
+              if (prefs.activeDarkThemeId || prefs.defaultDarkTheme) {
+                setDefaultDarkTheme(prefs.activeDarkThemeId || prefs.defaultDarkTheme);
+              }
+              if (prefs.activeLightThemeId || prefs.defaultLightTheme) {
+                setDefaultLightTheme(prefs.activeLightThemeId || prefs.defaultLightTheme);
+              }
             });
           }
           unlistenThemes = await api.onThemesChanged(() => {
@@ -483,7 +542,7 @@ export function App() {
             if (mounted) setFloatOpen(open);
           });
           unlistenData = await api.onDataChanged(() => {
-            if (mounted) void refreshData();
+            if (mounted) void refreshData().catch((err) => setErrorBanner(formatError(err)));
           });
           unlistenTheme = await api.onThemeChanged((nextTheme) => {
             if (mounted && nextTheme && (nextTheme.base === "light" || nextTheme.base === "dark")) {
@@ -500,11 +559,7 @@ export function App() {
         });
         unlistenLogged = await api.onSessionLogged((logged) => {
           if (!mounted) return;
-          if (completionChimeEnabledRef.current) {
-            playCompletionChime();
-          }
-          pushToast(`Logged ${logged.durationMinutes}m — ${logged.title}`);
-          void refreshData();
+          handleLoggedSession(logged);
         });
       } catch (err) {
         if (mounted) setErrorBanner(formatError(err));
@@ -515,6 +570,10 @@ export function App() {
     return () => {
       mounted = false;
       window.removeEventListener("storage", onStorage);
+      for (const timerId of toastTimersRef.current.values()) {
+        window.clearTimeout(timerId);
+      }
+      toastTimersRef.current.clear();
       unlistenState?.();
       unlistenLogged?.();
       unlistenData?.();
@@ -523,7 +582,7 @@ export function App() {
       unlistenThemes?.();
       unlistenPrefs?.();
     };
-  }, [isFloatWindow, pushToast, refreshData, syncTimerState]);
+  }, [handleLoggedSession, isFloatWindow, pushToast, refreshData, syncTimerState]);
 
   const applyZoom = useCallback(
     (next: number) => {
@@ -601,11 +660,18 @@ export function App() {
     };
   }, [applyZoom, isFloatWindow]);
 
-  // Compute MM:SS locally on a 250 ms cadence while running (zero IPC per tick).
+  // Compute MM:SS locally on a 250 ms check while running, updating React state only on 1s changes.
   useEffect(() => {
     if (!timer?.isRunning) return;
     const id = window.setInterval(() => {
-      setNowPerfMs(performance.now());
+      const now = performance.now();
+      const anchor = anchorRef.current;
+      if (!anchor) return;
+      const nextSecs = computeDisplaySeconds(anchor.payload, anchor.receivedAtPerfMs, now);
+      if (nextSecs !== lastRenderedSecsRef.current) {
+        lastRenderedSecsRef.current = nextSecs;
+        setNowPerfMs(now);
+      }
     }, 250);
     return () => window.clearInterval(id);
   }, [timer?.isRunning]);
@@ -615,13 +681,12 @@ export function App() {
       setErrorBanner(null);
       syncTimerState(res.timer);
       if (res.loggedSession) {
-        pushToast(`Logged ${res.loggedSession.durationMinutes}m — ${res.loggedSession.title}`);
-        await refreshData();
+        handleLoggedSession(res.loggedSession);
       } else if (res.discardedShortSecs !== null) {
         pushToast(`Discarded ${res.discardedShortSecs}s session (< 60s)`);
       }
     },
-    [pushToast, refreshData, syncTimerState],
+    [handleLoggedSession, pushToast, syncTimerState],
   );
 
   const runTimerCommand = useCallback(
@@ -869,6 +934,15 @@ export function App() {
     }
   }, []);
 
+  const handleSplashComplete = useCallback(() => {
+    try {
+      localStorage.setItem("studynexus_seen_splash", "1");
+    } catch {
+      // ignore storage errors
+    }
+    setShowSplash(false);
+  }, []);
+
   if (isFloatWindow) {
     return (
       <CompanionWidget
@@ -876,6 +950,7 @@ export function App() {
         displaySecs={displaySecs}
         overview={overview}
         roadmaps={roadmaps}
+        timeFormat={settings?.timeFormat ?? "12h"}
         theme={baseTheme}
         onToggleTheme={toggleBaseTheme}
         onStartOrPause={() =>
@@ -917,15 +992,6 @@ export function App() {
     );
   }
 
-  const handleSplashComplete = useCallback(() => {
-    try {
-      localStorage.setItem("studynexus_seen_splash", "1");
-    } catch {
-      // ignore storage errors
-    }
-    setShowSplash(false);
-  }, []);
-
   return (
     <div
       className="sn-app-shell"
@@ -939,6 +1005,10 @@ export function App() {
         showStreakPill={streakPrefs.showTitlebarStreak}
         showFreezes={streakPrefs.showFreezes}
         floatOpen={floatOpen}
+        timerActive={Boolean(timer && timer.phase !== "idle")}
+        timerRunning={Boolean(timer?.isRunning)}
+        timerDisplaySecs={displaySecs}
+        onGoToToday={() => navigateTo("today", null)}
         theme={baseTheme}
         onToggleTheme={toggleBaseTheme}
         onToggleFloat={() => void handleToggleFloat()}
@@ -951,6 +1021,7 @@ export function App() {
           activeScreen={screen}
           onSelectScreen={(next) => navigateTo(next, next === "roadmaps" ? null : selectedRoadmapId)}
           onOpenCommandPalette={() => setPaletteOpen(true)}
+          onCollapse={() => setSidebarCollapsed(true)}
           pinnedRoadmaps={pinnedRoadmaps}
           dashboardMetric={settings?.dashboardMetric ?? "topics"}
           navCounts={{
@@ -972,7 +1043,8 @@ export function App() {
             onClick={() => setSidebarCollapsed(false)}
           >
             <svg
-              className="w-4 h-4 shrink-0"
+              width="15"
+              height="15"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
@@ -985,7 +1057,6 @@ export function App() {
               <path d="M9 4v16" />
               <path d="M13 10l2 2-2 2" />
             </svg>
-            <span>Sidebar</span>
           </button>
         )}
         {pendingNav && (
@@ -1038,6 +1109,7 @@ export function App() {
           </div>
         )}
 
+        <ErrorBoundary key={screen} onReset={() => void refreshData()}>
         {screen === "today" && (
           <TodayScreen
             settings={settings}
@@ -1113,6 +1185,7 @@ export function App() {
           <AnalyticsScreen
             overview={overview}
             roadmaps={roadmaps}
+            timezone={settings?.timezone}
             refreshSignal={dataVersion}
             onOpenRoadmap={(id) => {
               setSelectedRoadmapId(id);
@@ -1158,11 +1231,13 @@ export function App() {
             onError={setErrorBanner}
           />
         )}
+        </ErrorBoundary>
       </main>
       </div>
 
       <FocusSanctuary
         open={fullscreenFocus}
+        keepAwakeFullscreen={keepAwakeFullscreen}
         timer={timer}
         settings={settings}
         activeRoadmap={
@@ -1268,6 +1343,34 @@ export function App() {
                   )}
                 </>
               )}
+              {t.markDoneTopic && (
+                <>
+                  <button
+                    type="button"
+                    className="sn-btn-quiet"
+                    onClick={() => dismissToast(t.id)}
+                  >
+                    Keep Active
+                  </button>
+                  <button
+                    type="button"
+                    className="sn-btn-quiet font-semibold"
+                    onClick={() => {
+                      const target = t.markDoneTopic!;
+                      dismissToast(t.id);
+                      void api
+                        .toggleTopic(target.topicId, true)
+                        .then(() => {
+                          pushToast(`Marked "${target.title}" completed`);
+                          void refreshData();
+                        })
+                        .catch((err) => setErrorBanner(formatError(err)));
+                    }}
+                  >
+                    Mark Done
+                  </button>
+                </>
+              )}
               {t.undo && (
                 <button
                   type="button"
@@ -1275,7 +1378,11 @@ export function App() {
                   onClick={() => {
                     const fn = t.undo;
                     dismissToast(t.id);
-                    if (fn) void fn();
+                    if (fn) {
+                      void Promise.resolve(fn()).catch((err) =>
+                        setErrorBanner(formatError(err)),
+                      );
+                    }
                   }}
                 >
                   Undo

@@ -9,7 +9,9 @@ import type {
   CompletedTaskRetention,
   DesktopPrefs,
   DiagnosticsInfo,
+  GdriveSnapshotInfo,
   InstalledTheme,
+  RestoreDiffPreview,
   MilestoneWithTopics,
   NextUpOneOffItem,
   OverallStats,
@@ -120,16 +122,6 @@ export const api = {
       topics?: { title: string; done?: boolean }[];
     },
   ) => invoke<MilestoneWithTopics>("add_milestone", { roadmapId, input }),
-  updateMilestone: (
-    milestoneId: string,
-    input: {
-      dayNumber?: number;
-      title?: string;
-      objective?: string | null;
-      status?: string;
-      durationDays?: number;
-    },
-  ) => invoke<void>("update_milestone", { milestoneId, input }),
   deleteMilestone: (milestoneId: string) =>
     invoke<void>("delete_milestone", { milestoneId }),
   reorderMilestones: (roadmapId: string, orderedIds: string[]) =>
@@ -261,7 +253,6 @@ export const api = {
   bulkDeleteTimetableItems: (scheduleIds: string[], oneOffIds: string[]) =>
     invoke<number>("bulk_delete_timetable_items", { scheduleIds, oneOffIds }),
 
-  listCalendarSources: () => invoke<CalendarSourceRecord[]>("list_calendar_sources"),
   addIcsFileSource: (input: { name: string; rawIcs: string; color?: string | null }) =>
     invoke<CalendarSourceRecord>("add_ics_file_source", { input }),
   addIcsUrlSource: (input: { name: string; icalUrl: string; color?: string | null }) =>
@@ -291,9 +282,7 @@ export const api = {
   }) => invoke<TimerActionResult>("timer_configure_session", { input }),
   timerRecordInterruption: () => invoke<TimerActionResult>("timer_record_interruption"),
   timerSkipBreak: () => invoke<TimerActionResult>("timer_skip_break"),
-  openFloatWindow: () => invoke<void>("open_float_window"),
   closeFloatWindow: () => invoke<void>("close_float_window"),
-  focusMainWindow: () => invoke<void>("focus_main_window"),
   toggleFloatWindow: () => invoke<boolean>("toggle_float_window"),
   setFloatExpanded: (expanded: boolean) => invoke<void>("set_float_expanded", { expanded }),
   isFloatWindowOpen: () => invoke<boolean>("is_float_window_open"),
@@ -309,6 +298,8 @@ export const api = {
   getStarterThemeTemplate: () => invoke<string>("get_starter_theme_template"),
   getDiagnosticsInfo: () => invoke<DiagnosticsInfo>("get_diagnostics_info"),
   openLogsFolder: () => invoke<void>("open_logs_folder"),
+  setDisplayAwake: (awake: boolean) => invoke<void>("set_display_awake", { awake }),
+  testNotification: () => invoke<void>("test_notification"),
 
   exportBackupJson: () => invoke<string>("export_backup_json"),
   importBackupJson: (rawJson: string, mode: "merge" | "replace") =>
@@ -330,8 +321,24 @@ export const api = {
     invoke<BackupImportSummary>("restore_latest_local_backup", { mode }),
   connectGoogleDrive: () => invoke<BackupSyncStatus>("connect_google_drive"),
   disconnectGoogleDrive: () => invoke<BackupSyncStatus>("disconnect_google_drive"),
+  listGdriveSnapshots: () => invoke<GdriveSnapshotInfo[]>("list_gdrive_snapshots"),
+  previewGdriveSnapshotDiff: (fileId?: string | null, snapshotName?: string | null) =>
+    invoke<RestoreDiffPreview>("preview_gdrive_snapshot_diff", { fileId, snapshotName }),
+  previewLocalBackupDiff: (rawJson: string, snapshotName?: string | null) =>
+    invoke<RestoreDiffPreview>("preview_local_backup_diff", { rawJson, snapshotName }),
+  restoreGdriveSnapshot: (fileId: string | null | undefined, mode: "merge" | "replace") =>
+    invoke<BackupImportSummary>("restore_gdrive_snapshot", { fileId, mode }),
   restoreLatestGdriveBackup: (mode: "merge" | "replace") =>
     invoke<BackupImportSummary>("restore_latest_gdrive_backup", { mode }),
+  undoLastReplace: () => invoke<BackupImportSummary>("undo_last_replace"),
+  clearAllLocalData: () => invoke<void>("clear_all_local_data"),
+  exportDiagnosticLogs: () => invoke<string | null>("export_diagnostic_logs"),
+  onPhaseTransition: (
+    cb: (payload: { kind: string; title: string; body: string }) => void,
+  ): Promise<UnlistenFn> =>
+    listen<{ kind: string; title: string; body: string }>("timer:phase-transition", (e) =>
+      cb(e.payload),
+    ),
   onBackupSyncChanged: (cb: () => void): Promise<UnlistenFn> =>
     listen("backup-sync:changed", () => cb()),
 

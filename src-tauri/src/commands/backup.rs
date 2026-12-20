@@ -6,8 +6,8 @@ use std::path::Path;
 use chrono::Utc;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
-use crate::backup_sync::{self, BackupSyncStatus, SyncExecutionResult};
-use crate::db::backup_repo::{self, BackupImportSummary, ImportMode};
+use crate::backup_sync::{self, BackupSyncStatus, GdriveSnapshotInfo, SyncExecutionResult};
+use crate::db::backup_repo::{self, BackupImportSummary, ImportMode, RestoreDiffPreview};
 use crate::desktop;
 use crate::state::AppState;
 
@@ -20,7 +20,11 @@ fn err_internal(msg: impl ToString) -> CommandError {
     }
 }
 
-fn maybe_restore_themes_and_emit<R: Runtime>(app: &AppHandle<R>, raw_json: &str) {
+fn maybe_restore_themes_and_emit<R: Runtime>(
+    app: &AppHandle<R>,
+    raw_json: &str,
+    apply_active_theme: bool,
+) {
     let (Ok(app_data_dir), Ok(app_config_dir)) =
         (app.path().app_data_dir(), app.path().app_config_dir())
     else {
@@ -35,12 +39,31 @@ fn maybe_restore_themes_and_emit<R: Runtime>(app: &AppHandle<R>, raw_json: &str)
         &app_config_dir,
         themes.as_deref(),
         active_theme.as_deref(),
+        apply_active_theme,
     ) {
         if let Some(theme_id) = restored_active {
             let _ = app.emit("theme:changed", theme_id);
         }
         let _ = app.emit("themes:changed", ());
     }
+}
+
+fn maybe_write_safety_backup_if_replace<R: Runtime>(
+    app: &AppHandle<R>,
+    conn: &rusqlite::Connection,
+    mode: ImportMode,
+) -> Result<(), CommandError> {
+    if mode != ImportMode::Replace {
+        return Ok(());
+    }
+    let app_data_dir = app.path().app_data_dir().map_err(err_internal)?;
+    let (themes, active) = match app.path().app_config_dir() {
+        Ok(cfg_dir) => desktop::collect_themes_for_backup(&app_data_dir, &cfg_dir),
+        Err(_) => (None, None),
+    };
+    backup_sync::write_pre_restore_safety_backup(&app_data_dir, conn, Utc::now(), themes, active)
+        .map_err(err_internal)?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -70,9 +93,11 @@ pub fn import_backup_json<R: Runtime>(
 ) -> Result<BackupImportSummary, CommandError> {
     let summary = {
         let mut db = state.lock_db()?;
+        maybe_write_safety_backup_if_replace(&app, db.conn(), mode)?;
         backup_repo::import_backup_json(db.conn_mut(), &raw_json, mode, Utc::now())?
     };
-    maybe_restore_themes_and_emit(&app, &raw_json);
+    maybe_restore_themes_and_emit(&app, &raw_json, mode == ImportMode::Replace);
+    let _ = app.emit("backup-sync:changed", ());
     let _ = app.emit("data:changed", ());
     Ok(summary)
 }
@@ -83,7 +108,10 @@ pub fn export_roadmap_markdown(
     roadmap_id: String,
 ) -> Result<String, CommandError> {
     let db = state.lock_db()?;
-    Ok(backup_repo::export_roadmap_markdown(db.conn(), &roadmap_id)?)
+    Ok(backup_repo::export_roadmap_markdown(
+        db.conn(),
+        &roadmap_id,
+    )?)
 }
 
 #[tauri::command]
@@ -197,7 +225,18 @@ pub fn configure_local_sync<R: Runtime>(
     }
     if cfg.local_sync_enabled {
         if let Some(ref d) = cfg.local_sync_dir {
-            std::fs::create_dir_all(d).map_err(err_internal)?;
+            let p = Path::new(d);
+            if !p.is_absolute() {
+                return Err(err_internal("Local sync folder must be an absolute path."));
+            }
+            if let Ok(meta) = std::fs::symlink_metadata(p) {
+                if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                    return Err(err_internal(
+                        "Local sync folder cannot be a symlink or regular file.",
+                    ));
+                }
+            }
+            std::fs::create_dir_all(p).map_err(err_internal)?;
         }
     }
     backup_sync::save_sync_config(&app_data_dir, &cfg).map_err(err_internal)?;
@@ -277,13 +316,15 @@ pub fn restore_latest_local_backup<R: Runtime>(
     let dir = cfg
         .local_sync_dir
         .ok_or_else(|| err_internal("No local sync folder configured."))?;
-    let raw_json = backup_sync::read_latest_local_snapshot_json(Path::new(&dir))
-        .map_err(err_internal)?;
+    let raw_json =
+        backup_sync::read_latest_local_snapshot_json(Path::new(&dir)).map_err(err_internal)?;
     let summary = {
         let mut db = state.lock_db()?;
+        maybe_write_safety_backup_if_replace(&app, db.conn(), mode)?;
         backup_repo::import_backup_json(db.conn_mut(), &raw_json, mode, Utc::now())?
     };
-    maybe_restore_themes_and_emit(&app, &raw_json);
+    maybe_restore_themes_and_emit(&app, &raw_json, mode == ImportMode::Replace);
+    let _ = app.emit("backup-sync:changed", ());
     let _ = app.emit("data:changed", ());
     Ok(summary)
 }
@@ -301,17 +342,114 @@ pub async fn connect_google_drive<R: Runtime>(
 }
 
 #[tauri::command]
-pub fn disconnect_google_drive<R: Runtime>(
+pub async fn disconnect_google_drive<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<BackupSyncStatus, CommandError> {
     let app_data_dir = app.path().app_data_dir().map_err(err_internal)?;
+    if let Ok(token) = backup_sync::load_refresh_token() {
+        backup_sync::revoke_refresh_token(&token).await;
+    }
     backup_sync::clear_refresh_token();
-    let mut cfg = backup_sync::load_sync_config(&app_data_dir);
-    cfg.gdrive_connected = false;
-    cfg.gdrive_account_email = None;
-    backup_sync::save_sync_config(&app_data_dir, &cfg).map_err(err_internal)?;
+    let _ = backup_sync::update_sync_config(&app_data_dir, |cfg| {
+        cfg.gdrive_connected = false;
+        cfg.gdrive_account_email = None;
+    });
     let _ = app.emit("backup-sync:changed", ());
     Ok(backup_sync::build_sync_status(&app_data_dir))
+}
+
+#[tauri::command]
+pub async fn list_gdrive_snapshots<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Vec<GdriveSnapshotInfo>, CommandError> {
+    let app_data_dir = app.path().app_data_dir().map_err(err_internal)?;
+    match backup_sync::list_gdrive_snapshots(&app_data_dir).await {
+        Ok(list) => Ok(list),
+        Err(err) => {
+            let _ = app.emit("backup-sync:changed", ());
+            Err(err_internal(err))
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn preview_gdrive_snapshot_diff<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    file_id: Option<String>,
+    snapshot_name: Option<String>,
+) -> Result<RestoreDiffPreview, CommandError> {
+    let app_data_dir = app.path().app_data_dir().map_err(err_internal)?;
+    let (resolved_name, raw_json) =
+        match backup_sync::download_gdrive_snapshot_json(&app_data_dir, file_id.as_deref()).await {
+            Ok(v) => v,
+            Err(err) => {
+                let _ = app.emit("backup-sync:changed", ());
+                return Err(err_internal(err));
+            }
+        };
+    let local_themes_count = app
+        .path()
+        .app_config_dir()
+        .ok()
+        .map(|cfg| desktop::list_installed_themes(&cfg).len())
+        .unwrap_or(0);
+    let db = state.lock_db()?;
+    Ok(backup_repo::preview_restore_diff(
+        db.conn(),
+        &raw_json,
+        snapshot_name.or(Some(resolved_name)),
+        local_themes_count,
+    )?)
+}
+
+#[tauri::command]
+pub fn preview_local_backup_diff<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    raw_json: String,
+    snapshot_name: Option<String>,
+) -> Result<RestoreDiffPreview, CommandError> {
+    let local_themes_count = app
+        .path()
+        .app_config_dir()
+        .ok()
+        .map(|cfg| desktop::list_installed_themes(&cfg).len())
+        .unwrap_or(0);
+    let db = state.lock_db()?;
+    Ok(backup_repo::preview_restore_diff(
+        db.conn(),
+        &raw_json,
+        snapshot_name,
+        local_themes_count,
+    )?)
+}
+
+#[tauri::command]
+pub async fn restore_gdrive_snapshot<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    file_id: Option<String>,
+    mode: ImportMode,
+) -> Result<BackupImportSummary, CommandError> {
+    let app_data_dir = app.path().app_data_dir().map_err(err_internal)?;
+    let (_name, raw_json) =
+        match backup_sync::download_gdrive_snapshot_json(&app_data_dir, file_id.as_deref()).await {
+            Ok(v) => v,
+            Err(err) => {
+                let _ = app.emit("backup-sync:changed", ());
+                return Err(err_internal(err));
+            }
+        };
+    let summary = {
+        let mut db = state.lock_db()?;
+        maybe_write_safety_backup_if_replace(&app, db.conn(), mode)?;
+        backup_repo::import_backup_json(db.conn_mut(), &raw_json, mode, Utc::now())?
+    };
+    maybe_restore_themes_and_emit(&app, &raw_json, mode == ImportMode::Replace);
+    let _ = app.emit("backup-sync:changed", ());
+    let _ = app.emit("data:changed", ());
+    Ok(summary)
 }
 
 #[tauri::command]
@@ -320,14 +458,158 @@ pub async fn restore_latest_gdrive_backup<R: Runtime>(
     state: State<'_, AppState>,
     mode: ImportMode,
 ) -> Result<BackupImportSummary, CommandError> {
-    let raw_json = backup_sync::download_latest_gdrive_snapshot_json()
-        .await
-        .map_err(err_internal)?;
+    restore_gdrive_snapshot(app, state, None, mode).await
+}
+
+#[tauri::command]
+pub fn undo_last_replace<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> Result<BackupImportSummary, CommandError> {
+    let app_data_dir = app.path().app_data_dir().map_err(err_internal)?;
+    let (_name, raw_json) =
+        backup_sync::read_latest_safety_backup_json(&app_data_dir).map_err(err_internal)?;
     let summary = {
         let mut db = state.lock_db()?;
-        backup_repo::import_backup_json(db.conn_mut(), &raw_json, mode, Utc::now())?
+        backup_repo::import_backup_json(db.conn_mut(), &raw_json, ImportMode::Replace, Utc::now())?
     };
-    maybe_restore_themes_and_emit(&app, &raw_json);
+    maybe_restore_themes_and_emit(&app, &raw_json, true);
+    let _ = app.emit("backup-sync:changed", ());
     let _ = app.emit("data:changed", ());
     Ok(summary)
+}
+
+#[tauri::command]
+pub fn clear_all_local_data<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> Result<(), CommandError> {
+    let app_data_dir = app.path().app_data_dir().map_err(err_internal)?;
+    let (themes, active) = match app.path().app_config_dir() {
+        Ok(cfg_dir) => desktop::collect_themes_for_backup(&app_data_dir, &cfg_dir),
+        Err(_) => (None, None),
+    };
+    let db_arc = state.db_arc();
+    // 1. Write a pre-wipe safety backup before deleting SQLite data.
+    {
+        let db = state.lock_db()?;
+        backup_sync::write_pre_restore_safety_backup(
+            &app_data_dir,
+            db.conn(),
+            Utc::now(),
+            themes,
+            active,
+        )
+        .map_err(err_internal)?;
+    }
+    // 2. Clear in-memory timer state cleanly without logging a session.
+    let _ = state.timer.discard_to_idle(&db_arc);
+    // 3. Wipe user tables in SQLite.
+    {
+        let mut db = state.lock_db()?;
+        backup_repo::clear_all_local_data(db.conn_mut(), Utc::now())?;
+    }
+    // 4. Clear Google Drive credentials and sync metadata.
+    backup_sync::clear_gdrive_auth_state(&app_data_dir);
+    let _ = app.emit("timer:state", &state.timer.get_state(&db_arc)?);
+    let _ = app.emit("data:changed", ());
+    let _ = app.emit("backup-sync:changed", ());
+    Ok(())
+}
+
+fn sanitize_diagnostic_text(raw: &str) -> String {
+    let mut sanitized = raw.to_string();
+    for env_key in ["USERPROFILE", "HOME"] {
+        if let Ok(home) = std::env::var(env_key) {
+            let trimmed = home.trim();
+            if trimmed.len() >= 3 {
+                sanitized = sanitized.replace(trimmed, "<USER_HOME>");
+            }
+        }
+    }
+    // Strip URL query strings so private feed tokens never leak in exported logs.
+    let mut out = String::with_capacity(sanitized.len());
+    for token in sanitized.split_inclusive(char::is_whitespace) {
+        if (token.contains("http://") || token.contains("https://")) && token.contains('?') {
+            if let Some(q_idx) = token.find('?') {
+                let trailing_ws: String = token
+                    .chars()
+                    .rev()
+                    .take_while(|c| c.is_whitespace())
+                    .collect::<String>()
+                    .chars()
+                    .rev()
+                    .collect();
+                out.push_str(&token[..q_idx]);
+                out.push_str("?<REDACTED>");
+                out.push_str(&trailing_ws);
+                continue;
+            }
+        }
+        out.push_str(token);
+    }
+    out
+}
+
+fn read_log_tail_lines(path: &std::path::Path, max_lines: usize) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    const MAX_LOG_TAIL_BYTES: u64 = 256 * 1024;
+
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let start = len.saturating_sub(MAX_LOG_TAIL_BYTES);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf).ok()?;
+    let text = String::from_utf8_lossy(&buf);
+    let lines: Vec<&str> = text.lines().collect();
+    // Skip partial first line when seeking mid-file.
+    let slice = if start > 0 && lines.len() > 1 {
+        &lines[1..]
+    } else {
+        &lines[..]
+    };
+    let tail_start = slice.len().saturating_sub(max_lines);
+    let joined = slice[tail_start..].join("\n");
+    Some(sanitize_diagnostic_text(&joined))
+}
+
+#[tauri::command]
+pub async fn export_diagnostic_logs<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Option<String>, CommandError> {
+    let app_data_dir = app.path().app_data_dir().map_err(err_internal)?;
+    let logs_dir = app_data_dir.join("logs");
+    let mut sections = Vec::new();
+    sections.push(format!(
+        "StudyNexus Diagnostic Logs\nVersion: {}\nOS: {} ({})\nExported (UTC): {}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        Utc::now().to_rfc3339()
+    ));
+    let log_file = logs_dir.join("studynexus.log");
+    if let Some(tail) = read_log_tail_lines(&log_file, 300) {
+        sections.push(format!("=== studynexus.log (last 300 lines) ===\n{tail}"));
+    }
+    let diag = desktop::collect_diagnostics(&app_data_dir);
+    if let Some(preview) = diag.latest_crash_preview {
+        sections.push(format!(
+            "=== Latest Crash Report ===\n{}",
+            sanitize_diagnostic_text(&preview)
+        ));
+    }
+
+    let picked = rfd::AsyncFileDialog::new()
+        .set_title("Export Diagnostic Logs")
+        .set_file_name("studynexus-diagnostic-logs.txt")
+        .add_filter("Text Log", &["txt", "log"])
+        .save_file()
+        .await;
+    let Some(handle) = picked else {
+        return Ok(None);
+    };
+    let path = handle.path().to_path_buf();
+    std::fs::write(&path, sections.join("\n\n").as_bytes()).map_err(err_internal)?;
+    Ok(Some(path.to_string_lossy().to_string()))
 }

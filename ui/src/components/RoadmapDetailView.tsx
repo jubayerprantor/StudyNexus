@@ -14,6 +14,7 @@ import { TopicDrawer } from "./TopicDrawer";
 
 interface RoadmapDetailViewProps {
   roadmapId: string;
+  refreshSignal?: number;
   onBack: () => void;
   onDataChanged: () => Promise<void>;
   onFocusTopic: (topic: NextUpTopicItem) => void;
@@ -98,6 +99,7 @@ function ResourceTypeBadge({ type }: { type: string }) {
 
 export function RoadmapDetailView({
   roadmapId,
+  refreshSignal,
   onBack,
   onDataChanged,
   onFocusTopic,
@@ -164,6 +166,7 @@ export function RoadmapDetailView({
   );
 
   const headingId = useId();
+  const [moveMenuTopicId, setMoveMenuTopicId] = useState<string | null>(null);
   const scratchpadId = useId();
   const resFormId = useId();
   const resTitleId = useId();
@@ -180,9 +183,17 @@ export function RoadmapDetailView({
   const editDaysId = useId();
   const editTimerId = useId();
 
+  const loadSeqRef = useRef(0);
+  const scratchpadRef = useRef(scratchpad);
+  scratchpadRef.current = scratchpad;
+  const roadmapIdRef = useRef(roadmapId);
+  roadmapIdRef.current = roadmapId;
+
   const loadDetail = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     try {
       const next = await api.getRoadmap(roadmapId);
+      if (seq !== loadSeqRef.current) return;
       setDetail(next);
       setNameDraft(next.roadmap.name);
       setDescDraft(next.roadmap.description ?? "");
@@ -195,6 +206,7 @@ export function RoadmapDetailView({
       }
       setLoading(false);
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       onError(formatError(err));
       setLoading(false);
     }
@@ -210,12 +222,26 @@ export function RoadmapDetailView({
       if (scratchpadTimerRef.current !== null) {
         window.clearTimeout(scratchpadTimerRef.current);
       }
+      if (scratchpadDirtyRef.current) {
+        const val = scratchpadRef.current;
+        const targetId = roadmapIdRef.current;
+        scratchpadDirtyRef.current = false;
+        void api
+          .updateRoadmap(targetId, { scratchpad: val.trim() ? val : null })
+          .catch(() => {});
+      }
     };
   }, [loadDetail]);
+
+  useEffect(() => {
+    if (refreshSignal === undefined || refreshSignal === 0) return;
+    void loadDetail();
+  }, [refreshSignal, loadDetail]);
 
   const flushScratchpad = useCallback(
     async (value: string) => {
       if (!scratchpadDirtyRef.current) return;
+      scratchpadDirtyRef.current = false;
       if (scratchpadTimerRef.current !== null) {
         window.clearTimeout(scratchpadTimerRef.current);
         scratchpadTimerRef.current = null;
@@ -225,9 +251,9 @@ export function RoadmapDetailView({
         await api.updateRoadmap(roadmapId, {
           scratchpad: value.trim() ? value : null,
         });
-        scratchpadDirtyRef.current = false;
         setScratchpadStatus("Saved");
       } catch (err) {
+        scratchpadDirtyRef.current = true;
         setScratchpadStatus("Unsaved");
         onError(formatError(err));
       }
@@ -285,6 +311,10 @@ export function RoadmapDetailView({
   );
 
   const handleOpenExternal = (url: string) => {
+    if (!/^https?:\/\//i.test(url.trim())) {
+      onError("Only http:// and https:// links are allowed.");
+      return;
+    }
     if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
       void api.openExternalUrl(url).catch((err) => onError(formatError(err)));
     } else {
@@ -321,8 +351,8 @@ export function RoadmapDetailView({
       if (padText) {
         lines.push("", "## Scratchpad", "", padText);
       }
-      for (const ms of milestones) {
-        lines.push("", `## Day ${ms.dayNumber}: ${ms.title}`);
+      for (const [msIdx, ms] of milestones.entries()) {
+        lines.push("", `## Milestone ${msIdx + 1}: ${ms.title}`);
         if (ms.objective?.trim()) {
           lines.push("", `> ${ms.objective.trim()}`);
         }
@@ -615,7 +645,7 @@ export function RoadmapDetailView({
       await api.moveTopicToMilestone(topicId, targetMilestoneId);
       setExpandedTopicMenuId(null);
       await Promise.all([loadDetail(), onDataChanged()]);
-      onNotify("Moved topic to selected day");
+      onNotify("Moved topic to selected milestone");
     } catch (err) {
       onError(formatError(err));
     }
@@ -696,7 +726,7 @@ export function RoadmapDetailView({
                   className="sn-btn"
                   onClick={() => void handleTogglePin()}
                 >
-                  {roadmap.isPinned ? "Unpin" : "Pin to sidebar"}
+                  {roadmap.isPinned ? "Unpin" : "Pin to Top"}
                 </button>
               )}
 
@@ -841,14 +871,14 @@ export function RoadmapDetailView({
               No milestones or topic notes yet. Switch to List to add milestones and open topic drawers.
             </p>
           ) : (
-            milestones.map((ms) => (
+            milestones.map((ms, msIdx) => (
               <section
                 key={`sheet-${ms.id}`}
                 className="border-b border-[var(--border)] pb-6 last:border-b-0"
               >
                 <div className="mb-3">
                   <span className="font-mono text-[0.6875rem] uppercase tracking-[0.06em] text-[var(--muted)]">
-                    Day {ms.dayNumber}
+                    Milestone {msIdx + 1}
                   </span>
                   <h2 className="text-base font-semibold tracking-tight text-[var(--text-primary)]">
                     {ms.title}
@@ -986,6 +1016,9 @@ export function RoadmapDetailView({
                 value={targetDaysDraft}
                 onChange={(e) => setTargetDaysDraft(Number(e.target.value))}
               />
+              <p className="mt-1 text-[0.6875rem] text-[var(--muted)]">
+                Auto-recalculates from milestone durations when milestones change.
+              </p>
             </div>
 
             <div>
@@ -1149,7 +1182,7 @@ export function RoadmapDetailView({
                   <div className="mb-2 flex flex-wrap items-baseline justify-between gap-3">
                     <div>
                       <div className="flex flex-wrap items-baseline gap-2.5">
-                        <span className="section-lbl tabular">Day {ms.dayNumber}</span>
+                        <span className="section-lbl tabular">Milestone {msIdx + 1}</span>
                         <h3 className="text-base font-semibold">{ms.title}</h3>
                         <span className="text-xs text-[var(--muted)] tabular">
                           {ms.status} · {doneCount}/{ms.topics.length} topics · {ms.durationDays}d
@@ -1204,7 +1237,7 @@ export function RoadmapDetailView({
                           className="sn-btn-quiet text-[var(--danger)]"
                           onClick={() => setConfirmDeleteMsId(ms.id)}
                         >
-                          Delete
+                          Delete Milestone
                         </button>
                       )}
                     </div>
@@ -1285,7 +1318,7 @@ export function RoadmapDetailView({
                                 onClick={() =>
                                   setDrawerState({
                                     topicId: topic.id,
-                                    milestoneTitle: `Day ${ms.dayNumber} · ${ms.title}`,
+                                    milestoneTitle: `Milestone ${msIdx + 1} · ${ms.title}`,
                                     focus: "notes",
                                   })
                                 }
@@ -1321,7 +1354,7 @@ export function RoadmapDetailView({
                                 onClick={() =>
                                   setDrawerState({
                                     topicId: topic.id,
-                                    milestoneTitle: `Day ${ms.dayNumber} · ${ms.title}`,
+                                    milestoneTitle: `Milestone ${msIdx + 1} · ${ms.title}`,
                                     focus: "resources",
                                   })
                                 }
@@ -1409,25 +1442,40 @@ export function RoadmapDetailView({
                                   Down
                                 </button>
                                 {milestones.length > 1 && (
-                                  <select
-                                    aria-label={`Move ${topic.title} to day`}
-                                    className="sn-input py-1 px-2 text-xs min-h-[28px] w-auto"
-                                    value=""
-                                    onChange={(e) =>
-                                      void handleMoveTopicToMilestone(topic.id, e.target.value)
-                                    }
-                                  >
-                                    <option value="" disabled>
-                                      Move to Day...
-                                    </option>
-                                    {milestones
-                                      .filter((m) => m.id !== ms.id)
-                                      .map((m) => (
-                                        <option key={m.id} value={m.id}>
-                                          Day {m.dayNumber} · {m.title}
-                                        </option>
-                                      ))}
-                                  </select>
+                                  <div className="relative">
+                                    <button
+                                      type="button"
+                                      className="sn-btn-quiet"
+                                      aria-expanded={moveMenuTopicId === topic.id}
+                                      onClick={() =>
+                                        setMoveMenuTopicId((prev) =>
+                                          prev === topic.id ? null : topic.id,
+                                        )
+                                      }
+                                    >
+                                      Move to Milestone…
+                                    </button>
+                                    {moveMenuTopicId === topic.id && (
+                                      <div className="absolute right-0 top-full z-30 mt-1 w-56 max-h-56 overflow-y-auto rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] shadow-lg p-1 space-y-0.5">
+                                        {milestones
+                                          .map((m, mIdx) => ({ m, mIdx }))
+                                          .filter(({ m }) => m.id !== ms.id)
+                                          .map(({ m, mIdx }) => (
+                                            <button
+                                              key={m.id}
+                                              type="button"
+                                              className="w-full text-left px-2.5 py-1.5 rounded-[var(--radius-sm)] text-xs truncate hover:bg-[var(--surface-hover)] text-[var(--text-primary)] cursor-pointer"
+                                              onClick={() => {
+                                                setMoveMenuTopicId(null);
+                                                void handleMoveTopicToMilestone(topic.id, m.id);
+                                              }}
+                                            >
+                                              Milestone {mIdx + 1} · {m.title}
+                                            </button>
+                                          ))}
+                                      </div>
+                                    )}
+                                  </div>
                                 )}
                                 {confirmDeleteTopicId === topic.id ? (
                                   <>

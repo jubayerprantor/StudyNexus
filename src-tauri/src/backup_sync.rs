@@ -26,12 +26,95 @@ use crate::db::backup_repo::{self, BackupImportSummary, ImportMode};
 use crate::db::DbError;
 use crate::desktop::BackupCustomTheme;
 
-const SNAPSHOT_PREFIX: &str = "studynexus-snapshot-";
+const UNIFIED_SNAPSHOT_PREFIX: &str = "sn-backup-";
+const UNIFIED_SNAPSHOT_DESKTOP_SUFFIX: &str = "-desktop.json.gz";
+const LEGACY_SNAPSHOT_PREFIX: &str = "studynexus-snapshot-";
+const SAFETY_SNAPSHOT_PREFIX: &str = "pre-restore-safety-";
 const SNAPSHOT_EXT: &str = ".json.gz";
 const LOCAL_ROTATION_KEEP: usize = 7;
+const SAFETY_ROTATION_KEEP: usize = 5;
+pub const MAX_COMPRESSED_SNAPSHOT_BYTES: usize = 25 * 1024 * 1024;
+pub const MAX_DECOMPRESSED_SNAPSHOT_BYTES: usize = 50 * 1024 * 1024;
+
+static SYNC_CONFIG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Writes `bytes` atomically via a temporary sibling file and rename.
+pub fn atomic_write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("config");
+    let tmp_name = format!("{file_name}.tmp-{}", std::process::id());
+    let tmp_path = path.with_file_name(tmp_name);
+    {
+        let mut f = fs::File::create(&tmp_path).map_err(|e| e.to_string())?;
+        std::io::Write::write_all(&mut f, bytes).map_err(|e| e.to_string())?;
+        let _ = f.sync_all();
+    }
+    if let Err(err) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err.to_string());
+    }
+    Ok(())
+}
+
+/// Backs up a corrupt config file before falling back to defaults.
+pub fn preserve_corrupt_config(path: &Path) {
+    let ts = Utc::now().timestamp();
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("config.json");
+    let corrupt_path = path.with_file_name(format!("{file_name}.corrupt-{ts}"));
+    if let Err(err) = fs::rename(path, &corrupt_path) {
+        tauri_plugin_log::log::warn!("Failed to preserve corrupt config {}: {err}", file_name);
+    } else {
+        tauri_plugin_log::log::warn!(
+            "Preserved corrupt config {} as {}",
+            file_name,
+            corrupt_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("corrupt")
+        );
+    }
+}
 const GDRIVE_SCOPE: &str = "https://www.googleapis.com/auth/drive.appdata";
 const KEYRING_SERVICE: &str = "com.studynexus.desktop";
 const KEYRING_USER: &str = "gdrive_refresh_token";
+
+/// Returns `true` if a filename matches the unified `sn-backup-*` or legacy `studynexus-snapshot-*` format.
+pub fn is_supported_snapshot_name(name: &str) -> bool {
+    let valid_prefix =
+        name.starts_with(UNIFIED_SNAPSHOT_PREFIX) || name.starts_with(LEGACY_SNAPSHOT_PREFIX);
+    let valid_ext = name.ends_with(SNAPSHOT_EXT) || name.ends_with(".json");
+    valid_prefix && valid_ext
+}
+
+/// Infers the originating platform (`"Desktop"`, `"Android"`, or `"Unknown"`) from a snapshot filename.
+pub fn snapshot_device_type(name: &str) -> &'static str {
+    let lower = name.to_ascii_lowercase();
+    if lower.contains("-android.") {
+        "Android"
+    } else if lower.contains("-desktop.") || lower.starts_with(LEGACY_SNAPSHOT_PREFIX) {
+        "Desktop"
+    } else {
+        "Unknown"
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GdriveSnapshotInfo {
+    pub id: String,
+    pub name: String,
+    pub modified_time: Option<String>,
+    pub size_bytes: Option<u64>,
+    pub device_type: String,
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,6 +154,8 @@ pub struct BackupSyncStatus {
     pub gdrive_connected: bool,
     pub gdrive_account_email: Option<String>,
     pub last_gdrive_synced_at: Option<String>,
+    pub has_pre_restore_safety_backup: bool,
+    pub latest_safety_backup_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -81,19 +166,45 @@ pub struct SyncExecutionResult {
     pub status: BackupSyncStatus,
 }
 
-pub fn load_sync_config(app_data_dir: &Path) -> BackupSyncConfig {
+fn load_sync_config_unlocked(app_data_dir: &Path) -> BackupSyncConfig {
     let path = app_data_dir.join("backup_sync_config.json");
     let Ok(raw) = fs::read_to_string(&path) else {
         return BackupSyncConfig::default();
     };
-    serde_json::from_str::<BackupSyncConfig>(&raw).unwrap_or_default()
+    match serde_json::from_str::<BackupSyncConfig>(&raw) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            tauri_plugin_log::log::warn!("Corrupt backup_sync_config.json: {err}");
+            preserve_corrupt_config(&path);
+            BackupSyncConfig::default()
+        }
+    }
+}
+
+pub fn load_sync_config(app_data_dir: &Path) -> BackupSyncConfig {
+    let _guard = SYNC_CONFIG_LOCK.lock();
+    load_sync_config_unlocked(app_data_dir)
 }
 
 pub fn save_sync_config(app_data_dir: &Path, cfg: &BackupSyncConfig) -> Result<(), String> {
-    fs::create_dir_all(app_data_dir).map_err(|e| e.to_string())?;
+    let _guard = SYNC_CONFIG_LOCK.lock();
     let path = app_data_dir.join("backup_sync_config.json");
     let json = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
-    fs::write(&path, json).map_err(|e| e.to_string())
+    atomic_write_file(&path, json.as_bytes())
+}
+
+/// Atomically reloads, mutates, and persists `backup_sync_config.json` under lock.
+pub fn update_sync_config<F>(app_data_dir: &Path, mutate: F) -> Result<BackupSyncConfig, String>
+where
+    F: FnOnce(&mut BackupSyncConfig),
+{
+    let _guard = SYNC_CONFIG_LOCK.lock();
+    let mut cfg = load_sync_config_unlocked(app_data_dir);
+    mutate(&mut cfg);
+    let path = app_data_dir.join("backup_sync_config.json");
+    let json = serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
+    atomic_write_file(&path, json.as_bytes())?;
+    Ok(cfg)
 }
 
 pub fn gdrive_client_credentials() -> Option<(String, String)> {
@@ -178,27 +289,39 @@ pub fn build_compressed_snapshot_with_themes(
     custom_themes: Option<Vec<BackupCustomTheme>>,
     active_theme: Option<String>,
 ) -> Result<(String, Vec<u8>), DbError> {
-    let json =
-        backup_repo::export_backup_json_with_themes(conn, now, custom_themes, active_theme)?;
+    let json = backup_repo::export_backup_json_with_themes(conn, now, custom_themes, active_theme)?;
     let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
     encoder.write_all(json.as_bytes())?;
     let gz_bytes = encoder.finish()?;
     let filename = format!(
-        "{SNAPSHOT_PREFIX}{}{SNAPSHOT_EXT}",
-        now.format("%Y%m%dT%H%M%SZ")
+        "{UNIFIED_SNAPSHOT_PREFIX}{}{UNIFIED_SNAPSHOT_DESKTOP_SUFFIX}",
+        now.format("%Y%m%d-%H%M%S")
     );
     Ok((filename, gz_bytes))
 }
 
-/// Decompresses a `.json.gz` snapshot (or reads plain UTF-8 JSON if uncompressed).
+/// Decompresses a `.json.gz` snapshot (or reads plain UTF-8 JSON if uncompressed)
+/// with strict compressed (25 MB) and decompressed (50 MB) size limits.
 pub fn decompress_snapshot_bytes(bytes: &[u8]) -> Result<String, String> {
+    if bytes.len() > MAX_COMPRESSED_SNAPSHOT_BYTES {
+        return Err(format!(
+            "Snapshot exceeds maximum compressed size of {} MB.",
+            MAX_COMPRESSED_SNAPSHOT_BYTES / (1024 * 1024)
+        ));
+    }
     if bytes.len() >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b {
-        let mut decoder = GzDecoder::new(bytes);
-        let mut out = String::new();
+        let mut decoder = GzDecoder::new(bytes).take((MAX_DECOMPRESSED_SNAPSHOT_BYTES + 1) as u64);
+        let mut out = Vec::new();
         decoder
-            .read_to_string(&mut out)
+            .read_to_end(&mut out)
             .map_err(|e| format!("Failed to decompress snapshot: {e}"))?;
-        Ok(out)
+        if out.len() > MAX_DECOMPRESSED_SNAPSHOT_BYTES {
+            return Err(format!(
+                "Decompressed snapshot exceeds maximum size of {} MB.",
+                MAX_DECOMPRESSED_SNAPSHOT_BYTES / (1024 * 1024)
+            ));
+        }
+        String::from_utf8(out).map_err(|e| format!("Invalid UTF-8 snapshot: {e}"))
     } else {
         String::from_utf8(bytes.to_vec()).map_err(|e| format!("Invalid UTF-8 snapshot: {e}"))
     }
@@ -210,17 +333,113 @@ fn list_local_snapshot_files(dir: &Path) -> Vec<(String, PathBuf)> {
         return files;
     };
     for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if !ft.is_file() {
             continue;
         }
+        let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with(SNAPSHOT_PREFIX) && name.ends_with(SNAPSHOT_EXT) {
+        if is_supported_snapshot_name(&name) {
             files.push((name, path));
         }
     }
     files.sort_by(|a, b| b.0.cmp(&a.0));
     files
+}
+
+fn safety_backup_dir(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join("backups")
+}
+
+fn list_safety_backup_files(app_data_dir: &Path) -> Vec<(String, PathBuf)> {
+    let dir = safety_backup_dir(app_data_dir);
+    let mut files = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return files;
+    };
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if !ft.is_file() {
+            continue;
+        }
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with(SAFETY_SNAPSHOT_PREFIX) && name.ends_with(SNAPSHOT_EXT) {
+            files.push((name, path));
+        }
+    }
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files
+}
+
+/// Writes a compressed pre-restore safety snapshot before any `Replace all` operation,
+/// rotating older safety backups to keep the latest 5.
+pub fn write_pre_restore_safety_backup(
+    app_data_dir: &Path,
+    conn: &Connection,
+    now: DateTime<Utc>,
+    custom_themes: Option<Vec<BackupCustomTheme>>,
+    active_theme: Option<String>,
+) -> Result<PathBuf, String> {
+    let json = backup_repo::export_backup_json_with_themes(conn, now, custom_themes, active_theme)
+        .map_err(|e| format!("Failed to serialize pre-restore safety backup: {e}"))?;
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder
+        .write_all(json.as_bytes())
+        .map_err(|e| format!("Failed to compress safety backup: {e}"))?;
+    let gz_bytes = encoder
+        .finish()
+        .map_err(|e| format!("Failed to finalize safety backup: {e}"))?;
+
+    let dir = safety_backup_dir(app_data_dir);
+    fs::create_dir_all(&dir).map_err(|e| format!("Failed to create safety backup folder: {e}"))?;
+    let filename = format!(
+        "{SAFETY_SNAPSHOT_PREFIX}{}{SNAPSHOT_EXT}",
+        now.format("%Y%m%d-%H%M%S")
+    );
+    let target = dir.join(&filename);
+    let tmp = dir.join(format!(".{filename}.tmp"));
+    fs::write(&tmp, &gz_bytes).map_err(|e| format!("Failed to write safety backup: {e}"))?;
+    fs::rename(&tmp, &target).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("Failed to finalize safety backup: {e}")
+    })?;
+
+    for (_name, old_path) in list_safety_backup_files(app_data_dir)
+        .into_iter()
+        .skip(SAFETY_ROTATION_KEEP)
+    {
+        let _ = fs::remove_file(old_path);
+    }
+    Ok(target)
+}
+
+/// Reads and decompresses the newest pre-restore safety backup.
+pub fn read_latest_safety_backup_json(app_data_dir: &Path) -> Result<(String, String), String> {
+    let files = list_safety_backup_files(app_data_dir);
+    let (name, path) = files
+        .first()
+        .ok_or_else(|| "No pre-restore safety backup found.".to_string())?;
+    let bytes = fs::read(path).map_err(|e| format!("Failed to read safety backup: {e}"))?;
+    let json = decompress_snapshot_bytes(&bytes)?;
+    Ok((name.clone(), json))
+}
+
+fn latest_safety_backup_info(app_data_dir: &Path) -> (bool, Option<String>) {
+    let files = list_safety_backup_files(app_data_dir);
+    let Some((name, path)) = files.first() else {
+        return (false, None);
+    };
+    let modified = fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .map(|st| DateTime::<Utc>::from(st).to_rfc3339())
+        .or_else(|| Some(name.clone()));
+    (true, modified)
 }
 
 /// Writes a compressed snapshot into `sync_dir` and rotates old snapshots, keeping the latest 7.
@@ -229,6 +448,14 @@ pub fn write_local_snapshot_and_rotate(
     filename: &str,
     gz_bytes: &[u8],
 ) -> Result<PathBuf, String> {
+    if !sync_dir.is_absolute() {
+        return Err("Local sync folder must be an absolute path.".to_string());
+    }
+    if let Ok(meta) = fs::symlink_metadata(sync_dir) {
+        if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+            return Err("Refusing to write to a symlink or non-directory sync path.".to_string());
+        }
+    }
     fs::create_dir_all(sync_dir).map_err(|e| format!("Failed to create sync folder: {e}"))?;
     let target_path = sync_dir.join(filename);
     let tmp_path = sync_dir.join(format!(".{filename}.tmp"));
@@ -251,6 +478,17 @@ pub fn read_latest_local_snapshot_json(sync_dir: &Path) -> Result<String, String
     let (_, latest_path) = files
         .first()
         .ok_or_else(|| "No StudyNexus snapshots found in the selected local folder.".to_string())?;
+    let meta = fs::symlink_metadata(latest_path)
+        .map_err(|e| format!("Failed to inspect snapshot: {e}"))?;
+    if !meta.file_type().is_file() {
+        return Err("Refusing to read non-regular snapshot file.".to_string());
+    }
+    if meta.len() > MAX_COMPRESSED_SNAPSHOT_BYTES as u64 {
+        return Err(format!(
+            "Snapshot exceeds maximum compressed size of {} MB.",
+            MAX_COMPRESSED_SNAPSHOT_BYTES / (1024 * 1024)
+        ));
+    }
     let bytes = fs::read(latest_path).map_err(|e| format!("Failed to read snapshot: {e}"))?;
     decompress_snapshot_bytes(&bytes)
 }
@@ -273,6 +511,8 @@ pub fn build_sync_status(app_data_dir: &Path) -> BackupSyncStatus {
         .map(Path::new)
         .map(|p| list_local_snapshot_files(p).len())
         .unwrap_or(0);
+    let (has_pre_restore_safety_backup, latest_safety_backup_at) =
+        latest_safety_backup_info(app_data_dir);
     BackupSyncStatus {
         local_sync_enabled: cfg.local_sync_enabled,
         local_sync_dir: cfg.local_sync_dir,
@@ -283,6 +523,8 @@ pub fn build_sync_status(app_data_dir: &Path) -> BackupSyncStatus {
         gdrive_connected: cfg.gdrive_connected,
         gdrive_account_email: cfg.gdrive_account_email,
         last_gdrive_synced_at: cfg.last_gdrive_synced_at,
+        has_pre_restore_safety_backup,
+        latest_safety_backup_at,
     }
 }
 
@@ -296,7 +538,7 @@ fn save_refresh_token(token: &str) -> Result<(), String> {
         .map_err(|e| format!("OS keychain error saving refresh token: {e}"))
 }
 
-fn load_refresh_token() -> Result<String, String> {
+pub(crate) fn load_refresh_token() -> Result<String, String> {
     keyring_entry()?
         .get_password()
         .map_err(|e| format!("OS keychain error reading refresh token: {e}"))
@@ -315,14 +557,59 @@ pub fn open_url_in_os(url: &str) -> Result<(), String> {
     }
     let clean = parsed.as_str();
     #[cfg(target_os = "windows")]
-    let status = std::process::Command::new("rundll32")
-        .args(["url.dll,FileProtocolHandler", clean])
-        .spawn();
+    {
+        use std::os::windows::ffi::OsStrExt;
+        extern "system" {
+            fn ShellExecuteW(
+                hwnd: isize,
+                lp_operation: *const u16,
+                lp_file: *const u16,
+                lp_parameters: *const u16,
+                lp_directory: *const u16,
+                n_show_cmd: i32,
+            ) -> isize;
+        }
+        let op: Vec<u16> = std::ffi::OsStr::new("open")
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let file: Vec<u16> = std::ffi::OsStr::new(clean)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let res = unsafe {
+            ShellExecuteW(
+                0,
+                op.as_ptr(),
+                file.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+            )
+        };
+        if res <= 32 {
+            return Err(format!(
+                "Failed to open URL in browser (ShellExecuteW code {res})"
+            ));
+        }
+        Ok(())
+    }
     #[cfg(target_os = "macos")]
-    let status = std::process::Command::new("open").arg(clean).spawn();
+    {
+        std::process::Command::new("open")
+            .arg(clean)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
     #[cfg(all(unix, not(target_os = "macos")))]
-    let status = std::process::Command::new("xdg-open").arg(clean).spawn();
-    status.map(|_| ()).map_err(|e| e.to_string())
+    {
+        std::process::Command::new("xdg-open")
+            .arg(clean)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
 }
 
 #[derive(Deserialize)]
@@ -351,6 +638,60 @@ struct DriveFileListResponse {
 struct DriveFileItem {
     id: String,
     name: String,
+    #[serde(rename = "modifiedTime")]
+    modified_time: Option<String>,
+    #[serde(default)]
+    size: Option<serde_json::Value>,
+}
+
+/// Parses Google Drive `files(id,name,modifiedTime,size)` JSON into sorted snapshot metadata.
+pub fn parse_gdrive_snapshot_list(bytes: &[u8]) -> Result<Vec<GdriveSnapshotInfo>, String> {
+    let parsed = serde_json::from_slice::<DriveFileListResponse>(bytes)
+        .map_err(|e| format!("Invalid Google Drive file list: {e}"))?;
+    let snapshots = parsed
+        .files
+        .into_iter()
+        .filter(|f| is_supported_snapshot_name(&f.name))
+        .map(|f| {
+            let size_bytes = match f.size {
+                Some(serde_json::Value::Number(n)) => n.as_u64(),
+                Some(serde_json::Value::String(s)) => s.parse::<u64>().ok(),
+                _ => None,
+            };
+            let device_type = snapshot_device_type(&f.name).to_string();
+            GdriveSnapshotInfo {
+                id: f.id,
+                name: f.name,
+                modified_time: f.modified_time,
+                size_bytes,
+                device_type,
+            }
+        })
+        .collect();
+    Ok(snapshots)
+}
+
+fn build_http_client(read_timeout_secs: u64) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(read_timeout_secs))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+pub(crate) fn clear_gdrive_auth_state(app_data_dir: &Path) {
+    clear_refresh_token();
+    let mut cfg = load_sync_config(app_data_dir);
+    if cfg.gdrive_connected || cfg.gdrive_account_email.is_some() {
+        cfg.gdrive_connected = false;
+        cfg.gdrive_account_email = None;
+        let _ = save_sync_config(app_data_dir, &cfg);
+    }
+}
+
+fn is_auth_revoked_response(status: reqwest::StatusCode, body: &str) -> bool {
+    status == reqwest::StatusCode::UNAUTHORIZED
+        || (status == reqwest::StatusCode::BAD_REQUEST && body.contains("invalid_grant"))
 }
 
 async fn exchange_auth_code(
@@ -382,13 +723,16 @@ async fn exchange_auth_code(
     let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
     if !status.is_success() {
         let msg = String::from_utf8_lossy(&bytes);
-        return Err(format!("Google OAuth token exchange failed ({status}): {msg}"));
+        return Err(format!(
+            "Google OAuth token exchange failed ({status}): {msg}"
+        ));
     }
     serde_json::from_slice::<OAuthTokenResponse>(&bytes)
         .map_err(|e| format!("Invalid OAuth token JSON: {e}"))
 }
 
 async fn refresh_access_token(
+    app_data_dir: &Path,
     client: &reqwest::Client,
     client_id: &str,
     client_secret: &str,
@@ -413,6 +757,13 @@ async fn refresh_access_token(
     let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
     if !status.is_success() {
         let msg = String::from_utf8_lossy(&bytes);
+        if is_auth_revoked_response(status, &msg) {
+            clear_gdrive_auth_state(app_data_dir);
+            return Err(
+                "Google Drive authorization expired or was revoked. Please reconnect Google Drive."
+                    .to_string(),
+            );
+        }
         return Err(format!("Google Drive session expired ({status}): {msg}"));
     }
     let parsed = serde_json::from_slice::<OAuthTokenResponse>(&bytes)
@@ -440,8 +791,9 @@ async fn fetch_gdrive_user_email(client: &reqwest::Client, access_token: &str) -
 /// Runs desktop OAuth 2.0 PKCE with a temporary `127.0.0.1` loopback listener,
 /// stores the refresh token in the OS keychain, and updates `backup_sync_config.json`.
 pub async fn connect_google_drive(app_data_dir: &Path) -> Result<BackupSyncStatus, String> {
-    let (client_id, client_secret) = gdrive_client_credentials()
-        .ok_or_else(|| "Google Drive OAuth credentials are not configured in this build.".to_string())?;
+    let (client_id, client_secret) = gdrive_client_credentials().ok_or_else(|| {
+        "Google Drive OAuth credentials are not configured in this build.".to_string()
+    })?;
 
     let mut verifier_bytes = [0u8; 32];
     rand::rng().fill_bytes(&mut verifier_bytes);
@@ -460,8 +812,8 @@ pub async fn connect_google_drive(app_data_dir: &Path) -> Result<BackupSyncStatu
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let redirect_uri = format!("http://127.0.0.1:{port}/callback");
 
-    let mut auth_url = Url::parse("https://accounts.google.com/o/oauth2/v2/auth")
-        .map_err(|e| e.to_string())?;
+    let mut auth_url =
+        Url::parse("https://accounts.google.com/o/oauth2/v2/auth").map_err(|e| e.to_string())?;
     auth_url
         .query_pairs_mut()
         .append_pair("client_id", &client_id)
@@ -476,21 +828,48 @@ pub async fn connect_google_drive(app_data_dir: &Path) -> Result<BackupSyncStatu
 
     open_url_in_os(auth_url.as_str())?;
 
-    let (mut stream, _) = tokio::time::timeout(Duration::from_secs(180), listener.accept())
-        .await
-        .map_err(|_| "Google Drive sign-in timed out after 3 minutes.".to_string())?
-        .map_err(|e| format!("Loopback connection error: {e}"))?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(180);
+    let mut callback_result: Option<(tokio::net::TcpStream, Url)> = None;
 
-    let mut reader = BufReader::new(&mut stream);
-    let mut request_line = String::new();
-    reader
-        .read_line(&mut request_line)
-        .await
-        .map_err(|e| e.to_string())?;
+    while tokio::time::Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let (mut stream, _) = tokio::time::timeout(remaining, listener.accept())
+            .await
+            .map_err(|_| "Google Drive sign-in timed out after 3 minutes.".to_string())?
+            .map_err(|e| format!("Loopback connection error: {e}"))?;
 
-    let raw_target = request_line.split_whitespace().nth(1).unwrap_or("/");
-    let callback_url = Url::parse(&format!("http://127.0.0.1:{port}{raw_target}"))
-        .map_err(|_| "Invalid OAuth callback URL".to_string())?;
+        let mut request_line = String::new();
+        {
+            use tokio::io::AsyncReadExt;
+            let mut limited = BufReader::new((&mut stream).take(8192));
+            let read_res = tokio::time::timeout(
+                Duration::from_secs(10),
+                limited.read_line(&mut request_line),
+            )
+            .await;
+            if !matches!(read_res, Ok(Ok(n)) if n > 0) {
+                continue;
+            }
+        }
+
+        let raw_target = request_line.split_whitespace().nth(1).unwrap_or("/");
+        let Ok(parsed_url) = Url::parse(&format!("http://127.0.0.1:{port}{raw_target}")) else {
+            continue;
+        };
+        if parsed_url.path() != "/callback" {
+            let _ = stream
+                .write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await;
+            continue;
+        }
+        callback_result = Some((stream, parsed_url));
+        break;
+    }
+
+    let (mut stream, callback_url) = callback_result
+        .ok_or_else(|| "Google Drive sign-in timed out waiting for OAuth callback.".to_string())?;
 
     let mut code: Option<String> = None;
     let mut state: Option<String> = None;
@@ -516,7 +895,19 @@ pub async fn connect_google_drive(app_data_dir: &Path) -> Result<BackupSyncStatu
         return Err(format!("Google sign-in returned error: {err_name}"));
     }
 
-    if state.as_deref() != Some(expected_state.as_str()) {
+    let state_matches = state.as_deref().is_some_and(|s| {
+        let a = s.as_bytes();
+        let b = expected_state.as_bytes();
+        if a.len() != b.len() {
+            return false;
+        }
+        let mut diff = 0_u8;
+        for (x, y) in a.iter().zip(b.iter()) {
+            diff |= x ^ y;
+        }
+        diff == 0
+    });
+    if !state_matches {
         let resp = format!(
             "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html_err}",
             html_err.len()
@@ -533,10 +924,7 @@ pub async fn connect_google_drive(app_data_dir: &Path) -> Result<BackupSyncStatu
     let _ = stream.write_all(resp_http.as_bytes()).await;
     drop(listener);
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = build_http_client(20)?;
 
     let token_res = exchange_auth_code(
         &client,
@@ -562,6 +950,38 @@ pub async fn connect_google_drive(app_data_dir: &Path) -> Result<BackupSyncStatu
     Ok(build_sync_status(app_data_dir))
 }
 
+fn validate_gdrive_file_id(id: &str) -> Result<&str, String> {
+    if !id.is_empty()
+        && id.len() <= 256
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        Ok(id)
+    } else {
+        Err("Invalid Google Drive file identifier.".to_string())
+    }
+}
+
+/// Best-effort revocation of a Google OAuth refresh token on disconnect.
+pub async fn revoke_refresh_token(refresh_token: &str) {
+    let Ok(client) = build_http_client(5) else {
+        return;
+    };
+    let body = form_urlencoded::Serializer::new(String::new())
+        .append_pair("token", refresh_token)
+        .finish();
+    let _ = tokio::time::timeout(
+        Duration::from_secs(5),
+        client
+            .post("https://oauth2.googleapis.com/revoke")
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(body)
+            .send(),
+    )
+    .await;
+}
+
 /// Uploads a compressed snapshot to the hidden `appDataFolder` on Google Drive
 /// and prunes older snapshots beyond the latest 7.
 pub async fn upload_snapshot_to_gdrive(
@@ -571,14 +991,19 @@ pub async fn upload_snapshot_to_gdrive(
 ) -> Result<(), String> {
     let (client_id, client_secret) = gdrive_client_credentials()
         .ok_or_else(|| "Google Drive OAuth credentials are not configured.".to_string())?;
-    let refresh_token = load_refresh_token()?;
+    let refresh_token = load_refresh_token().inspect_err(|_| {
+        clear_gdrive_auth_state(app_data_dir);
+    })?;
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(25))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let access_token =
-        refresh_access_token(&client, &client_id, &client_secret, &refresh_token).await?;
+    let client = build_http_client(25)?;
+    let access_token = refresh_access_token(
+        app_data_dir,
+        &client,
+        &client_id,
+        &client_secret,
+        &refresh_token,
+    )
+    .await?;
 
     let boundary = "studynexus_appdata_boundary_7f9a";
     let metadata_json = serde_json::json!({
@@ -612,30 +1037,37 @@ pub async fn upload_snapshot_to_gdrive(
     let status = upload_resp.status();
     if !status.is_success() {
         let msg = upload_resp.text().await.unwrap_or_default();
+        if is_auth_revoked_response(status, &msg) {
+            clear_gdrive_auth_state(app_data_dir);
+            return Err(
+                "Google Drive authorization expired or was revoked. Please reconnect Google Drive."
+                    .to_string(),
+            );
+        }
         return Err(format!("Google Drive upload error ({status}): {msg}"));
     }
 
     // Rotate remote snapshots inside appDataFolder, keeping latest 7.
     if let Ok(list_resp) = client
-        .get("https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&fields=files(id,name)&orderBy=createdTime%20desc&pageSize=30")
+        .get("https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&fields=files(id,name)&orderBy=modifiedTime%20desc&pageSize=30")
         .bearer_auth(&access_token)
         .send()
         .await
     {
         if list_resp.status().is_success() {
             if let Ok(bytes) = list_resp.bytes().await {
-                if let Ok(parsed) = serde_json::from_slice::<DriveFileListResponse>(&bytes) {
-                    let snapshots: Vec<DriveFileItem> = parsed
-                        .files
-                        .into_iter()
-                        .filter(|f| f.name.starts_with(SNAPSHOT_PREFIX))
-                        .collect();
+                if let Ok(snapshots) = parse_gdrive_snapshot_list(&bytes) {
                     for old in snapshots.into_iter().skip(LOCAL_ROTATION_KEEP) {
-                        let _ = client
-                            .delete(format!("https://www.googleapis.com/drive/v3/files/{}", old.id))
-                            .bearer_auth(&access_token)
-                            .send()
-                            .await;
+                        if validate_gdrive_file_id(&old.id).is_ok() {
+                            let _ = client
+                                .delete(format!(
+                                    "https://www.googleapis.com/drive/v3/files/{}",
+                                    old.id
+                                ))
+                                .bearer_auth(&access_token)
+                                .send()
+                                .await;
+                        }
                     }
                 }
             }
@@ -648,21 +1080,26 @@ pub async fn upload_snapshot_to_gdrive(
     Ok(())
 }
 
-/// Downloads the latest snapshot JSON from Google Drive `appDataFolder` without mutating SQLite.
-pub async fn download_latest_gdrive_snapshot_json() -> Result<String, String> {
+/// Lists recent StudyNexus snapshots stored in Google Drive `appDataFolder`.
+pub async fn list_gdrive_snapshots(app_data_dir: &Path) -> Result<Vec<GdriveSnapshotInfo>, String> {
     let (client_id, client_secret) = gdrive_client_credentials()
         .ok_or_else(|| "Google Drive OAuth credentials are not configured.".to_string())?;
-    let refresh_token = load_refresh_token()?;
+    let refresh_token = load_refresh_token().inspect_err(|_| {
+        clear_gdrive_auth_state(app_data_dir);
+    })?;
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(25))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let access_token =
-        refresh_access_token(&client, &client_id, &client_secret, &refresh_token).await?;
+    let client = build_http_client(25)?;
+    let access_token = refresh_access_token(
+        app_data_dir,
+        &client,
+        &client_id,
+        &client_secret,
+        &refresh_token,
+    )
+    .await?;
 
     let list_resp = client
-        .get("https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&fields=files(id,name)&orderBy=createdTime%20desc&pageSize=20")
+        .get("https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&orderBy=modifiedTime%20desc&pageSize=10&fields=files(id,name,modifiedTime,size)")
         .bearer_auth(&access_token)
         .send()
         .await
@@ -672,21 +1109,79 @@ pub async fn download_latest_gdrive_snapshot_json() -> Result<String, String> {
     let bytes = list_resp.bytes().await.map_err(|e| e.to_string())?;
     if !status.is_success() {
         let msg = String::from_utf8_lossy(&bytes);
+        if is_auth_revoked_response(status, &msg) {
+            clear_gdrive_auth_state(app_data_dir);
+            return Err(
+                "Google Drive authorization expired or was revoked. Please reconnect Google Drive."
+                    .to_string(),
+            );
+        }
         return Err(format!("Google Drive list error ({status}): {msg}"));
     }
 
-    let parsed = serde_json::from_slice::<DriveFileListResponse>(&bytes)
-        .map_err(|e| format!("Invalid Google Drive file list: {e}"))?;
-    let latest = parsed
-        .files
-        .into_iter()
-        .find(|f| f.name.starts_with(SNAPSHOT_PREFIX))
-        .ok_or_else(|| "No StudyNexus backup snapshots found in Google Drive.".to_string())?;
+    parse_gdrive_snapshot_list(&bytes)
+}
 
-    let dl_resp = client
+/// Downloads a specific (or latest) snapshot JSON from Google Drive `appDataFolder` without mutating SQLite.
+pub async fn download_gdrive_snapshot_json(
+    app_data_dir: &Path,
+    file_id: Option<&str>,
+) -> Result<(String, String), String> {
+    let (client_id, client_secret) = gdrive_client_credentials()
+        .ok_or_else(|| "Google Drive OAuth credentials are not configured.".to_string())?;
+    let refresh_token = load_refresh_token().inspect_err(|_| {
+        clear_gdrive_auth_state(app_data_dir);
+    })?;
+
+    let client = build_http_client(25)?;
+    let access_token = refresh_access_token(
+        app_data_dir,
+        &client,
+        &client_id,
+        &client_secret,
+        &refresh_token,
+    )
+    .await?;
+
+    let (target_id, target_name) = match file_id {
+        Some(id) if !id.trim().is_empty() => {
+            (validate_gdrive_file_id(id.trim())?.to_string(), None)
+        }
+        _ => {
+            let list_resp = client
+                .get("https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&orderBy=modifiedTime%20desc&pageSize=10&fields=files(id,name,modifiedTime,size)")
+                .bearer_auth(&access_token)
+                .send()
+                .await
+                .map_err(|e| format!("Failed to list Google Drive backups: {e}"))?;
+
+            let status = list_resp.status();
+            let bytes = list_resp.bytes().await.map_err(|e| e.to_string())?;
+            if !status.is_success() {
+                let msg = String::from_utf8_lossy(&bytes);
+                if is_auth_revoked_response(status, &msg) {
+                    clear_gdrive_auth_state(app_data_dir);
+                    return Err(
+                        "Google Drive authorization expired or was revoked. Please reconnect Google Drive."
+                            .to_string(),
+                    );
+                }
+                return Err(format!("Google Drive list error ({status}): {msg}"));
+            }
+
+            let latest = parse_gdrive_snapshot_list(&bytes)?
+                .into_iter()
+                .next()
+                .ok_or_else(|| {
+                    "No StudyNexus backup snapshots found in Google Drive.".to_string()
+                })?;
+            (latest.id, Some(latest.name))
+        }
+    };
+
+    let mut dl_resp = client
         .get(format!(
-            "https://www.googleapis.com/drive/v3/files/{}?alt=media",
-            latest.id
+            "https://www.googleapis.com/drive/v3/files/{target_id}?alt=media"
         ))
         .bearer_auth(&access_token)
         .send()
@@ -694,11 +1189,36 @@ pub async fn download_latest_gdrive_snapshot_json() -> Result<String, String> {
         .map_err(|e| format!("Failed to download Google Drive snapshot: {e}"))?;
 
     let dl_status = dl_resp.status();
-    let dl_bytes = dl_resp.bytes().await.map_err(|e| e.to_string())?;
+    if let Some(len) = dl_resp.content_length() {
+        if len > MAX_COMPRESSED_SNAPSHOT_BYTES as u64 {
+            return Err(format!(
+                "Google Drive snapshot exceeds maximum size of {} MB.",
+                MAX_COMPRESSED_SNAPSHOT_BYTES / (1024 * 1024)
+            ));
+        }
+    }
+    let mut dl_bytes = Vec::new();
+    while let Some(chunk) = dl_resp.chunk().await.map_err(|e| e.to_string())? {
+        if dl_bytes.len().saturating_add(chunk.len()) > MAX_COMPRESSED_SNAPSHOT_BYTES {
+            return Err(format!(
+                "Google Drive snapshot exceeds maximum size of {} MB.",
+                MAX_COMPRESSED_SNAPSHOT_BYTES / (1024 * 1024)
+            ));
+        }
+        dl_bytes.extend_from_slice(&chunk);
+    }
     if !dl_status.is_success() {
         let msg = String::from_utf8_lossy(&dl_bytes);
+        if is_auth_revoked_response(dl_status, &msg) {
+            clear_gdrive_auth_state(app_data_dir);
+            return Err(
+                "Google Drive authorization expired or was revoked. Please reconnect Google Drive."
+                    .to_string(),
+            );
+        }
         return Err(format!("Google Drive download error ({dl_status}): {msg}"));
     }
 
-    decompress_snapshot_bytes(&dl_bytes)
+    let json = decompress_snapshot_bytes(&dl_bytes)?;
+    Ok((target_name.unwrap_or(target_id), json))
 }

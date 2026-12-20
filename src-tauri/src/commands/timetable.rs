@@ -111,6 +111,12 @@ pub fn add_ics_file_source(
     state: State<'_, AppState>,
     input: AddIcsFileInput,
 ) -> Result<CalendarSourceRecord, CommandError> {
+    if input.raw_ics.len() > MAX_ICS_BYTES {
+        return Err(CommandError {
+            code: "validation",
+            message: "validation error: calendar file exceeds 5 MB limit".into(),
+        });
+    }
     let db = state.lock_db()?;
     Ok(timetable_repo::save_ics_source(
         db.conn(),
@@ -216,6 +222,77 @@ pub fn delete_calendar_source(
     )?)
 }
 
+fn is_forbidden_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_multicast()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || (o[0] == 100 && (o[1] & 0b1100_0000) == 64) // CGNAT 100.64.0.0/10
+                || o[0] == 0
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_forbidden_ip(std::net::IpAddr::V4(mapped));
+            }
+            let seg0 = v6.segments()[0];
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (seg0 & 0xfe00) == 0xfc00 // unique local fc00::/7
+                || (seg0 & 0xffc0) == 0xfe80 // link-local fe80::/10
+        }
+    }
+}
+
+fn validate_public_https_url_sync(parsed: &url::Url) -> Result<(), String> {
+    if parsed.scheme() != "https" {
+        return Err("calendar URL must use https:// (or webcal://)".into());
+    }
+    let Some(host_str) = parsed.host_str() else {
+        return Err("calendar URL is missing a host".into());
+    };
+    let host_lower = host_str.trim_end_matches('.').to_ascii_lowercase();
+    if host_lower.is_empty()
+        || host_lower == "localhost"
+        || host_lower.ends_with(".localhost")
+        || host_lower.ends_with(".local")
+        || host_lower.ends_with(".internal")
+    {
+        return Err("calendar URL cannot target localhost or local network hosts".into());
+    }
+    match parsed.host() {
+        Some(url::Host::Ipv4(v4)) => {
+            if is_forbidden_ip(std::net::IpAddr::V4(v4)) {
+                return Err("calendar URL cannot target private or loopback IP addresses".into());
+            }
+        }
+        Some(url::Host::Ipv6(v6)) => {
+            if is_forbidden_ip(std::net::IpAddr::V6(v6)) {
+                return Err("calendar URL cannot target private or loopback IP addresses".into());
+            }
+        }
+        Some(url::Host::Domain(domain)) => {
+            let port = parsed.port_or_known_default().unwrap_or(443);
+            if let Ok(addrs) = std::net::ToSocketAddrs::to_socket_addrs(&(domain, port)) {
+                for addr in addrs {
+                    if is_forbidden_ip(addr.ip()) {
+                        return Err(
+                            "calendar URL resolves to a private or loopback IP address".into()
+                        );
+                    }
+                }
+            }
+        }
+        None => return Err("calendar URL has an invalid host".into()),
+    }
+    Ok(())
+}
+
 fn normalize_ics_url(raw: &str) -> Result<String, CommandError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -226,42 +303,90 @@ fn normalize_ics_url(raw: &str) -> Result<String, CommandError> {
     }
 
     let lower = trimmed.to_ascii_lowercase();
-    if let Some(rest) = trimmed.strip_prefix("webcal://").or_else(|| {
-        if lower.starts_with("webcal://") {
-            Some(&trimmed[9..])
-        } else {
-            None
-        }
-    }) {
-        return Ok(format!("https://{rest}"));
-    }
-
-    if lower.starts_with("https://") || lower.starts_with("http://") {
-        Ok(trimmed.to_string())
+    let candidate = if lower.starts_with("webcal://") {
+        format!("https://{}", &trimmed[9..])
+    } else if lower.starts_with("https://") {
+        trimmed.to_string()
     } else {
-        Err(CommandError {
+        return Err(CommandError {
             code: "validation",
-            message: "validation error: calendar URL must start with https://, http://, or webcal://".into(),
-        })
+            message: "validation error: calendar URL must start with https:// or webcal://".into(),
+        });
+    };
+
+    let parsed = url::Url::parse(&candidate).map_err(|_| CommandError {
+        code: "validation",
+        message: "validation error: invalid calendar URL".into(),
+    })?;
+    validate_public_https_url_sync(&parsed).map_err(|msg| CommandError {
+        code: "validation",
+        message: format!("validation error: {msg}"),
+    })?;
+
+    Ok(parsed.to_string())
+}
+
+fn sanitize_reqwest_error(err: &reqwest::Error) -> &'static str {
+    if err.is_timeout() {
+        "request timed out"
+    } else if err.is_redirect() {
+        "redirect blocked or too many redirects"
+    } else if err.is_connect() {
+        "connection failed"
+    } else if let Some(status) = err.status() {
+        if status.is_client_error() {
+            "HTTP 4xx error"
+        } else if status.is_server_error() {
+            "HTTP 5xx error"
+        } else {
+            "HTTP error"
+        }
+    } else {
+        "network error"
     }
 }
 
 async fn fetch_ics_over_http(url: &str) -> Result<String, CommandError> {
+    let parsed = url::Url::parse(url).map_err(|_| CommandError {
+        code: "validation",
+        message: "validation error: invalid calendar URL".into(),
+    })?;
+    validate_public_https_url_sync(&parsed).map_err(|msg| CommandError {
+        code: "validation",
+        message: format!("validation error: {msg}"),
+    })?;
+
+    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.error("too many redirects");
+        }
+        if let Err(msg) = validate_public_https_url_sync(attempt.url()) {
+            return attempt.error(msg);
+        }
+        attempt.follow()
+    });
+
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(ICS_HTTP_TIMEOUT_SECS))
+        .redirect(redirect_policy)
         .user_agent("StudyNexusDesktop/0.1")
         .build()
-        .map_err(|err| CommandError {
+        .map_err(|_| CommandError {
             code: "network",
-            message: format!("failed to initialize HTTP client: {err}"),
+            message: "failed to initialize HTTP client".into(),
         })?;
 
-    let response = client.get(url).send().await.map_err(|err| CommandError {
-        code: "network",
-        message: format!(
-            "could not reach calendar URL (offline or timed out); cached events were kept: {err}"
-        ),
-    })?;
+    let mut response = client
+        .get(parsed)
+        .send()
+        .await
+        .map_err(|err| CommandError {
+            code: "network",
+            message: format!(
+                "could not reach calendar URL ({}); cached events were kept",
+                sanitize_reqwest_error(&err)
+            ),
+        })?;
 
     let status = response.status();
     if !status.is_success() {
@@ -271,19 +396,33 @@ async fn fetch_ics_over_http(url: &str) -> Result<String, CommandError> {
         });
     }
 
-    let bytes = response.bytes().await.map_err(|err| CommandError {
-        code: "network",
-        message: format!("failed reading calendar response body: {err}"),
-    })?;
-
-    if bytes.len() > MAX_ICS_BYTES {
-        return Err(CommandError {
-            code: "validation",
-            message: "calendar feed exceeds 5 MB limit".into(),
-        });
+    if let Some(len) = response.content_length() {
+        if len > MAX_ICS_BYTES as u64 {
+            return Err(CommandError {
+                code: "validation",
+                message: "calendar feed exceeds 5 MB limit".into(),
+            });
+        }
     }
 
-    String::from_utf8(bytes.to_vec()).map_err(|_| CommandError {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|err| CommandError {
+        code: "network",
+        message: format!(
+            "failed reading calendar response body ({})",
+            sanitize_reqwest_error(&err)
+        ),
+    })? {
+        if bytes.len().saturating_add(chunk.len()) > MAX_ICS_BYTES {
+            return Err(CommandError {
+                code: "validation",
+                message: "calendar feed exceeds 5 MB limit".into(),
+            });
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+
+    String::from_utf8(bytes).map_err(|_| CommandError {
         code: "validation",
         message: "calendar feed is not valid UTF-8 text".into(),
     })
@@ -298,23 +437,42 @@ pub fn spawn_ics_auto_refresh<R: Runtime>(
     std::thread::Builder::new()
         .name("studynexus-ics-sync".into())
         .spawn(move || {
-            std::thread::sleep(Duration::from_secs(15));
+            for _ in 0..15 {
+                if crate::desktop::is_background_shutdown() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            let mut backoff_secs: u64 = 60;
             loop {
-                let active_url_sources: Vec<(String, String, String)> = {
+                if crate::desktop::is_background_shutdown() {
+                    return;
+                }
+                let active_url_sources: Vec<(String, String)> = {
                     let Ok(guard) = db.lock() else {
-                        std::thread::sleep(Duration::from_secs(3600));
+                        tauri_plugin_log::log::error!(".ics auto-refresh failed locking database");
+                        for _ in 0..60 {
+                            if crate::desktop::is_background_shutdown() {
+                                return;
+                            }
+                            std::thread::sleep(Duration::from_secs(1));
+                        }
                         continue;
                     };
                     timetable_repo::list_calendar_sources(guard.conn())
                         .unwrap_or_default()
                         .into_iter()
                         .filter(|s| s.active && s.source_kind == "url")
-                        .filter_map(|s| s.ical_url.map(|u| (s.id, s.name, u)))
+                        .filter_map(|s| s.ical_url.map(|u| (s.id, u)))
                         .collect()
                 };
 
                 let mut any_updated = false;
-                for (source_id, name, raw_url) in active_url_sources {
+                let mut any_failed = false;
+                for (source_id, raw_url) in active_url_sources {
+                    if crate::desktop::is_background_shutdown() {
+                        return;
+                    }
                     let Ok(url) = normalize_ics_url(&raw_url) else {
                         continue;
                     };
@@ -335,21 +493,23 @@ pub fn spawn_ics_auto_refresh<R: Runtime>(
                                 Ok(rec) => {
                                     any_updated = true;
                                     tauri_plugin_log::log::info!(
-                                        "Auto-refreshed .ics feed '{}' ({} events)",
-                                        rec.name,
+                                        "Auto-refreshed .ics feed {} ({} events)",
+                                        rec.id,
                                         rec.event_count
                                     );
                                 }
                                 Err(err) => {
+                                    any_failed = true;
                                     tauri_plugin_log::log::warn!(
-                                        "Failed saving auto-refreshed .ics feed '{name}': {err}"
+                                        "Failed saving auto-refreshed .ics feed {source_id}: {err}"
                                     );
                                 }
                             }
                         }
                         Err(err) => {
+                            any_failed = true;
                             tauri_plugin_log::log::warn!(
-                                "Skipped auto-refresh for .ics feed '{name}': {}",
+                                "Skipped auto-refresh for .ics feed {source_id}: {}",
                                 err.message
                             );
                         }
@@ -360,7 +520,20 @@ pub fn spawn_ics_auto_refresh<R: Runtime>(
                     let _ = app.emit("data:changed", ());
                 }
 
-                std::thread::sleep(Duration::from_secs(3600));
+                let sleep_secs = if any_failed {
+                    let wait = backoff_secs;
+                    backoff_secs = (backoff_secs * 5).min(3600);
+                    wait
+                } else {
+                    backoff_secs = 60;
+                    3600
+                };
+                for _ in 0..sleep_secs {
+                    if crate::desktop::is_background_shutdown() {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_secs(1));
+                }
             }
         })
         .ok();

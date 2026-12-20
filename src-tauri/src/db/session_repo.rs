@@ -13,9 +13,7 @@ use super::models::{
     SessionFilter, SessionRecord, UpdateSessionInput,
 };
 use super::settings_repo::{get_settings, list_streak_policy_entries};
-use super::{
-    new_id, now_utc_rfc3339, promote_roadmap_if_inactive, validate_timer_style, DbError,
-};
+use super::{new_id, now_utc_rfc3339, promote_roadmap_if_inactive, validate_timer_style, DbError};
 
 fn map_session_row(row: &Row<'_>) -> Result<SessionRecord, rusqlite::Error> {
     Ok(SessionRecord {
@@ -89,15 +87,27 @@ pub fn log_session(
     }
 
     if let Some(ref topic_id) = input.topic_id {
-        let topic_exists: Option<String> = tx
+        let topic_roadmap: Option<String> = tx
             .query_row(
-                "SELECT id FROM topic WHERE id = ?1",
+                "SELECT m.roadmap_id
+                 FROM topic t
+                 JOIN milestone m ON m.id = t.milestone_id
+                 WHERE t.id = ?1",
                 params![topic_id],
                 |r| r.get(0),
             )
             .optional()?;
-        if topic_exists.is_none() {
-            return Err(DbError::NotFound(format!("topic '{topic_id}'")));
+        match topic_roadmap {
+            None => return Err(DbError::NotFound(format!("topic '{topic_id}'"))),
+            Some(owner_roadmap_id) => {
+                if let Some(ref expected_roadmap_id) = input.roadmap_id {
+                    if &owner_roadmap_id != expected_roadmap_id {
+                        return Err(DbError::Validation(
+                            "topic does not belong to the specified roadmap".into(),
+                        ));
+                    }
+                }
+            }
         }
     }
 
@@ -316,7 +326,9 @@ pub fn update_session(
         let dt_local = parsed
             .and_hms_opt(12, 0, 0)
             .and_then(|ndt| tz.from_local_datetime(&ndt).earliest())
-            .ok_or_else(|| DbError::Validation("failed to resolve local date in timezone".into()))?;
+            .ok_or_else(|| {
+                DbError::Validation("failed to resolve local date in timezone".into())
+            })?;
         let dt_utc = dt_local.with_timezone(&Utc);
         let d = local_date_in_tz(dt_utc, tz).format("%Y-%m-%d").to_string();
         (d, dt_utc.to_rfc3339())
@@ -376,7 +388,10 @@ pub fn delete_session(conn: &mut Connection, session_id: &str) -> Result<(), DbE
 }
 
 /// Deletes multiple sessions in a single transaction.
-pub fn bulk_delete_sessions(conn: &mut Connection, session_ids: &[String]) -> Result<usize, DbError> {
+pub fn bulk_delete_sessions(
+    conn: &mut Connection,
+    session_ids: &[String],
+) -> Result<usize, DbError> {
     if session_ids.is_empty() {
         return Ok(0);
     }
@@ -400,7 +415,13 @@ pub fn get_stats(conn: &Connection, now_utc: DateTime<Utc>) -> Result<OverallSta
 
     let mut sess_stmt = conn.prepare("SELECT local_date, duration_minutes FROM session")?;
     let session_rows = sess_stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?)))?
+        .query_map([], |r| {
+            let mins: i64 = r.get(1)?;
+            Ok((
+                r.get::<_, String>(0)?,
+                u32::try_from(mins.max(0)).unwrap_or(u32::MAX),
+            ))
+        })?
         .collect::<Result<Vec<_>, _>>()?;
     let sessions: Vec<SessionDayRecord> = session_rows
         .into_iter()
@@ -411,6 +432,7 @@ pub fn get_stats(conn: &Connection, now_utc: DateTime<Utc>) -> Result<OverallSta
             })
         })
         .collect::<Result<Vec<_>, DbError>>()?;
+    let total_sessions = sessions.len() as u64;
 
     let policies = list_streak_policy_entries(conn)?;
     let derived = derive_stats_with_policy(&sessions, &policies, today);
@@ -420,18 +442,19 @@ pub fn get_stats(conn: &Connection, now_utc: DateTime<Utc>) -> Result<OverallSta
         params![today_str],
         |r| r.get(0),
     )?;
+    let year_start = format!("{year_prefix}-01-01");
+    let year_end = format!("{year_prefix}-12-31");
     let year_minutes: u64 = conn.query_row(
-        "SELECT COALESCE(SUM(duration_minutes), 0) FROM session WHERE substr(local_date, 1, 4) = ?1",
-        params![year_prefix],
+        "SELECT COALESCE(SUM(duration_minutes), 0) FROM session WHERE local_date >= ?1 AND local_date <= ?2",
+        params![year_start, year_end],
         |r| r.get(0),
     )?;
 
     // Archived roadmaps remain in the database so their completed work still counts.
-    let all_time_completed_topics: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM topic WHERE done = 1",
-        [],
-        |r| r.get(0),
-    )?;
+    let all_time_completed_topics: i64 =
+        conn.query_row("SELECT COUNT(*) FROM topic WHERE done = 1", [], |r| {
+            r.get(0)
+        })?;
     let all_time_completed_milestones: i64 = conn.query_row(
         "SELECT COUNT(*) FROM milestone WHERE status = 'completed'",
         [],
@@ -459,6 +482,7 @@ pub fn get_stats(conn: &Connection, now_utc: DateTime<Utc>) -> Result<OverallSta
         all_time_completed_milestones,
         daily_goal_minutes: settings.daily_goal_minutes,
         yearly_goal_hours: settings.yearly_goal_hours,
+        total_sessions,
     })
 }
 
@@ -505,16 +529,15 @@ pub fn get_analytics_overview(
         totals_by_date.insert(d, (mins, cnt));
     }
 
-    let mut active_days_last_30 = 0_i64;
-    for offset in 0..30_i64 {
-        let d = (last_30_start + Duration::days(offset))
-            .format("%Y-%m-%d")
-            .to_string();
-        if totals_by_date.get(&d).is_some_and(|(m, _)| *m > 0) {
-            active_days_last_30 += 1;
-        }
-    }
-    let consistency_percent = ((active_days_last_30 * 100) + 15) / 30;
+    let consistency_percent = i64::from(stats.consistency_30d_pct);
+    let active_days_last_30 = (0..30)
+        .filter(|offset| {
+            let d = (last_30_start + Duration::days(*offset))
+                .format("%Y-%m-%d")
+                .to_string();
+            totals_by_date.get(&d).is_some_and(|(m, _)| *m > 0)
+        })
+        .count() as i64;
 
     let goal = settings.daily_goal_minutes.max(15);
     let mut heatmap_days = Vec::with_capacity(84);

@@ -107,6 +107,7 @@ export interface OverallStats {
   allTimeCompletedMilestones: number;
   dailyGoalMinutes: number;
   yearlyGoalHours: number;
+  totalSessions?: number;
 }
 
 export interface RoadmapSummary {
@@ -385,17 +386,22 @@ export interface CommandError {
 export interface DesktopPrefs {
   launchAtStartup: boolean;
   startMinimizedToTray: boolean;
+  minimizeToTrayOnClose: boolean;
   widgetShortcut: string;
   zoomFactor: number;
   activeTheme: string;
   syncThemes: boolean;
   defaultDarkTheme: string;
   defaultLightTheme: string;
+  activeDarkThemeId: string;
+  activeLightThemeId: string;
   classReminderMinutes: number;
   taskRemindersEnabled: boolean;
   streakNudgeEnabled: boolean;
   streakNudgeTime: string;
   completionChimeEnabled: boolean;
+  pomodoroNotificationsEnabled: boolean;
+  keepAwakeFullscreen: boolean;
 }
 
 export interface StreakPolicyRecord {
@@ -444,6 +450,31 @@ export interface SuggestedSyncFolder {
   path: string;
 }
 
+export interface GdriveSnapshotInfo {
+  id: string;
+  name: string;
+  modifiedTime: string | null;
+  sizeBytes: number | null;
+  deviceType: string;
+}
+
+export interface RestoreCounts {
+  roadmaps: number;
+  topics: number;
+  sessions: number;
+  schedules: number;
+  oneOffTasks: number;
+  customThemes: number;
+}
+
+export interface RestoreDiffPreview {
+  snapshotName: string | null;
+  format: string;
+  local: RestoreCounts;
+  snapshot: RestoreCounts;
+  warnsFewerData: boolean;
+}
+
 export interface BackupSyncStatus {
   localSyncEnabled: boolean;
   localSyncDir: string | null;
@@ -454,6 +485,8 @@ export interface BackupSyncStatus {
   gdriveConnected: boolean;
   gdriveAccountEmail: string | null;
   lastGdriveSyncedAt: string | null;
+  hasPreRestoreSafetyBackup: boolean;
+  latestSafetyBackupAt: string | null;
 }
 
 export interface SyncExecutionResult {

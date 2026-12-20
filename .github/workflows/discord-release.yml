@@ -4,6 +4,9 @@ on:
   release:
     types: [published]
 
+permissions:
+  contents: read
+
 jobs:
   notify:
     runs-on: ubuntu-latest
@@ -17,6 +20,7 @@ jobs:
           RELEASE_NAME: ${{ github.event.release.name }}
           RELEASE_URL: ${{ github.event.release.html_url }}
           RELEASE_BODY: ${{ github.event.release.body }}
+          IS_PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
           if [ -z "$DISCORD_WEBHOOK" ]; then
             echo "Error: DISCORD_RELEASE_WEBHOOK secret is not set." >&2
@@ -24,6 +28,11 @@ jobs:
           fi
 
           TITLE="${RELEASE_NAME:-StudyNexus $TAG_NAME}"
+          FOOTER_PREFIX="StudyNexus"
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            TITLE="[Pre-release] $TITLE"
+            FOOTER_PREFIX="StudyNexus Pre-release"
+          fi
           BODY="${RELEASE_BODY:-No release notes provided.}"
 
           # Trim changelog if it's huge (Discord embed description limit is 4096 chars)
@@ -32,11 +41,12 @@ jobs:
           fi
 
           # Fetch all uploaded release assets and format compact download links (must stay <= 1024 chars)
-          ASSETS_JSON=$(curl -s -H "Authorization: Bearer $GH_TOKEN" \
-            "https://api.github.com/repos/$REPO/releases/tags/$TAG_NAME")
+          ASSETS_JSON=$(curl --fail --silent --show-error -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$REPO/releases/tags/$TAG_NAME" || echo '{"assets":[]}')
 
           DOWNLOADS=$(echo "$ASSETS_JSON" | jq -r '
-            .assets
+            (.assets // [])
+            | if type == "array" then . else [] end
             | map(select(.name | test("\\.(exe|dmg|AppImage|deb|rpm)$")))
             | map(
                 (if (.name | test("\\.exe$")) then "Windows"
@@ -61,7 +71,7 @@ jobs:
             --arg url "$RELEASE_URL" \
             --arg downloads "$DOWNLOADS" \
             --arg links "$LINKS" \
-            --arg footer "StudyNexus • $TAG_NAME" \
+            --arg footer "$FOOTER_PREFIX • $TAG_NAME" \
             '{
               embeds: [{
                 title: $title,

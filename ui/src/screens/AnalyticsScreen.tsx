@@ -12,6 +12,7 @@ import { formatDuration, formatError } from "../utils/format";
 interface AnalyticsScreenProps {
   overview: TodayOverview | null;
   roadmaps: RoadmapSummary[];
+  timezone?: string;
   refreshSignal: number;
   onOpenRoadmap: (roadmapId: string) => void;
   onError: (message: string) => void;
@@ -28,9 +29,33 @@ function parseMinutesBetween(startTime: string, endTime: string): number {
   return Math.max(0, eh * 60 + em - (sh * 60 + sm));
 }
 
+function getHourInTimezone(date: Date, timezone?: string): number {
+  if (timezone) {
+    try {
+      const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone: timezone,
+        hour: "numeric",
+        hour12: false,
+      }).formatToParts(date);
+      const hrStr = parts.find((p) => p.type === "hour")?.value;
+      const hr = hrStr ? Number(hrStr) : NaN;
+      if (!Number.isNaN(hr)) return hr === 24 ? 0 : hr % 24;
+    } catch {
+      // Fallback to local hour if timezone is invalid.
+    }
+  }
+  return date.getHours();
+}
+
+function getLocalIsoFallback(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
 export function AnalyticsScreen({
   overview,
   roadmaps,
+  timezone,
   refreshSignal,
   onOpenRoadmap,
   onError,
@@ -47,9 +72,21 @@ export function AnalyticsScreen({
   const loadAnalytics = useCallback(async () => {
     try {
       setLoading(true);
+      const fetchAllSessions = async (): Promise<SessionRecord[]> => {
+        const all: SessionRecord[] = [];
+        for (let page = 0; page < 20; page++) {
+          const batch = await api.listSessions({
+            limit: 2000,
+            offset: page * 2000,
+          });
+          all.push(...batch);
+          if (batch.length < 2000) break;
+        }
+        return all;
+      };
       const [nextOverview, nextSessions, nextSchedules] = await Promise.all([
         api.getAnalyticsOverview(),
-        api.listSessions({ limit: 1000 }),
+        fetchAllSessions(),
         api.listSchedules(),
       ]);
       setData(nextOverview);
@@ -89,7 +126,7 @@ export function AnalyticsScreen({
 
       const created = new Date(s.createdAt);
       if (!Number.isNaN(created.getTime())) {
-        minutesByHour[created.getHours()] += s.durationMinutes;
+        minutesByHour[getHourInTimezone(created, timezone)] += s.durationMinutes;
       }
 
       const [y, m, d] = s.localDate.split("-").map(Number);
@@ -117,7 +154,7 @@ export function AnalyticsScreen({
     }
 
     // Comparative analysis: current month vs previous month
-    const nowRef = overview?.todayDate ?? new Date().toISOString().slice(0, 10);
+    const nowRef = overview?.todayDate ?? getLocalIsoFallback();
     const curYear = Number(nowRef.slice(0, 4));
     const curMonth = Number(nowRef.slice(5, 7));
     const curMonthKey = `${curYear}-${String(curMonth).padStart(2, "0")}`;
@@ -171,13 +208,21 @@ export function AnalyticsScreen({
       });
     }
 
-    // Planned weekly minutes from recurring schedules
+    // Planned weekly minutes from recurring schedules + current-week dated schedules
+    const weekMonOffset = (endDow + 6) % 7;
+    const weekStart = new Date(todayUtc);
+    weekStart.setUTCDate(todayUtc.getUTCDate() - weekMonOffset);
+    const weekEnd = new Date(weekStart);
+    weekEnd.setUTCDate(weekStart.getUTCDate() + 6);
+    const weekStartIso = weekStart.toISOString().slice(0, 10);
+    const weekEndIso = weekEnd.toISOString().slice(0, 10);
+
     let plannedWeekMins = 0;
     for (const sched of schedules) {
       const dur = parseMinutesBetween(sched.startTime, sched.endTime);
       if (sched.dayOfWeek !== null) {
         plannedWeekMins += dur;
-      } else if (sched.date) {
+      } else if (sched.date && sched.date >= weekStartIso && sched.date <= weekEndIso) {
         plannedWeekMins += dur;
       }
     }
@@ -235,7 +280,7 @@ export function AnalyticsScreen({
     : 0;
 
   const activeRoadmaps = roadmaps.filter((r) => !r.archivedAt);
-  const completedRoadmapsCount = roadmaps.filter(
+  const completedRoadmapsCount = activeRoadmaps.filter(
     (r) => r.totalTopics > 0 && r.completedTopics >= r.totalTopics,
   ).length;
   const totalMilestonesCount = roadmaps.reduce((s, r) => s + r.totalMilestones, 0);
@@ -367,6 +412,7 @@ export function AnalyticsScreen({
                       return (
                         <div
                           key={day.date}
+                          tabIndex={0}
                           className="sn-heat-cell"
                           data-level={day.level}
                           data-future={day.isFuture}
@@ -660,11 +706,11 @@ export function AnalyticsScreen({
                       <table className="sn-data-table">
                         <thead>
                           <tr>
-                            <th>Roadmap</th>
-                            <th>Progress</th>
-                            <th>Duration</th>
-                            <th>Topics</th>
-                            <th>Velocity / Est.</th>
+                            <th scope="col">Roadmap</th>
+                            <th scope="col">Progress</th>
+                            <th scope="col">Duration</th>
+                            <th scope="col">Topics</th>
+                            <th scope="col">Velocity / Est.</th>
                           </tr>
                         </thead>
                         <tbody>

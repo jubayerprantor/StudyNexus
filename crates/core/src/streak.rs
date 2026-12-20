@@ -171,7 +171,10 @@ pub fn remaining_freezes_in_month(
 ) -> u32 {
     let used: u32 = freeze_events
         .iter()
-        .filter(|e| e.used_for_date.year() == target_date.year() && e.used_for_date.month() == target_date.month())
+        .filter(|e| {
+            e.used_for_date.year() == target_date.year()
+                && e.used_for_date.month() == target_date.month()
+        })
         .map(|e| e.freezes_used)
         .sum();
     MONTHLY_FREEZE_ALLOWANCE.saturating_sub(used)
@@ -294,7 +297,9 @@ pub fn derive_stats(
         freezes_banked: freezes_remaining_in_month,
         max_freezes: MONTHLY_FREEZE_ALLOWANCE,
         days_until_next_freeze: 0,
-        today_qualified: sessions.iter().any(|s| s.local_date == today && s.duration_minutes > 0),
+        today_qualified: sessions
+            .iter()
+            .any(|s| s.local_date == today && s.duration_minutes > 0),
         today_minutes: sessions
             .iter()
             .filter(|s| s.local_date == today)
@@ -355,7 +360,11 @@ pub fn derive_stats_with_policy(
             last_session_date,
             freezes_banked: 0,
             max_freezes: today_policy.streak_mode.max_freezes(),
-            days_until_next_freeze: if today_policy.streak_mode.max_freezes() > 0 { 7 } else { 0 },
+            days_until_next_freeze: if today_policy.streak_mode.max_freezes() > 0 {
+                7
+            } else {
+                0
+            },
             today_qualified,
             today_minutes,
             min_daily_minutes: today_min_req,
@@ -369,9 +378,26 @@ pub fn derive_stats_with_policy(
     let mut freeze_progress: u32 = 0;
     let mut consecutive_missed_non_rest: u32 = 0;
 
+    let mut sorted_policies: Vec<StreakPolicyEntry> = policies.to_vec();
+    sorted_policies.sort_by_key(|p| p.effective_from);
+    let mut policy_idx: usize = 0;
+
     let mut day = start_date;
     while day <= today {
-        let p = active_policy_for_date(policies, &default_policy, day);
+        while policy_idx + 1 < sorted_policies.len()
+            && sorted_policies[policy_idx + 1].effective_from <= day
+        {
+            policy_idx += 1;
+        }
+        let p = if let Some(entry) = sorted_policies.get(policy_idx) {
+            if entry.effective_from <= day {
+                entry
+            } else {
+                &default_policy
+            }
+        } else {
+            &default_policy
+        };
         let min_req = p.min_daily_minutes.max(MIN_DAILY_MINUTES_FLOOR);
         let mins = minutes_by_date.get(&day).copied().unwrap_or(0);
         let qualified = mins >= min_req;

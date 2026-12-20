@@ -8,8 +8,12 @@ export function formatDuration(minutes: number): string {
 
 export function formatClock(totalSeconds: number): string {
   const clamped = Math.max(0, Math.floor(totalSeconds));
-  const mins = Math.floor(clamped / 60);
+  const hrs = Math.floor(clamped / 3600);
+  const mins = Math.floor((clamped % 3600) / 60);
   const secs = clamped % 60;
+  if (hrs > 0) {
+    return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
@@ -26,6 +30,86 @@ export function formatClockTime(hhmm: string, timeFormat: "12h" | "24h"): string
   const suffix = h >= 12 ? "PM" : "AM";
   const h12 = h % 12 === 0 ? 12 : h % 12;
   return `${h12}:${String(m).padStart(2, "0")} ${suffix}`;
+}
+
+/**
+ * Parses shorthand time input (`9`, `930`, `1430`, `230p`, `9:30 am`, `09:30`) into canonical `HH:mm`.
+ * Returns `null` if invalid.
+ */
+export function parseSmartTime(raw: string): string | null {
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return null;
+
+  let meridiem: "am" | "pm" | null = null;
+  let body = trimmed;
+  if (body.endsWith("am") || body.endsWith("pm")) {
+    meridiem = body.endsWith("pm") ? "pm" : "am";
+    body = body.slice(0, -2).trim();
+  } else if (body.endsWith("a") || body.endsWith("p")) {
+    meridiem = body.endsWith("p") ? "pm" : "am";
+    body = body.slice(0, -1).trim();
+  }
+
+  let hours: number;
+  let mins: number;
+  if (body.includes(":")) {
+    const parts = body.split(":");
+    if (parts.length !== 2) return null;
+    if (!/^\d{1,2}$/.test(parts[0].trim()) || !/^\d{1,2}$/.test(parts[1].trim())) {
+      return null;
+    }
+    hours = Number(parts[0].trim());
+    mins = Number(parts[1].trim());
+  } else {
+    if (!/^\d{1,4}$/.test(body)) return null;
+    if (body.length <= 2) {
+      hours = Number(body);
+      mins = 0;
+    } else if (body.length === 3) {
+      hours = Number(body.slice(0, 1));
+      mins = Number(body.slice(1));
+    } else {
+      hours = Number(body.slice(0, 2));
+      mins = Number(body.slice(2));
+    }
+  }
+
+  if (mins < 0 || mins > 59) return null;
+  if (meridiem) {
+    if (hours < 1 || hours > 12) return null;
+    if (meridiem === "am") {
+      hours = hours === 12 ? 0 : hours;
+    } else {
+      hours = hours === 12 ? 12 : hours + 12;
+    }
+  } else if (hours < 0 || hours > 23) {
+    return null;
+  }
+
+  return `${String(hours).padStart(2, "0")}:${String(mins).padStart(2, "0")}`;
+}
+
+/** Returns current local `HH:mm` in the configured IANA timezone. */
+export function getCurrentHhMmInTz(timezone: string): string {
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: timezone || "UTC",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(new Date());
+    const rawH = parts.find((p) => p.type === "hour")?.value ?? "00";
+    const rawM = parts.find((p) => p.type === "minute")?.value ?? "00";
+    const h = rawH === "24" ? "00" : rawH.padStart(2, "0");
+    return `${h}:${rawM.padStart(2, "0")}`;
+  } catch {
+    const now = new Date();
+    return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  }
+}
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
 export function formatError(err: unknown): string {

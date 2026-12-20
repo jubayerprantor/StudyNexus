@@ -46,7 +46,10 @@ pub fn get_quote(state: State<'_, AppState>) -> Result<Option<QuoteOutput>, Comm
 #[tauri::command]
 pub fn get_streak_policy(state: State<'_, AppState>) -> Result<StreakPolicyState, CommandError> {
     let db = state.lock_db()?;
-    Ok(settings_repo::get_streak_policy_state(db.conn(), Utc::now())?)
+    Ok(settings_repo::get_streak_policy_state(
+        db.conn(),
+        Utc::now(),
+    )?)
 }
 
 #[tauri::command]

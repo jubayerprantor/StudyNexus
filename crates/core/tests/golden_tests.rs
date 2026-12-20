@@ -6,8 +6,8 @@ use studynexus_core::parser::{
 use studynexus_core::quotes::{quote_for_instant, FALLBACK_QUOTES};
 use studynexus_core::stats::{display_streak_for_gap, format_duration};
 use studynexus_core::streak::{
-    derive_stats, local_date_in_tz, parse_timezone, plan_freeze_for_new_session,
-    FreezeEventRecord, SessionDayRecord,
+    derive_stats, local_date_in_tz, parse_timezone, plan_freeze_for_new_session, FreezeEventRecord,
+    SessionDayRecord,
 };
 use studynexus_core::timer::{
     session_duration_minutes, TimerConfig, TimerEvent, TimerMode, TimerPhase, TimerState,
@@ -46,7 +46,8 @@ struct ParserErrorCase {
 
 #[test]
 fn golden_parser_matches_legacy() {
-    let fixture: ParserFixture = serde_json::from_str(include_str!("fixtures/parser.json")).unwrap();
+    let fixture: ParserFixture =
+        serde_json::from_str(include_str!("fixtures/parser.json")).unwrap();
 
     for case in fixture.valid_cases {
         let actual = parse_markdown_table_raw(&case.markdown)
@@ -56,7 +57,12 @@ fn golden_parser_matches_legacy() {
         let structured = parse_markdown_table(&case.markdown).unwrap();
         assert_eq!(structured.len(), actual.len(), "case '{}'", case.name);
         for (s_row, r_row) in structured.iter().zip(actual.iter()) {
-            assert_eq!(s_row.topics.len(), r_row.topics.len(), "case '{}'", case.name);
+            assert_eq!(
+                s_row.topics.len(),
+                r_row.topics.len(),
+                "case '{}'",
+                case.name
+            );
             for (s_topic, r_topic) in s_row.topics.iter().zip(r_row.topics.iter()) {
                 let expected_done = r_topic.starts_with("[x]");
                 assert_eq!(s_topic.done, expected_done, "case '{}'", case.name);
@@ -69,7 +75,12 @@ fn golden_parser_matches_legacy() {
         let err = parse_markdown_table_raw(&err_case.markdown)
             .expect_err(&format!("error case '{}' should fail", err_case.name));
         assert_eq!(err, ParseError::MissingHeader, "case '{}'", err_case.name);
-        assert_eq!(err.to_string(), err_case.expected_error, "case '{}'", err_case.name);
+        assert_eq!(
+            err.to_string(),
+            err_case.expected_error,
+            "case '{}'",
+            err_case.name
+        );
     }
 }
 
@@ -110,7 +121,8 @@ struct DisplayCheck {
 
 #[test]
 fn golden_streak_matches_legacy() {
-    let fixture: StreakFixture = serde_json::from_str(include_str!("fixtures/streak.json")).unwrap();
+    let fixture: StreakFixture =
+        serde_json::from_str(include_str!("fixtures/streak.json")).unwrap();
 
     for sc in fixture.scenarios {
         let tz = parse_timezone(&sc.timezone).unwrap();
@@ -122,12 +134,9 @@ fn golden_streak_matches_legacy() {
             let local_date = local_date_in_tz(dt, tz);
             let last_date = sessions.iter().map(|s| s.local_date).max();
 
-            if let Some(ev) = plan_freeze_for_new_session(
-                last_date,
-                &freezes,
-                local_date,
-                sc.auto_consume_freeze,
-            ) {
+            if let Some(ev) =
+                plan_freeze_for_new_session(last_date, &freezes, local_date, sc.auto_consume_freeze)
+            {
                 freezes.push(ev);
             }
             sessions.push(SessionDayRecord {
@@ -173,9 +182,18 @@ fn deleting_session_recomputes_totals_and_streaks_without_drift() {
     let d3 = NaiveDate::from_ymd_opt(2026, 6, 3).unwrap();
 
     let mut sessions = vec![
-        SessionDayRecord { local_date: d1, duration_minutes: 30 },
-        SessionDayRecord { local_date: d2, duration_minutes: 45 },
-        SessionDayRecord { local_date: d3, duration_minutes: 20 },
+        SessionDayRecord {
+            local_date: d1,
+            duration_minutes: 30,
+        },
+        SessionDayRecord {
+            local_date: d2,
+            duration_minutes: 45,
+        },
+        SessionDayRecord {
+            local_date: d3,
+            duration_minutes: 20,
+        },
     ];
     let full = derive_stats(&sessions, &[], d3, true);
     assert_eq!(full.total_minutes, 95);
@@ -381,7 +399,10 @@ fn assert_expected_timer(
 ) {
     let snap = state.snapshot_at(now_ms);
     assert_eq!(snap.phase, expected.phase, "case '{name}' phase");
-    assert_eq!(snap.is_running, expected.is_running, "case '{name}' is_running");
+    assert_eq!(
+        snap.is_running, expected.is_running,
+        "case '{name}' is_running"
+    );
     if let Some(exp_logged) = expected.logged_minutes {
         assert_eq!(logged_minutes, exp_logged, "case '{name}' loggedMinutes");
     }
@@ -480,7 +501,8 @@ struct QuoteEntry {
 
 #[test]
 fn golden_quotes_match_legacy() {
-    let fixture: QuotesFixture = serde_json::from_str(include_str!("fixtures/quotes.json")).unwrap();
+    let fixture: QuotesFixture =
+        serde_json::from_str(include_str!("fixtures/quotes.json")).unwrap();
     assert_eq!(FALLBACK_QUOTES.len(), 12);
     assert_eq!(fixture.quotes.len(), 12);
 

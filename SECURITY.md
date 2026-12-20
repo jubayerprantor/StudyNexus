@@ -6,13 +6,13 @@ Security fixes are applied to the latest beta release on `main`. Please update t
 
 | Version | Supported |
 | :--- | :--- |
-| `v0.1.0-beta.5` | Yes |
-| `< v0.1.0-beta.4` | No |
+| `v0.1.0-rc.1` | Yes |
+| `< v0.1.0-beta.5` | No |
 
 ## Architecture & Security Model
 
 - **Local-First Storage:** Study data is stored locally in SQLite inside your OS app-data directory. StudyNexus has no telemetry, analytics servers, or user accounts.
-- **Google Drive Backup (Optional):** Uses OAuth 2.0 PKCE with the restricted `drive.appdata` scope; refresh tokens are stored in your OS keychain (`keyring`).
+- **Google Drive Backup (Optional):** Uses OAuth 2.0 PKCE with the restricted `drive.appdata` scope; refresh tokens are stored in your OS keychain (`keyring`). Per Google's Desktop OAuth public-client model, the embedded `STUDYNEXUS_GDRIVE_CLIENT_ID` / `STUDYNEXUS_GDRIVE_CLIENT_SECRET` identify the desktop application only and cannot access user data without interactive user consent.
 - **Signed In-App Updates:** Desktop updates downloaded via `tauri-plugin-updater` are verified against the embedded Ed25519/Minisign public key before installation.
 
 ## Reporting a Vulnerability

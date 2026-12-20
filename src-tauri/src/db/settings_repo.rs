@@ -92,13 +92,17 @@ pub fn update_settings(
     }
     if let Some(mins) = input.focus_duration_mins {
         if mins <= 0 {
-            return Err(DbError::Validation("focus_duration_mins must be > 0".into()));
+            return Err(DbError::Validation(
+                "focus_duration_mins must be > 0".into(),
+            ));
         }
         current.focus_duration_mins = mins;
     }
     if let Some(mins) = input.break_duration_mins {
         if mins <= 0 {
-            return Err(DbError::Validation("break_duration_mins must be > 0".into()));
+            return Err(DbError::Validation(
+                "break_duration_mins must be > 0".into(),
+            ));
         }
         current.break_duration_mins = mins;
     }
@@ -107,7 +111,9 @@ pub fn update_settings(
     }
     if let Some(mins) = input.timer_increment_mins {
         if mins <= 0 {
-            return Err(DbError::Validation("timer_increment_mins must be > 0".into()));
+            return Err(DbError::Validation(
+                "timer_increment_mins must be > 0".into(),
+            ));
         }
         current.timer_increment_mins = mins;
     }
@@ -138,7 +144,9 @@ pub fn update_settings(
     }
     if let Some(goal) = input.daily_goal_minutes {
         if goal < 0 {
-            return Err(DbError::Validation("daily_goal_minutes must be >= 0".into()));
+            return Err(DbError::Validation(
+                "daily_goal_minutes must be >= 0".into(),
+            ));
         }
         current.daily_goal_minutes = goal;
     }
@@ -318,9 +326,7 @@ pub fn get_streak_policy_state(
             created_at: "1970-01-01T00:00:00Z".to_string(),
         });
 
-    let pending_policy = records
-        .into_iter()
-        .rfind(|r| r.effective_from > today_str);
+    let pending_policy = records.into_iter().rfind(|r| r.effective_from > today_str);
 
     Ok(StreakPolicyState {
         streak_mode: active.streak_mode,
@@ -415,6 +421,14 @@ pub fn update_streak_policy(
             now
         ],
     )?;
+
+    if !is_loosening {
+        // Remove any stale future-dated policy rows (e.g. loosened earlier today) so tightening sticks.
+        conn.execute(
+            "DELETE FROM streak_policy_history WHERE effective_from > ?1",
+            params![effective_from],
+        )?;
+    }
 
     get_streak_policy_state(conn, now_utc)
 }

@@ -191,11 +191,7 @@ pub fn get_today_overview(
                 ev.title.clone(),
             ),
             NextUpEntry::Schedule(sc) => (1_u8, sc.start_time.clone(), sc.title.clone()),
-            NextUpEntry::OneOff(o) => (
-                2_u8,
-                o.time.clone().unwrap_or_default(),
-                o.title.clone(),
-            ),
+            NextUpEntry::OneOff(o) => (2_u8, o.time.clone().unwrap_or_default(), o.title.clone()),
             NextUpEntry::Topic(t) => (3_u8, String::new(), t.title.clone()),
         };
         key(a).cmp(&key(b))
@@ -243,21 +239,40 @@ pub fn create_one_off_task(
     }
 
     let date = match input.date {
-        Some(d) => d,
+        Some(d) => {
+            let trimmed = d.trim();
+            NaiveDate::parse_from_str(trimmed, "%Y-%m-%d")
+                .map_err(|_| DbError::Validation("date must be YYYY-MM-DD".into()))?;
+            trimmed.to_string()
+        }
         None => {
             let settings = get_settings(conn)?;
             let tz = parse_timezone(&settings.timezone)?;
-            now_utc.with_timezone(&tz).date_naive().format("%Y-%m-%d").to_string()
+            now_utc
+                .with_timezone(&tz)
+                .date_naive()
+                .format("%Y-%m-%d")
+                .to_string()
         }
     };
-    let time = input.time.and_then(|t| {
-        let trimmed = t.trim();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_string())
+    let time = match input.time {
+        Some(t) => {
+            let trimmed = t.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                let valid = trimmed.len() == 5
+                    && trimmed.as_bytes()[2] == b':'
+                    && trimmed[0..2].parse::<u32>().is_ok_and(|h| h <= 23)
+                    && trimmed[3..5].parse::<u32>().is_ok_and(|m| m <= 59);
+                if !valid {
+                    return Err(DbError::Validation("time must be HH:MM (24h)".into()));
+                }
+                Some(trimmed.to_string())
+            }
         }
-    });
+        None => None,
+    };
 
     let id = new_id();
     let now = now_utc_rfc3339();
@@ -420,7 +435,7 @@ pub fn move_unfinished_tasks_to_tomorrow(
     let moved = conn.execute(
         "UPDATE one_off_task
          SET date = ?1, updated_at = ?2
-         WHERE date = ?3 AND completed_at IS NULL",
+         WHERE date <= ?3 AND completed_at IS NULL",
         params![tomorrow, now, today],
     )?;
     Ok(moved)
@@ -474,15 +489,15 @@ pub fn toggle_schedule_completion(
 /// Deletes all completed one-off tasks (`completed_at IS NOT NULL`) and returns the deleted count.
 /// Strictly scoped to `one_off_task`; never touches Roadmap topics or Timetable schedules.
 pub fn clear_completed_one_off_tasks(conn: &Connection) -> Result<usize, DbError> {
-    let deleted = conn.execute("DELETE FROM one_off_task WHERE completed_at IS NOT NULL", [])?;
+    let deleted = conn.execute(
+        "DELETE FROM one_off_task WHERE completed_at IS NOT NULL",
+        [],
+    )?;
     Ok(deleted)
 }
 
 /// Returns today's calendar date in the user's configured timezone.
-pub fn current_local_date(
-    conn: &Connection,
-    now_utc: DateTime<Utc>,
-) -> Result<NaiveDate, DbError> {
+pub fn current_local_date(conn: &Connection, now_utc: DateTime<Utc>) -> Result<NaiveDate, DbError> {
     let settings = get_settings(conn)?;
     let tz = parse_timezone(&settings.timezone)?;
     Ok(now_utc.with_timezone(&tz).date_naive())
@@ -540,9 +555,14 @@ pub fn cleanup_completed_one_off_tasks(
         }
     }
 
+    if to_delete.is_empty() {
+        return Ok(0);
+    }
+    let tx = conn.unchecked_transaction()?;
     let mut deleted = 0_usize;
     for id in to_delete {
-        deleted += conn.execute("DELETE FROM one_off_task WHERE id = ?1", params![id])?;
+        deleted += tx.execute("DELETE FROM one_off_task WHERE id = ?1", params![id])?;
     }
+    tx.commit()?;
     Ok(deleted)
 }

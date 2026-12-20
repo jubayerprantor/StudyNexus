@@ -14,10 +14,11 @@ interface LogsScreenProps {
 }
 
 function csvCell(value: string): string {
-  if (/[",\r\n]/.test(value)) {
-    return `"${value.replace(/"/g, '""')}"`;
+  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  if (/[",\r\n]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
   }
-  return value;
+  return safe;
 }
 
 export function LogsScreen({
@@ -33,16 +34,24 @@ export function LogsScreen({
   const [allRoadmaps, setAllRoadmaps] = useState<RoadmapSummary[]>(roadmaps);
   const [loading, setLoading] = useState(true);
   const [roadmapFilter, setRoadmapFilter] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
-  const [limit, setLimit] = useState(200);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const resolvedTodayIso = useMemo(() => {
+    if (todayDate) return todayDate;
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  }, [todayDate]);
 
   // Manual log session form
   const [showAddForm, setShowAddForm] = useState(false);
   const [addTitle, setAddTitle] = useState("");
   const [addMinutes, setAddMinutes] = useState(25);
-  const [addDate, setAddDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [addDate, setAddDate] = useState(() => resolvedTodayIso);
   const [addMode, setAddMode] = useState<TimerMode>("focus");
   const [addRoadmapId, setAddRoadmapId] = useState("");
   const [addNotes, setAddNotes] = useState("");
@@ -66,26 +75,57 @@ export function LogsScreen({
     onError,
   );
 
+  const [summarySessions, setSummarySessions] = useState<SessionRecord[]>([]);
+
   const loadLogs = useCallback(async () => {
     try {
       setLoading(true);
-      const [rows, rms] = await Promise.all([
+      const [rows, fullRows, rms] = await Promise.all([
         api.listSessions({
           roadmapId: roadmapFilter || null,
           fromDate: fromDate || null,
           toDate: toDate || null,
-          limit,
+          limit: 200,
+          offset: 0,
+        }),
+        api.listSessions({
+          roadmapId: roadmapFilter || null,
+          fromDate: fromDate || null,
+          toDate: toDate || null,
+          limit: 2000,
+          offset: 0,
         }),
         api.listRoadmaps("all"),
       ]);
       setSessions(rows);
+      setSummarySessions(fullRows);
+      setHasMore(rows.length >= 200);
       setAllRoadmaps(rms);
     } catch (err) {
       onError(formatError(err));
     } finally {
       setLoading(false);
     }
-  }, [fromDate, limit, onError, roadmapFilter, toDate]);
+  }, [fromDate, onError, roadmapFilter, toDate]);
+
+  const loadMoreLogs = useCallback(async () => {
+    try {
+      setLoadingMore(true);
+      const more = await api.listSessions({
+        roadmapId: roadmapFilter || null,
+        fromDate: fromDate || null,
+        toDate: toDate || null,
+        limit: 200,
+        offset: sessions.length,
+      });
+      setSessions((prev) => [...prev, ...more]);
+      setHasMore(more.length >= 200);
+    } catch (err) {
+      onError(formatError(err));
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [fromDate, onError, roadmapFilter, sessions.length, toDate]);
 
   useEffect(() => {
     void loadLogs();
@@ -99,12 +139,26 @@ export function LogsScreen({
     return map;
   }, [allRoadmaps]);
 
-  const filteredSessions = useMemo(() => {
-    const visible = sessions.filter((s) => !hiddenSessionIds.has(s.id));
-    if (logTab === "personal") return visible.filter((s) => !s.roadmapId);
-    if (logTab === "roadmaps") return visible.filter((s) => Boolean(s.roadmapId));
-    return visible;
-  }, [hiddenSessionIds, logTab, sessions]);
+  const matchesLogFilters = useCallback(
+    (s: SessionRecord) => {
+      if (hiddenSessionIds.has(s.id)) return false;
+      if (logTab === "personal" && s.roadmapId) return false;
+      if (logTab === "roadmaps" && !s.roadmapId) return false;
+      const q = searchQuery.trim().toLowerCase();
+      if (q) {
+        const rmName = s.roadmapId ? (roadmapById.get(s.roadmapId)?.name ?? "") : "";
+        const haystack = `${s.title} ${s.notes ?? ""} ${rmName}`.toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    },
+    [hiddenSessionIds, logTab, roadmapById, searchQuery],
+  );
+
+  const filteredSessions = useMemo(
+    () => sessions.filter(matchesLogFilters),
+    [matchesLogFilters, sessions],
+  );
 
   const totalMinutes = useMemo(
     () => filteredSessions.reduce((sum, s) => sum + s.durationMinutes, 0),
@@ -112,9 +166,7 @@ export function LogsScreen({
   );
 
   const summaryStats = useMemo(() => {
-    const now = new Date();
-    const localIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-    const todayIso = todayDate || localIso;
+    const todayIso = resolvedTodayIso;
     const [y, m, d] = todayIso.split("-").map(Number);
     const sevenDaysAgo = new Date(Date.UTC(y, m - 1, d));
     sevenDaysAgo.setUTCDate(sevenDaysAgo.getUTCDate() - 6);
@@ -122,14 +174,15 @@ export function LogsScreen({
 
     let todayMins = 0;
     let weekMins = 0;
-    for (const s of sessions) {
+    for (const s of summarySessions) {
+      if (!matchesLogFilters(s)) continue;
       if (s.localDate === todayIso) todayMins += s.durationMinutes;
       if (s.localDate >= sevenIso && s.localDate <= todayIso) weekMins += s.durationMinutes;
     }
     return { todayMins, weekMins };
-  }, [sessions, todayDate]);
+  }, [matchesLogFilters, resolvedTodayIso, summarySessions]);
 
-  const hasFilters = Boolean(roadmapFilter || fromDate || toDate);
+  const hasFilters = Boolean(roadmapFilter || fromDate || toDate || searchQuery.trim());
 
   async function handleCommitDelete(session: SessionRecord) {
     try {
@@ -216,7 +269,7 @@ export function LogsScreen({
 
   async function handleExportLogs(format: "csv" | "md") {
     try {
-      const dateStr = new Date().toISOString().slice(0, 10);
+      const dateStr = resolvedTodayIso;
       let content = "";
       if (format === "csv") {
         const header = "Date,Roadmap,Session,Mode,Duration (min),Interruptions,Notes";
@@ -277,7 +330,7 @@ export function LogsScreen({
           <p className="mt-1 text-[0.8125rem] text-[var(--muted)] tabular-nums">
             {filteredSessions.length} session{filteredSessions.length === 1 ? "" : "s"} &middot;{" "}
             {(totalMinutes / 60).toFixed(1)}h ({formatDuration(totalMinutes)})
-            {sessions.length >= limit ? ` (showing first ${limit})` : ""}
+            {hasMore ? ` (showing ${sessions.length})` : ""}
           </p>
         </div>
 
@@ -516,7 +569,19 @@ export function LogsScreen({
         </div>
       )}
 
-      <div className="pb-4 mb-2 border-b border-[var(--border)] grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+      <div className="pb-4 mb-2 border-b border-[var(--border)] grid grid-cols-1 sm:grid-cols-5 gap-3 items-end">
+        <div>
+          <label className="block text-[0.75rem] text-[var(--muted)] mb-1">
+            Search
+          </label>
+          <input
+            type="search"
+            className="sn-input"
+            placeholder="Title, notes, roadmap…"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+        </div>
         <div>
           <label htmlFor={rmSelectId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
             Roadmap
@@ -570,6 +635,7 @@ export function LogsScreen({
             disabled={!hasFilters}
             onClick={() => {
               setRoadmapFilter("");
+              setSearchQuery("");
               setFromDate("");
               setToDate("");
             }}
@@ -599,13 +665,13 @@ export function LogsScreen({
           <table className="sn-data-table">
             <thead>
               <tr>
-                {selectMode && <th className="w-8" aria-label="Select" />}
-                <th>Date</th>
-                <th>Roadmap</th>
-                <th>Session</th>
-                <th>Mode</th>
-                <th>Duration</th>
-                <th className="text-right">Action</th>
+                {selectMode && <th scope="col" className="w-8" aria-label="Select" />}
+                <th scope="col">Date</th>
+                <th scope="col">Roadmap</th>
+                <th scope="col">Session</th>
+                <th scope="col">Mode</th>
+                <th scope="col">Duration</th>
+                <th scope="col" className="text-right">Action</th>
               </tr>
             </thead>
             <tbody>
@@ -617,7 +683,7 @@ export function LogsScreen({
                       <td colSpan={selectMode ? 7 : 6}>
                         <form
                           onSubmit={(e) => void handleSaveSessionEdit(e, session.id)}
-                          className="grid grid-cols-1 gap-2 py-2 sm:grid-cols-6 items-end"
+                          className="grid grid-cols-1 gap-2 py-2 sm:grid-cols-7 items-end"
                         >
                           <div>
                             <label className="section-lbl mb-1 block">Date</label>
@@ -630,6 +696,18 @@ export function LogsScreen({
                             />
                           </div>
                           <div>
+                            <label className="section-lbl mb-1 block">Mode</label>
+                            <select
+                              className="sn-input"
+                              value={editMode}
+                              onChange={(e) => setEditMode(e.target.value as TimerMode)}
+                            >
+                              <option value="focus">Focus</option>
+                              <option value="pomodoro">Pomodoro</option>
+                              <option value="continuous">Continuous</option>
+                            </select>
+                          </div>
+                          <div>
                             <label className="section-lbl mb-1 block">Roadmap</label>
                             <select
                               className="sn-input"
@@ -640,6 +718,7 @@ export function LogsScreen({
                               {allRoadmaps.map((r) => (
                                 <option key={r.id} value={r.id}>
                                   {r.name}
+                                  {r.archivedAt ? " (Archived)" : ""}
                                 </option>
                               ))}
                             </select>
@@ -770,17 +849,18 @@ export function LogsScreen({
               })}
             </tbody>
           </table>
-          {sessions.length >= limit && (
+          {hasMore && (
             <div className="py-3 flex items-center justify-between gap-4 border-t border-[var(--border)]">
               <span className="text-[0.8125rem] text-[var(--muted)] tabular-nums">
-                Showing first {limit} sessions.
+                Showing {sessions.length} sessions.
               </span>
               <button
                 type="button"
                 className="sn-btn"
-                onClick={() => setLimit((prev) => prev + 200)}
+                disabled={loadingMore}
+                onClick={() => void loadMoreLogs()}
               >
-                Load more
+                {loadingMore ? "Loading…" : "Load more"}
               </button>
             </div>
           )}

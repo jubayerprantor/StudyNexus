@@ -152,35 +152,42 @@ impl TimerState {
         self.last_started_ms = Some(now_ms);
     }
 
-    /// Pauses a running timer at `now_ms`, advancing elapsed time and recording an interruption.
+    /// Pauses a running timer at `now_ms`, advancing elapsed time and recording an interruption
+    /// during Focus phases (never penalizing Pomodoro breaks).
     pub fn pause(&mut self, now_ms: u64) -> Vec<TimerEvent> {
         let events = self.advance_to(now_ms);
         if self.is_running {
+            if self.phase == TimerPhase::Focus {
+                self.interruptions += 1;
+            }
             self.is_running = false;
             self.last_started_ms = None;
-            self.interruptions += 1;
         }
         events
     }
 
-    /// Increments the interruption counter directly (e.g., strict-focus window blur).
+    /// Increments the interruption counter directly during a running Focus phase.
     pub fn record_interruption(&mut self) {
-        if self.is_running {
+        if self.is_running && self.phase == TimerPhase::Focus {
             self.interruptions += 1;
         }
     }
 
-    /// Adds `minutes` to the current countdown target (ignored in continuous mode).
+    /// Adds `minutes` to the current countdown target (ignored in continuous mode; capped at 8 hours).
     pub fn add_time(&mut self, minutes: u64, now_ms: u64) -> Vec<TimerEvent> {
         let events = self.advance_to(now_ms);
         if self.config.mode != TimerMode::Continuous {
-            self.phase_target_secs = self.phase_target_secs.saturating_add(minutes.saturating_mul(60));
+            self.phase_target_secs = self
+                .phase_target_secs
+                .saturating_add(minutes.saturating_mul(60))
+                .min(8 * 3600);
         }
         events
     }
 
     /// Skips an active or paused Pomodoro break and immediately starts the next Focus phase.
     pub fn skip_break(&mut self, now_ms: u64) -> Vec<TimerEvent> {
+        let was_break = self.phase == TimerPhase::Break;
         let mut events = self.advance_to(now_ms);
         if self.config.mode == TimerMode::Pomodoro && self.phase == TimerPhase::Break {
             self.phase = TimerPhase::Focus;
@@ -193,6 +200,14 @@ impl TimerState {
                 to: TimerPhase::Focus,
                 auto_started: true,
             });
+        } else if was_break
+            && self.config.mode == TimerMode::Pomodoro
+            && self.phase == TimerPhase::Focus
+            && !self.is_running
+        {
+            // Break expired just as skip_break was called with auto_start_pomodoro = false.
+            self.is_running = true;
+            self.last_started_ms = Some(now_ms);
         }
         events
     }
@@ -236,6 +251,11 @@ impl TimerState {
 
         while self.is_running {
             let target_ms = self.phase_target_secs.saturating_mul(1000);
+            if target_ms == 0 {
+                self.is_running = false;
+                self.last_started_ms = None;
+                break;
+            }
             let remaining_ms = target_ms.saturating_sub(self.phase_elapsed_ms);
             let delta_ms = now_ms.saturating_sub(cursor_ms);
 
@@ -300,11 +320,12 @@ impl TimerState {
             return events;
         }
 
-        let total_focus_ms = if self.phase == TimerPhase::Focus || self.config.mode == TimerMode::Continuous {
-            self.session_focus_ms.saturating_add(self.phase_elapsed_ms)
-        } else {
-            self.session_focus_ms
-        };
+        let total_focus_ms =
+            if self.phase == TimerPhase::Focus || self.config.mode == TimerMode::Continuous {
+                self.session_focus_ms.saturating_add(self.phase_elapsed_ms)
+            } else {
+                self.session_focus_ms
+            };
 
         events.push(self.build_completion_event(total_focus_ms));
         self.reset();
@@ -330,11 +351,12 @@ impl TimerState {
             }
         };
 
-        let accumulated_focus_secs = if preview.phase == TimerPhase::Focus || preview.config.mode == TimerMode::Continuous {
-            (preview.session_focus_ms + preview.phase_elapsed_ms) / 1000
-        } else {
-            preview.session_focus_ms / 1000
-        };
+        let accumulated_focus_secs =
+            if preview.phase == TimerPhase::Focus || preview.config.mode == TimerMode::Continuous {
+                (preview.session_focus_ms + preview.phase_elapsed_ms) / 1000
+            } else {
+                preview.session_focus_ms / 1000
+            };
 
         TimerSnapshot {
             mode: preview.config.mode,

@@ -5,12 +5,15 @@ use studynexus_desktop_lib::db::models::{
 };
 use studynexus_desktop_lib::db::Database;
 use studynexus_desktop_lib::state::AppState;
+use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
 use tauri::webview::InvokeRequest;
-use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::WebviewWindow;
 
-fn setup_test_webview() -> (tauri::App<tauri::test::MockRuntime>, WebviewWindow<tauri::test::MockRuntime>) {
+fn setup_test_webview() -> (
+    tauri::App<tauri::test::MockRuntime>,
+    WebviewWindow<tauri::test::MockRuntime>,
+) {
     let db = Database::open_in_memory().expect("in-memory db");
     let app = mock_builder()
         .manage(AppState::new(db).expect("app state"))
@@ -23,7 +26,11 @@ fn setup_test_webview() -> (tauri::App<tauri::test::MockRuntime>, WebviewWindow<
     (app, webview)
 }
 
-fn invoke_ipc(webview: &WebviewWindow<tauri::test::MockRuntime>, cmd: &str, args: Value) -> Result<Value, Value> {
+fn invoke_ipc(
+    webview: &WebviewWindow<tauri::test::MockRuntime>,
+    cmd: &str,
+    args: Value,
+) -> Result<Value, Value> {
     let req = InvokeRequest {
         cmd: cmd.to_string(),
         callback: CallbackFn(0),
@@ -140,12 +147,7 @@ fn tauri_commands_end_to_end_ipc_harness() {
     )
     .unwrap();
 
-    invoke_ipc(
-        &webview,
-        "delete_session",
-        json!({ "sessionId": sess.id }),
-    )
-    .unwrap();
+    invoke_ipc(&webview, "delete_session", json!({ "sessionId": sess.id })).unwrap();
 
     let after_del: OverallStats =
         serde_json::from_value(invoke_ipc(&webview, "get_stats", json!({})).unwrap()).unwrap();

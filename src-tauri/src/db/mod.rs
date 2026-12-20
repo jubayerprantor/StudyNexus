@@ -29,6 +29,14 @@ use ulid::Ulid;
 
 use migrations::{current_user_version, file_non_empty, run_migrations, Migration, MIGRATIONS};
 
+/// Validates that a URL uses `http://` or `https://` and has a valid host.
+pub fn is_valid_http_url(raw: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(raw.trim()) else {
+        return false;
+    };
+    matches!(parsed.scheme(), "http" | "https") && parsed.has_host()
+}
+
 /// Curated 8-swatch roadmap palette matching `HANDOFF.md` Section 8 and reference HTML.
 pub const CURATED_ROADMAP_COLORS: [&str; 8] = [
     "#3D6FB3", // Cobalt

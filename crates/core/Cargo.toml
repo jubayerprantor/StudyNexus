@@ -1,9 +1,11 @@
 [package]
 name = "studynexus-core"
-version = "0.1.0-beta.5"
+version = "0.1.0-rc.1"
 edition = "2021"
-license = "GPL-3.0"
+license = "GPL-3.0-only"
 description = "Pure domain logic for StudyNexus Desktop (no Tauri or SQLite dependencies)"
+repository = "https://github.com/jubayerprantor/StudyNexus"
+homepage = "https://www.studynexus.app/"
 
 [dependencies]
 chrono = { version = "0.4", features = ["serde"] }

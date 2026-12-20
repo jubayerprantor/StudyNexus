@@ -14,7 +14,221 @@ pub const TRAY_ID: &str = "main-tray";
 
 static FLOAT_POSITION: std::sync::Mutex<Option<(f64, f64)>> = std::sync::Mutex::new(None);
 
-fn remember_float_position<R: Runtime>(win: &tauri::WebviewWindow<R>) {
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MainWindowState {
+    pub x: Option<i32>,
+    pub y: Option<i32>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    #[serde(default)]
+    pub maximized: bool,
+}
+
+static MAIN_WINDOW_STATE: std::sync::Mutex<Option<MainWindowState>> = std::sync::Mutex::new(None);
+static MAIN_WINDOW_FILE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static DESKTOP_PREFS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+const MAIN_WINDOW_MIN_LOGICAL_W: f64 = 960.0;
+const MAIN_WINDOW_MIN_LOGICAL_H: f64 = 640.0;
+
+fn main_window_state_path(app_data_dir: &std::path::Path) -> std::path::PathBuf {
+    app_data_dir.join("main-window-state.json")
+}
+
+fn load_main_window_state(app_data_dir: &std::path::Path) -> MainWindowState {
+    let _guard = MAIN_WINDOW_FILE_LOCK.lock();
+    let path = main_window_state_path(app_data_dir);
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return MainWindowState::default();
+    };
+    match serde_json::from_str::<MainWindowState>(&raw) {
+        Ok(st) => st,
+        Err(err) => {
+            tauri_plugin_log::log::warn!("Corrupt main-window-state.json: {err}");
+            crate::backup_sync::preserve_corrupt_config(&path);
+            MainWindowState::default()
+        }
+    }
+}
+
+fn write_main_window_state(app_data_dir: &std::path::Path, state: &MainWindowState) {
+    let _guard = MAIN_WINDOW_FILE_LOCK.lock();
+    let path = main_window_state_path(app_data_dir);
+    if let Ok(json) = serde_json::to_string_pretty(state) {
+        if let Err(err) = crate::backup_sync::atomic_write_file(&path, json.as_bytes()) {
+            tauri_plugin_log::log::warn!("Failed writing main-window-state.json: {err}");
+        }
+    }
+}
+
+/// Captures the main window's current physical bounds in memory when visible, unminimized, and unmaximized.
+/// Queries OS window geometry outside the mutex lock to avoid re-entrant deadlocks.
+pub fn capture_main_window_state<R: Runtime>(win: &tauri::WebviewWindow<R>) {
+    let visible = win.is_visible().unwrap_or(false);
+    let minimized = win.is_minimized().unwrap_or(false);
+    if !visible || minimized {
+        return;
+    }
+    let maximized = win.is_maximized().unwrap_or(false);
+    let bounds = if !maximized {
+        match (win.outer_position(), win.inner_size(), win.scale_factor()) {
+            (Ok(pos), Ok(size), Ok(scale)) => {
+                let s = scale.max(0.5);
+                let min_w = (MAIN_WINDOW_MIN_LOGICAL_W * s).round() as u32;
+                let min_h = (MAIN_WINDOW_MIN_LOGICAL_H * s).round() as u32;
+                if pos.x > -30_000 && pos.y > -30_000 && size.width >= min_w && size.height >= min_h
+                {
+                    Some((pos.x, pos.y, size.width, size.height))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
+
+    if let Ok(mut guard) = MAIN_WINDOW_STATE.lock() {
+        let mut next = guard.clone().unwrap_or_default();
+        next.maximized = maximized;
+        if let Some((x, y, w, h)) = bounds {
+            next.x = Some(x);
+            next.y = Some(y);
+            next.width = Some(w);
+            next.height = Some(h);
+        }
+        *guard = Some(next);
+    }
+}
+
+/// Persists the last valid main window bounds + maximized flag to disk.
+pub fn persist_main_window_state<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(win) = app.get_webview_window("main") {
+        capture_main_window_state(&win);
+    }
+    let Ok(app_data_dir) = app.path().app_data_dir() else {
+        return;
+    };
+    let state = MAIN_WINDOW_STATE.lock().ok().and_then(|g| g.clone());
+    if let Some(st) = state {
+        write_main_window_state(&app_data_dir, &st);
+    }
+}
+
+fn find_best_monitor_and_clamp(
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+    monitors: &[tauri::Monitor],
+) -> Option<(i32, i32, u32, u32)> {
+    if x <= -30_000 || y <= -30_000 {
+        return None;
+    }
+    let x64 = i64::from(x);
+    let y64 = i64::from(y);
+    let w64 = i64::from(w);
+    let h64 = i64::from(h);
+    let right = x64.saturating_add(w64);
+    let bottom = y64.saturating_add(h64);
+
+    let mut best: Option<(&tauri::Monitor, i64)> = None;
+    for m in monitors {
+        let wa = m.work_area();
+        let mx = i64::from(wa.position.x);
+        let my = i64::from(wa.position.y);
+        let m_right = mx.saturating_add(i64::from(wa.size.width));
+        let m_bottom = my.saturating_add(i64::from(wa.size.height));
+        let overlap_w = right.min(m_right).saturating_sub(x64.max(mx));
+        let overlap_h = bottom.min(m_bottom).saturating_sub(y64.max(my));
+        if overlap_w >= 64 && overlap_h >= 48 {
+            let area = overlap_w.saturating_mul(overlap_h);
+            if best.is_none_or(|(_, best_area)| area > best_area) {
+                best = Some((m, area));
+            }
+        }
+    }
+
+    let (target, _) = best?;
+    let wa = target.work_area();
+    let scale = target.scale_factor().max(0.5);
+    let min_w = i64::from((MAIN_WINDOW_MIN_LOGICAL_W * scale).round() as u32);
+    let min_h = i64::from((MAIN_WINDOW_MIN_LOGICAL_H * scale).round() as u32);
+
+    let mx = i64::from(wa.position.x);
+    let my = i64::from(wa.position.y);
+    let mw = i64::from(wa.size.width);
+    let mh = i64::from(wa.size.height);
+
+    if w64 < min_w || h64 < min_h || mw < min_w || mh < min_h {
+        return None;
+    }
+
+    let clamped_w = w64.clamp(min_w, mw);
+    let clamped_h = h64.clamp(min_h, mh);
+    // Keep frameless titlebar strictly reachable inside the target work area.
+    let max_x = mx.saturating_add(mw.saturating_sub(clamped_w));
+    let max_y = my.saturating_add(mh.saturating_sub(48));
+    let clamped_x = x64.clamp(mx, max_x.max(mx));
+    let clamped_y = y64.clamp(my, max_y.max(my));
+
+    Some((
+        clamped_x as i32,
+        clamped_y as i32,
+        clamped_w as u32,
+        clamped_h as u32,
+    ))
+}
+
+/// Restores saved physical bounds if valid and on-screen; otherwise centers the window.
+pub fn restore_main_window_state<R: Runtime>(
+    win: &tauri::WebviewWindow<R>,
+    app_data_dir: &std::path::Path,
+) {
+    let saved = load_main_window_state(app_data_dir);
+    if let Ok(mut guard) = MAIN_WINDOW_STATE.lock() {
+        *guard = Some(saved.clone());
+    }
+
+    let restored = match (saved.x, saved.y, saved.width, saved.height) {
+        (Some(x), Some(y), Some(w), Some(h)) => {
+            let monitors = win.available_monitors().unwrap_or_default();
+            if monitors.is_empty() {
+                if w >= MAIN_WINDOW_MIN_LOGICAL_W as u32 && h >= MAIN_WINDOW_MIN_LOGICAL_H as u32 {
+                    let _ = win.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(w, h)));
+                    let _ = win.set_position(tauri::Position::Physical(
+                        tauri::PhysicalPosition::new(x, y),
+                    ));
+                    true
+                } else {
+                    false
+                }
+            } else if let Some((cx, cy, cw, ch)) =
+                find_best_monitor_and_clamp(x, y, w, h, &monitors)
+            {
+                let _ = win.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(cw, ch)));
+                let _ = win.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
+                    cx, cy,
+                )));
+                true
+            } else {
+                false
+            }
+        }
+        _ => false,
+    };
+
+    if !restored {
+        let _ = win.center();
+    }
+    if saved.maximized {
+        let _ = win.maximize();
+    }
+}
+
+pub fn remember_float_position<R: Runtime>(win: &tauri::WebviewWindow<R>) {
     if let (Ok(pos), Ok(scale)) = (win.outer_position(), win.scale_factor()) {
         let s = scale.max(0.5);
         if let Ok(mut guard) = FLOAT_POSITION.lock() {
@@ -31,10 +245,28 @@ pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
         let _ = app.emit("float:state", false);
     }
     if let Some(win) = app.get_webview_window("main") {
-        let _ = win.show();
         let _ = win.unminimize();
+        let _ = win.show();
         let _ = win.set_focus();
     }
+}
+
+fn is_logical_point_on_monitors(
+    x: f64,
+    y: f64,
+    w: f64,
+    _h: f64,
+    monitors: &[tauri::Monitor],
+) -> bool {
+    monitors.iter().any(|m| {
+        let s = m.scale_factor().max(0.5);
+        let wa = m.work_area();
+        let mx = f64::from(wa.position.x) / s;
+        let my = f64::from(wa.position.y) / s;
+        let mw = f64::from(wa.size.width) / s;
+        let mh = f64::from(wa.size.height) / s;
+        x < mx + mw && x + w > mx && y >= my && y < my + mh
+    })
 }
 
 /// Hides the main window (preserving state/scroll) and opens or focuses the
@@ -45,20 +277,30 @@ pub fn open_float_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .and_then(|w| w.current_monitor().ok().flatten())
         .or_else(|| app.primary_monitor().ok().flatten());
 
-    if let Some(main_win) = app.get_webview_window("main") {
-        let _ = main_win.hide();
-    }
-
     if let Some(win) = app.get_webview_window("float") {
-        let _ = win.show();
+        if let Some(main_win) = app.get_webview_window("main") {
+            let _ = set_display_awake(false);
+            let _ = main_win.hide();
+        }
         let _ = win.unminimize();
+        let _ = win.show();
         let _ = win.set_always_on_top(true);
         let _ = win.set_focus();
         let _ = app.emit("float:state", true);
         return Ok(());
     }
 
-    let saved_pos = FLOAT_POSITION.lock().ok().and_then(|g| *g);
+    let monitors = app
+        .get_webview_window("main")
+        .and_then(|w| w.available_monitors().ok())
+        .unwrap_or_default();
+    let saved_pos = FLOAT_POSITION
+        .lock()
+        .ok()
+        .and_then(|g| *g)
+        .filter(|&(x, y)| {
+            monitors.is_empty() || is_logical_point_on_monitors(x, y, 364.0, 132.0, &monitors)
+        });
     let default_pos = monitor.map(|m| {
         let scale = m.scale_factor().max(0.5);
         let area = m.work_area();
@@ -86,7 +328,12 @@ pub fn open_float_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         builder = builder.position(x, y);
     }
 
+    // Build first before hiding main so a build failure never leaves zero visible windows.
     builder.build()?;
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = set_display_awake(false);
+        let _ = main_win.hide();
+    }
     let _ = app.emit("float:state", true);
     Ok(())
 }
@@ -96,7 +343,21 @@ pub fn set_float_expanded<R: Runtime>(app: &AppHandle<R>, expanded: bool) -> Res
     let Some(win) = app.get_webview_window("float") else {
         return Ok(());
     };
-    let height = if expanded { 420.0 } else { 132.0 };
+    let mut height: f64 = if expanded { 420.0 } else { 132.0 };
+    if expanded {
+        if let (Ok(pos), Ok(scale), Ok(Some(m))) = (
+            win.outer_position(),
+            win.scale_factor(),
+            win.current_monitor(),
+        ) {
+            let s = scale.max(0.5);
+            let wa = m.work_area();
+            let win_y = f64::from(pos.y) / s;
+            let max_bottom = f64::from(wa.position.y + wa.size.height as i32) / s;
+            let avail = (max_bottom - win_y - 8.0).max(160.0);
+            height = height.min(avail);
+        }
+    }
     win.set_size(tauri::LogicalSize::new(364.0, height))
         .map_err(|e| e.to_string())
 }
@@ -127,18 +388,100 @@ pub fn should_notify_completion<R: Runtime>(app: &AppHandle<R>) -> bool {
     !is_active("main") && !is_active("float")
 }
 
+/// Returns true when Pomodoro `Focus <-> Break` transition notifications are enabled.
+pub fn should_notify_pomodoro<R: Runtime>(app: &AppHandle<R>) -> bool {
+    let Ok(app_data_dir) = app.path().app_data_dir() else {
+        return true;
+    };
+    load_stored_prefs(&app_data_dir).pomodoro_notifications_enabled
+}
+
+/// Returns true when clicking `×` on the main window should minimize to tray.
+pub fn is_minimize_to_tray_on_close<R: Runtime>(app: &AppHandle<R>) -> bool {
+    let Ok(app_data_dir) = app.path().app_data_dir() else {
+        return false;
+    };
+    load_stored_prefs(&app_data_dir).minimize_to_tray_on_close
+}
+
+#[cfg(target_os = "macos")]
+static CAFFEINATE_CHILD: std::sync::OnceLock<std::sync::Mutex<Option<std::process::Child>>> =
+    std::sync::OnceLock::new();
+
+#[cfg(target_os = "windows")]
+static WINDOWS_KEEPAWAKE_TX: std::sync::OnceLock<std::sync::mpsc::Sender<bool>> =
+    std::sync::OnceLock::new();
+
+/// Keeps the OS display awake during fullscreen focus (`awake = true`) or restores normal sleep.
+pub fn set_display_awake(awake: bool) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let tx = WINDOWS_KEEPAWAKE_TX.get_or_init(|| {
+            let (tx, rx) = std::sync::mpsc::channel::<bool>();
+            let _ = std::thread::Builder::new()
+                .name("studynexus-keepawake".into())
+                .spawn(move || {
+                    const ES_CONTINUOUS: u32 = 0x8000_0000;
+                    const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
+                    const ES_DISPLAY_REQUIRED: u32 = 0x0000_0002;
+                    extern "system" {
+                        fn SetThreadExecutionState(es_flags: u32) -> u32;
+                    }
+                    while let Ok(enable) = rx.recv() {
+                        let flags = if enable {
+                            ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED
+                        } else {
+                            ES_CONTINUOUS
+                        };
+                        let prev = unsafe { SetThreadExecutionState(flags) };
+                        if prev == 0 {
+                            tauri_plugin_log::log::warn!(
+                                "SetThreadExecutionState failed (awake={enable})"
+                            );
+                        }
+                    }
+                    // Ensure thread clears execution state if channel closes.
+                    unsafe {
+                        SetThreadExecutionState(ES_CONTINUOUS);
+                    }
+                });
+            tx
+        });
+        tx.send(awake)
+            .map_err(|_| "Failed to signal Windows keep-awake worker.".to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let lock = CAFFEINATE_CHILD.get_or_init(|| std::sync::Mutex::new(None));
+        let mut guard = lock
+            .lock()
+            .map_err(|_| "caffeinate mutex poisoned".to_string())?;
+        if let Some(mut child) = guard.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        if awake {
+            let pid = std::process::id().to_string();
+            let child = std::process::Command::new("caffeinate")
+                .args(["-d", "-i", "-w", &pid])
+                .spawn()
+                .map_err(|e| format!("Failed to start caffeinate: {e}"))?;
+            *guard = Some(child);
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let _ = awake;
+    }
+    Ok(())
+}
+
 /// Sends a native OS notification for timer phase transitions, completed sessions,
 /// or scheduled reminders.
 pub fn send_native_notification<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str) {
-    tauri_plugin_log::log::info!("Native notification: {title} — {body}");
-    if let Err(err) = app
-        .notification()
-        .builder()
-        .title(title)
-        .body(body)
-        .show()
-    {
-        tauri_plugin_log::log::warn!("Failed to display native notification '{title}': {err}");
+    tauri_plugin_log::log::info!("Dispatching native notification");
+    if let Err(err) = app.notification().builder().title(title).body(body).show() {
+        tauri_plugin_log::log::warn!("Failed to display native notification: {err}");
     }
 }
 
@@ -162,11 +505,21 @@ pub fn update_tray_tooltip<R: Runtime>(app: &AppHandle<R>, payload: &TimerSyncPa
 /// Builds the system tray icon and menu.
 pub fn setup_tray<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
     let show_item = MenuItem::with_id(app, "tray_show", "Show StudyNexus", true, None::<&str>)?;
-    let toggle_item =
-        MenuItem::with_id(app, "tray_toggle", "Start / Pause Timer", true, None::<&str>)?;
+    let toggle_item = MenuItem::with_id(
+        app,
+        "tray_toggle",
+        "Start / Pause Timer",
+        true,
+        None::<&str>,
+    )?;
     let stop_item = MenuItem::with_id(app, "tray_stop", "Stop & Log", true, None::<&str>)?;
-    let float_item =
-        MenuItem::with_id(app, "tray_float", "Toggle Companion Widget", true, None::<&str>)?;
+    let float_item = MenuItem::with_id(
+        app,
+        "tray_float",
+        "Toggle Companion Widget",
+        true,
+        None::<&str>,
+    )?;
     let quit_item = MenuItem::with_id(app, "tray_quit", "Quit", true, None::<&str>)?;
 
     let menu = Menu::with_items(
@@ -214,8 +567,15 @@ pub fn setup_tray<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
             }
         });
 
-    if let Some(icon) = app.default_window_icon().cloned() {
-        builder = builder.icon(icon);
+    #[cfg(target_os = "macos")]
+    {
+        let tray_icon = tauri::include_image!("icons/tray-icon-macos.png");
+        builder = builder.icon(tray_icon).icon_as_template(true);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let tray_icon = tauri::include_image!("icons/tray-icon.png");
+        builder = builder.icon(tray_icon);
     }
 
     builder.build(app)?;
@@ -240,6 +600,27 @@ pub fn install_panic_hook() {
             .cloned()
             .unwrap_or_else(|| std::env::temp_dir().join("studynexus-logs"));
         let _ = std::fs::create_dir_all(&dir);
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            let mut crash_files: Vec<(String, std::path::PathBuf)> = entries
+                .flatten()
+                .filter_map(|e| {
+                    let ft = e.file_type().ok()?;
+                    if !ft.is_file() {
+                        return None;
+                    }
+                    let name = e.file_name().to_string_lossy().to_string();
+                    if name.starts_with("crash-") && name.ends_with(".log") {
+                        Some((name, e.path()))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            crash_files.sort_by(|a, b| b.0.cmp(&a.0));
+            for (_, old_path) in crash_files.into_iter().skip(9) {
+                let _ = std::fs::remove_file(old_path);
+            }
+        }
         let now = chrono::Utc::now();
         let filename = format!("crash-{}.log", now.format("%Y%m%dT%H%M%SZ"));
         let path = dir.join(filename);
@@ -276,6 +657,8 @@ pub fn install_panic_hook() {
 pub struct StoredDesktopPrefs {
     #[serde(default)]
     pub start_minimized_to_tray: bool,
+    #[serde(default)]
+    pub minimize_to_tray_on_close: bool,
     #[serde(default = "default_widget_shortcut")]
     pub widget_shortcut: String,
     #[serde(default = "default_zoom_factor")]
@@ -288,6 +671,10 @@ pub struct StoredDesktopPrefs {
     pub default_dark_theme: String,
     #[serde(default = "default_light_theme_id")]
     pub default_light_theme: String,
+    #[serde(default = "default_dark_theme_id")]
+    pub active_dark_theme_id: String,
+    #[serde(default = "default_light_theme_id")]
+    pub active_light_theme_id: String,
     #[serde(default = "default_class_reminder_minutes")]
     pub class_reminder_minutes: i64,
     #[serde(default = "default_true")]
@@ -298,6 +685,10 @@ pub struct StoredDesktopPrefs {
     pub streak_nudge_time: String,
     #[serde(default = "default_true")]
     pub completion_chime_enabled: bool,
+    #[serde(default = "default_true")]
+    pub pomodoro_notifications_enabled: bool,
+    #[serde(default = "default_true")]
+    pub keep_awake_fullscreen: bool,
 }
 
 fn default_sync_themes() -> bool {
@@ -328,17 +719,22 @@ impl Default for StoredDesktopPrefs {
     fn default() -> Self {
         Self {
             start_minimized_to_tray: false,
+            minimize_to_tray_on_close: false,
             widget_shortcut: default_widget_shortcut(),
             zoom_factor: default_zoom_factor(),
             active_theme: default_active_theme(),
             sync_themes: true,
             default_dark_theme: default_dark_theme_id(),
             default_light_theme: default_light_theme_id(),
+            active_dark_theme_id: default_dark_theme_id(),
+            active_light_theme_id: default_light_theme_id(),
             class_reminder_minutes: default_class_reminder_minutes(),
             task_reminders_enabled: true,
             streak_nudge_enabled: false,
             streak_nudge_time: default_streak_nudge_time(),
             completion_chime_enabled: true,
+            pomodoro_notifications_enabled: true,
+            keep_awake_fullscreen: true,
         }
     }
 }
@@ -348,17 +744,22 @@ impl Default for StoredDesktopPrefs {
 pub struct DesktopPrefs {
     pub launch_at_startup: bool,
     pub start_minimized_to_tray: bool,
+    pub minimize_to_tray_on_close: bool,
     pub widget_shortcut: String,
     pub zoom_factor: f64,
     pub active_theme: String,
     pub sync_themes: bool,
     pub default_dark_theme: String,
     pub default_light_theme: String,
+    pub active_dark_theme_id: String,
+    pub active_light_theme_id: String,
     pub class_reminder_minutes: i64,
     pub task_reminders_enabled: bool,
     pub streak_nudge_enabled: bool,
     pub streak_nudge_time: String,
     pub completion_chime_enabled: bool,
+    pub pomodoro_notifications_enabled: bool,
+    pub keep_awake_fullscreen: bool,
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -366,17 +767,22 @@ pub struct DesktopPrefs {
 pub struct UpdateDesktopPrefsInput {
     pub launch_at_startup: Option<bool>,
     pub start_minimized_to_tray: Option<bool>,
+    pub minimize_to_tray_on_close: Option<bool>,
     pub widget_shortcut: Option<String>,
     pub zoom_factor: Option<f64>,
     pub active_theme: Option<String>,
     pub sync_themes: Option<bool>,
     pub default_dark_theme: Option<String>,
     pub default_light_theme: Option<String>,
+    pub active_dark_theme_id: Option<String>,
+    pub active_light_theme_id: Option<String>,
     pub class_reminder_minutes: Option<i64>,
     pub task_reminders_enabled: Option<bool>,
     pub streak_nudge_enabled: Option<bool>,
     pub streak_nudge_time: Option<String>,
     pub completion_chime_enabled: Option<bool>,
+    pub pomodoro_notifications_enabled: Option<bool>,
+    pub keep_awake_fullscreen: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -478,7 +884,12 @@ fn is_valid_css_color(raw: &str) -> bool {
     if val.is_empty() || val.len() > 64 || !val.is_ascii() {
         return false;
     }
-    if val.contains(';') || val.contains('{') || val.contains('}') || val.contains('<') || val.contains('>') {
+    if val.contains(';')
+        || val.contains('{')
+        || val.contains('}')
+        || val.contains('<')
+        || val.contains('>')
+    {
         return false;
     }
     if let Some(hex) = val.strip_prefix('#') {
@@ -520,22 +931,28 @@ pub fn parse_and_validate_sntheme(raw: &str) -> Result<CustomThemeSchema, String
 
     let mut colors = std::collections::BTreeMap::new();
     for (k, v) in &parsed.colors {
-        let norm_key = normalize_core_token(k)
-            .ok_or_else(|| format!("Unsupported color token '{k}' (only the 12 core tokens are allowed)"))?;
+        let norm_key = normalize_core_token(k).ok_or_else(|| {
+            format!("Unsupported color token '{k}' (only the 12 core tokens are allowed)")
+        })?;
         let trimmed = v.trim();
         if !is_valid_css_color(trimmed) {
-            return Err(format!("Invalid CSS color value for '{norm_key}': '{trimmed}'"));
+            return Err(format!(
+                "Invalid CSS color value for '{norm_key}': '{trimmed}'"
+            ));
         }
         colors.insert(norm_key.to_string(), trimmed.to_string());
     }
 
     let mut swatches = std::collections::BTreeMap::new();
     for (k, v) in &parsed.swatches {
-        let norm_key = normalize_swatch_token(k)
-            .ok_or_else(|| format!("Unsupported swatch key '{k}' (expected --swatch-1..--swatch-8)"))?;
+        let norm_key = normalize_swatch_token(k).ok_or_else(|| {
+            format!("Unsupported swatch key '{k}' (expected --swatch-1..--swatch-8)")
+        })?;
         let trimmed = v.trim();
         if !is_valid_css_color(trimmed) {
-            return Err(format!("Invalid CSS color value for '{norm_key}': '{trimmed}'"));
+            return Err(format!(
+                "Invalid CSS color value for '{norm_key}': '{trimmed}'"
+            ));
         }
         swatches.insert(norm_key.to_string(), trimmed.to_string());
     }
@@ -558,7 +975,10 @@ pub fn list_installed_themes(app_config_dir: &std::path::Path) -> Vec<InstalledT
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if !path.is_file() {
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.file_type().is_file() || meta.len() > MAX_SNTHEME_BYTES as u64 {
             continue;
         }
         let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
@@ -593,6 +1013,12 @@ pub fn install_custom_theme(
     file_name: &str,
     raw_json: &str,
 ) -> Result<InstalledTheme, String> {
+    if raw_json.len() > MAX_SNTHEME_BYTES {
+        return Err(format!(
+            "Theme file exceeds {} KB limit.",
+            MAX_SNTHEME_BYTES / 1024
+        ));
+    }
     let schema = parse_and_validate_sntheme(raw_json)?;
     let dir = themes_dir(app_config_dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -614,12 +1040,42 @@ pub fn install_custom_theme(
     while slug.contains("--") {
         slug = slug.replace("--", "-");
     }
+    let slug: String = slug.trim_matches('-').chars().take(64).collect();
     let slug = slug.trim_matches('-');
-    let safe_stem = if slug.is_empty() { "custom-theme" } else { slug };
+    let is_reserved_win_name = matches!(
+        slug.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    );
+    let safe_stem = if slug.is_empty() || is_reserved_win_name {
+        "custom-theme"
+    } else {
+        slug
+    };
     let safe_file_name = format!("{safe_stem}.sntheme");
 
     let normalized_json = serde_json::to_string_pretty(&schema).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join(&safe_file_name), normalized_json).map_err(|e| e.to_string())?;
+    crate::backup_sync::atomic_write_file(&dir.join(&safe_file_name), normalized_json.as_bytes())?;
 
     Ok(InstalledTheme {
         id: format!("custom:{safe_file_name}"),
@@ -665,10 +1121,12 @@ pub fn delete_custom_theme(
 
     if stored.default_dark_theme == theme_id {
         stored.default_dark_theme = "dark".to_string();
+        stored.active_dark_theme_id = "dark".to_string();
         prefs_changed = true;
     }
     if stored.default_light_theme == theme_id {
         stored.default_light_theme = "light".to_string();
+        stored.active_light_theme_id = "light".to_string();
         prefs_changed = true;
     }
     if stored.active_theme == theme_id {
@@ -739,21 +1197,29 @@ pub fn apply_main_zoom<R: Runtime>(app: &AppHandle<R>, factor: f64) -> Result<f6
 }
 
 pub fn load_stored_prefs(app_data_dir: &std::path::Path) -> StoredDesktopPrefs {
+    let _guard = DESKTOP_PREFS_LOCK.lock();
     let path = app_data_dir.join("desktop_prefs.json");
     let Ok(raw) = std::fs::read_to_string(&path) else {
         return StoredDesktopPrefs::default();
     };
-    serde_json::from_str::<StoredDesktopPrefs>(&raw).unwrap_or_default()
+    match serde_json::from_str::<StoredDesktopPrefs>(&raw) {
+        Ok(prefs) => prefs,
+        Err(err) => {
+            tauri_plugin_log::log::warn!("Corrupt desktop_prefs.json: {err}");
+            crate::backup_sync::preserve_corrupt_config(&path);
+            StoredDesktopPrefs::default()
+        }
+    }
 }
 
 pub fn save_stored_prefs(
     app_data_dir: &std::path::Path,
     prefs: &StoredDesktopPrefs,
 ) -> Result<(), String> {
-    std::fs::create_dir_all(app_data_dir).map_err(|e| e.to_string())?;
+    let _guard = DESKTOP_PREFS_LOCK.lock();
     let path = app_data_dir.join("desktop_prefs.json");
     let json = serde_json::to_string_pretty(prefs).map_err(|e| e.to_string())?;
-    std::fs::write(&path, json).map_err(|e| e.to_string())
+    crate::backup_sync::atomic_write_file(&path, json.as_bytes())
 }
 
 fn is_safe_sntheme_filename(name: &str) -> bool {
@@ -818,13 +1284,14 @@ pub fn collect_themes_for_backup(
 }
 
 /// Restores backed-up `.sntheme` files (merging without wiping existing local themes) and
-/// `active_theme` into `desktop_prefs.json` when `sync_themes` is enabled on this machine.
+/// optionally applies `active_theme` into `desktop_prefs.json` (only on `Replace all`).
 /// Returns `Ok(Some(active_theme))` if `active_theme` was updated.
 pub fn restore_themes_from_backup(
     app_data_dir: &std::path::Path,
     app_config_dir: &std::path::Path,
     custom_themes: Option<&[BackupCustomTheme]>,
     active_theme: Option<&str>,
+    apply_active_theme: bool,
 ) -> Result<Option<String>, String> {
     let mut prefs = load_stored_prefs(app_data_dir);
     if !prefs.sync_themes {
@@ -850,12 +1317,14 @@ pub fn restore_themes_from_backup(
     }
 
     let mut restored_active = None;
-    if let Some(theme_id) = active_theme {
-        let trimmed = theme_id.trim();
-        if !trimmed.is_empty() && trimmed != prefs.active_theme {
-            prefs.active_theme = trimmed.to_string();
-            save_stored_prefs(app_data_dir, &prefs)?;
-            restored_active = Some(trimmed.to_string());
+    if apply_active_theme {
+        if let Some(theme_id) = active_theme {
+            let trimmed = theme_id.trim();
+            if !trimmed.is_empty() && trimmed != prefs.active_theme {
+                prefs.active_theme = trimmed.to_string();
+                save_stored_prefs(app_data_dir, &prefs)?;
+                restored_active = Some(trimmed.to_string());
+            }
         }
     }
 
@@ -1008,12 +1477,14 @@ pub fn apply_global_shortcut<R: Runtime>(
     app: &AppHandle<R>,
     shortcut_str: &str,
 ) -> Result<(), String> {
-    let _ = app.global_shortcut().unregister_all();
     let trimmed = shortcut_str.trim();
     if trimmed.is_empty() {
+        let _ = app.global_shortcut().unregister_all();
         return Ok(());
     }
+    // Validate and parse before unregistering the working shortcut.
     let shortcut = parse_shortcut(trimmed)?;
+    let _ = app.global_shortcut().unregister_all();
     app.global_shortcut()
         .on_shortcut(shortcut, |app, _shortcut, event| {
             if event.state() == ShortcutState::Pressed {
@@ -1063,6 +1534,9 @@ fn stop_timer_from_shell<R: Runtime>(app: &AppHandle<R>) {
 fn emit_and_update_tray<R: Runtime>(app: &AppHandle<R>, result: &TimerActionResult) {
     if let Some(ref session) = result.logged_session {
         let _ = app.emit("timer:session-logged", session);
+        if let Some(state) = app.try_state::<AppState>() {
+            crate::timer::trigger_daily_auto_backup_if_due(app, &state.db_arc(), session);
+        }
     }
     let _ = app.emit("timer:state", &result.timer);
     update_tray_tooltip(app, &result.timer);
@@ -1099,6 +1573,25 @@ pub struct PendingReminder {
 ///   to a later time today still fires at the new time.
 /// - Only fires when `now_local` is within `[0..=2 min]` past the trigger time so waking a
 ///   device from sleep never blasts stale reminders from earlier in the day.
+fn resolve_local_dst_safe(
+    tz: chrono_tz::Tz,
+    naive: chrono::NaiveDateTime,
+) -> Option<chrono::DateTime<chrono_tz::Tz>> {
+    use chrono::TimeZone;
+    if let Some(dt) = tz.from_local_datetime(&naive).earliest() {
+        return Some(dt);
+    }
+    for mins in 1..=90_i64 {
+        if let Some(dt) = tz
+            .from_local_datetime(&(naive + chrono::Duration::minutes(mins)))
+            .earliest()
+        {
+            return Some(dt);
+        }
+    }
+    None
+}
+
 pub fn evaluate_due_reminders(
     now_utc: chrono::DateTime<chrono::Utc>,
     tz: chrono_tz::Tz,
@@ -1108,8 +1601,6 @@ pub fn evaluate_due_reminders(
     prefs: &StoredDesktopPrefs,
     fired_keys: &mut std::collections::HashSet<(String, String, String, String)>,
 ) -> Vec<PendingReminder> {
-    use chrono::TimeZone;
-
     let now_local = now_utc.with_timezone(&tz);
     let today_str = overview.today_date.clone();
     let Ok(today_naive) = chrono::NaiveDate::parse_from_str(&today_str, "%Y-%m-%d") else {
@@ -1120,19 +1611,18 @@ pub fn evaluate_due_reminders(
     fired_keys.retain(|(d, _, _, _)| d == &today_str);
 
     let mut out = Vec::new();
-    let mut check_trigger = |item_id: String, kind: &str, trigger_hhmm: String, title: String, body: String| {
-        let Ok(t) = chrono::NaiveTime::parse_from_str(&trigger_hhmm, "%H:%M") else {
-            return;
-        };
-        let Some(trigger_dt) = tz
-            .from_local_datetime(&today_naive.and_time(t))
-            .earliest()
-        else {
+    let mut check_trigger_dt = |item_id: String,
+                                kind: &str,
+                                trigger_naive: chrono::NaiveDateTime,
+                                title: String,
+                                body: String| {
+        let Some(trigger_dt) = resolve_local_dst_safe(tz, trigger_naive) else {
             return;
         };
         let delta_secs = now_local.signed_duration_since(trigger_dt).num_seconds();
         if (0..=120).contains(&delta_secs) {
-            let key = (today_str.clone(), item_id, kind.to_string(), trigger_hhmm);
+            let trig_key = trigger_naive.format("%Y-%m-%dT%H:%M").to_string();
+            let key = (today_str.clone(), item_id, kind.to_string(), trig_key);
             if fired_keys.insert(key.clone()) {
                 out.push(PendingReminder {
                     dedup_key: key,
@@ -1155,38 +1645,40 @@ pub fn evaluate_due_reminders(
                     if k != "class" && k != "event" {
                         continue;
                     }
-                    if let Ok(start_t) = chrono::NaiveTime::parse_from_str(&item.start_time, "%H:%M") {
+                    if let Ok(start_t) =
+                        chrono::NaiveTime::parse_from_str(&item.start_time, "%H:%M")
+                    {
                         let start_dt = today_naive.and_time(start_t);
                         let trigger_dt = start_dt - chrono::Duration::minutes(pre_mins);
-                        if trigger_dt.date() == today_naive {
-                            let trig_hhmm = trigger_dt.format("%H:%M").to_string();
-                            check_trigger(
-                                item.id.clone(),
-                                "class_pre",
-                                trig_hhmm,
-                                format!("{} in {} min", item.title, pre_mins),
-                                format!("Starts at {}–{}", item.start_time, item.end_time),
-                            );
-                        }
+                        check_trigger_dt(
+                            item.id.clone(),
+                            "class_pre",
+                            trigger_dt,
+                            format!("{} in {} min", item.title, pre_mins),
+                            format!("Starts at {}–{}", item.start_time, item.end_time),
+                        );
                     }
                 }
                 crate::db::models::NextUpEntry::Ics(item) => {
                     if item.is_all_day {
                         continue;
                     }
-                    if let Ok(start_t) = chrono::NaiveTime::parse_from_str(&item.start_time, "%H:%M") {
+                    // Skip yesterday's overnight .ics events that overlap into today.
+                    if item.date != today_str {
+                        continue;
+                    }
+                    if let Ok(start_t) =
+                        chrono::NaiveTime::parse_from_str(&item.start_time, "%H:%M")
+                    {
                         let start_dt = today_naive.and_time(start_t);
                         let trigger_dt = start_dt - chrono::Duration::minutes(pre_mins);
-                        if trigger_dt.date() == today_naive {
-                            let trig_hhmm = trigger_dt.format("%H:%M").to_string();
-                            check_trigger(
-                                item.id.clone(),
-                                "ics_pre",
-                                trig_hhmm,
-                                format!("{} in {} min", item.title, pre_mins),
-                                format!("{} · starts at {}", item.source_name, item.start_time),
-                            );
-                        }
+                        check_trigger_dt(
+                            item.id.clone(),
+                            "ics_pre",
+                            trigger_dt,
+                            format!("{} in {} min", item.title, pre_mins),
+                            format!("{} · starts at {}", item.source_name, item.start_time),
+                        );
                     }
                 }
                 _ => {}
@@ -1201,13 +1693,15 @@ pub fn evaluate_due_reminders(
                     continue;
                 }
                 if let Some(ref hhmm) = task.time {
-                    check_trigger(
-                        task.id.clone(),
-                        "task_due",
-                        hhmm.clone(),
-                        format!("Task reminder: {}", task.title),
-                        format!("Scheduled for {hhmm} today"),
-                    );
+                    if let Ok(t) = chrono::NaiveTime::parse_from_str(hhmm, "%H:%M") {
+                        check_trigger_dt(
+                            task.id.clone(),
+                            "task_due",
+                            today_naive.and_time(t),
+                            format!("Task reminder: {}", task.title),
+                            format!("Scheduled for {hhmm} today"),
+                        );
+                    }
                 }
             }
         }
@@ -1220,16 +1714,29 @@ pub fn evaluate_due_reminders(
         } else {
             "Start a short focus session today to build your study streak.".to_string()
         };
-        check_trigger(
-            "daily_streak".to_string(),
-            "streak_nudge",
-            nudge_hhmm,
-            "Study streak reminder".to_string(),
-            body,
-        );
+        if let Ok(t) = chrono::NaiveTime::parse_from_str(&nudge_hhmm, "%H:%M") {
+            check_trigger_dt(
+                "daily_streak".to_string(),
+                "streak_nudge",
+                today_naive.and_time(t),
+                "Study streak reminder".to_string(),
+                body,
+            );
+        }
     }
 
     out
+}
+
+static BACKGROUND_SHUTDOWN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn signal_background_shutdown() {
+    BACKGROUND_SHUTDOWN.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn is_background_shutdown() -> bool {
+    BACKGROUND_SHUTDOWN.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 /// Spawns a lightweight 30-second background ticker that checks for upcoming class,
@@ -1243,19 +1750,29 @@ pub fn spawn_reminder_worker<R: Runtime>(
         .spawn(move || {
             let mut fired_keys = std::collections::HashSet::new();
             loop {
-                std::thread::sleep(std::time::Duration::from_secs(30));
+                for _ in 0..30 {
+                    if is_background_shutdown() {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                }
+                if is_background_shutdown() {
+                    return;
+                }
                 let Ok(app_data_dir) = app.path().app_data_dir() else {
                     continue;
                 };
                 let prefs = load_stored_prefs(&app_data_dir);
                 let pre_mins = normalize_class_reminder_minutes(prefs.class_reminder_minutes);
-                if pre_mins == 0 && !prefs.task_reminders_enabled && !prefs.streak_nudge_enabled {
+                let need_overview = pre_mins > 0 || prefs.task_reminders_enabled;
+                if !need_overview && !prefs.streak_nudge_enabled {
                     continue;
                 }
 
                 let now_utc = chrono::Utc::now();
                 let eval_result = {
                     let Ok(guard) = db.lock() else {
+                        tauri_plugin_log::log::error!("Reminder worker failed locking database");
                         continue;
                     };
                     let conn = guard.conn();
@@ -1265,18 +1782,38 @@ pub fn spawn_reminder_worker<R: Runtime>(
                     let Ok(tz) = studynexus_core::streak::parse_timezone(&settings.timezone) else {
                         continue;
                     };
-                    let Ok(overview) = crate::db::today_repo::get_today_overview(conn, now_utc) else {
-                        continue;
+                    let overview = if need_overview {
+                        match crate::db::today_repo::get_today_overview(conn, now_utc) {
+                            Ok(ov) => ov,
+                            Err(_) => continue,
+                        }
+                    } else {
+                        let today_str = now_utc
+                            .with_timezone(&tz)
+                            .date_naive()
+                            .format("%Y-%m-%d")
+                            .to_string();
+                        crate::db::models::TodayOverview {
+                            today_date: today_str,
+                            date_label: String::new(),
+                            greeting_period: String::new(),
+                            is_empty: true,
+                            week_days: Vec::new(),
+                            week_total_minutes: 0,
+                            daily_goal_minutes: 60,
+                            next_up: Vec::new(),
+                            available_topics: Vec::new(),
+                        }
                     };
-                    let Ok(stats) = crate::db::session_repo::get_stats(conn, now_utc) else {
-                        continue;
+                    let (today_qualified, streak) = if prefs.streak_nudge_enabled {
+                        match crate::db::session_repo::get_stats(conn, now_utc) {
+                            Ok(st) => (st.today_qualified, st.display_streak),
+                            Err(_) => continue,
+                        }
+                    } else {
+                        (false, 0)
                     };
-                    Some((
-                        tz,
-                        overview,
-                        stats.today_qualified,
-                        stats.display_streak,
-                    ))
+                    Some((tz, overview, today_qualified, streak))
                 };
 
                 if let Some((tz, overview, today_qualified, streak)) = eval_result {
