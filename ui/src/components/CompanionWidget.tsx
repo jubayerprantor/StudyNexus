@@ -1,8 +1,8 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useMemo, useState, type MouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { api } from "../api";
 import { ContrastThemeIcon } from "./Icons";
-import { formatClock, formatClockTime } from "../utils/format";
+import { formatClock, formatClockTime, groupTopicsByRoadmap } from "../utils/format";
 import type {
   NextUpOneOffItem,
   NextUpScheduleItem,
@@ -44,6 +44,43 @@ export function CompanionWidget({
   onSelectTopic,
 }: CompanionWidgetProps) {
   const [expanded, setExpanded] = useState(false);
+  const [topicMenuOpen, setTopicMenuOpen] = useState(false);
+  const [expandedRm, setExpandedRm] = useState<string | null>(null);
+  const topicMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const allTopics = useMemo(
+    () => overview?.allAvailableTopics ?? overview?.availableTopics ?? [],
+    [overview?.allAvailableTopics, overview?.availableTopics],
+  );
+
+  const groupedTopics = useMemo(
+    () => groupTopicsByRoadmap(allTopics),
+    [allTopics],
+  );
+
+  const linkedTopicMatch = timer?.topicId
+    ? allTopics.find((t) => t.topicId === timer.topicId)
+    : undefined;
+
+  useEffect(() => {
+    if (!topicMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (topicMenuRef.current && !topicMenuRef.current.contains(e.target as Node)) {
+        setTopicMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setTopicMenuOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [topicMenuOpen]);
 
   const activeRoadmap = useMemo(
     () => (timer?.roadmapId ? roadmaps.find((r) => r.id === timer.roadmapId) : undefined),
@@ -189,7 +226,7 @@ export function CompanionWidget({
       </header>
 
       {/* Active Topic Row + Quick Switcher */}
-      <div className="sn-widget-topic">
+      <div className="sn-widget-topic relative" ref={topicMenuRef}>
         <span
           className="sn-widget-swatch"
           style={{
@@ -198,33 +235,93 @@ export function CompanionWidget({
           aria-hidden="true"
         />
         {onSelectTopic ? (
-          <select
-            aria-label="Active focus topic"
-            className="min-w-0 flex-1 bg-transparent text-[0.8125rem] font-medium text-[var(--text-primary)] outline-none cursor-pointer truncate"
-            value={timer?.topicId ?? ""}
-            onChange={(e) => {
-              const id = e.target.value;
-              if (!id) {
-                onSelectTopic(null);
-                return;
-              }
-              const match = (overview?.availableTopics ?? []).find((t) => t.topicId === id);
-              if (match) onSelectTopic(match);
-            }}
-          >
-            <option value="" className="bg-[var(--surface)] text-[var(--text-primary)]">
-              Personal study (unlinked)
-            </option>
-            {(overview?.availableTopics ?? []).map((t) => (
-              <option
-                key={t.topicId}
-                value={t.topicId}
-                className="bg-[var(--surface)] text-[var(--text-primary)]"
+          <>
+            <button
+              type="button"
+              aria-label="Active focus topic"
+              aria-haspopup="listbox"
+              aria-expanded={topicMenuOpen}
+              className="min-w-0 flex-1 flex items-center justify-between gap-1.5 bg-transparent text-left text-[0.8125rem] font-medium text-[var(--text-primary)] outline-none cursor-pointer"
+              onClick={() => setTopicMenuOpen((v) => !v)}
+            >
+              <span className="truncate">
+                {linkedTopicMatch
+                  ? `${linkedTopicMatch.title} — ${linkedTopicMatch.roadmapName}`
+                  : activeRoadmap
+                    ? `${timer?.title || "Session"} — ${activeRoadmap.name}`
+                    : "Personal study (unlinked)"}
+              </span>
+              <span className="text-[10px] text-[var(--text-muted)] shrink-0" aria-hidden="true">
+                {topicMenuOpen ? "▴" : "▾"}
+              </span>
+            </button>
+            {topicMenuOpen && (
+              <div
+                role="listbox"
+                aria-label="Select focus topic"
+                className="absolute left-2 right-2 top-full z-40 mt-1 max-h-52 overflow-y-auto rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] shadow-lg p-1 space-y-0.5"
               >
-                {t.title} — {t.roadmapName}
-              </option>
-            ))}
-          </select>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={!linkedTopicMatch && !activeRoadmap}
+                  className={`w-full text-left px-2 py-1 rounded-[var(--radius-sm)] text-[0.75rem] truncate cursor-pointer ${
+                    !linkedTopicMatch && !activeRoadmap
+                      ? "bg-[var(--sidebar-active)] font-medium text-[var(--text-primary)]"
+                      : "hover:bg-[var(--surface-hover)] text-[var(--text-primary)]"
+                  }`}
+                  onClick={() => {
+                    onSelectTopic(null);
+                    setTopicMenuOpen(false);
+                  }}
+                >
+                  Personal study (unlinked)
+                </button>
+                {groupedTopics.map(([rmName, items]) => {
+                  const isOpen = expandedRm === rmName;
+                  return (
+                    <div key={rmName} className="border-t border-[var(--border-subtle)] pt-0.5">
+                      <button
+                        type="button"
+                        aria-expanded={isOpen}
+                        className="w-full flex items-center justify-between gap-1.5 px-2 py-1 text-[10px] font-mono uppercase tracking-[0.05em] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                        onClick={() => setExpandedRm((prev) => (prev === rmName ? null : rmName))}
+                      >
+                        <span className="truncate">{rmName}</span>
+                        <span className="flex items-center gap-1 shrink-0">
+                          <span className="opacity-70">{items.length}</span>
+                          <span>{isOpen ? "▾" : "▸"}</span>
+                        </span>
+                      </button>
+                      {isOpen && (
+                        <div className="space-y-0.5 pl-1.5 pb-0.5">
+                          {items.map((t) => (
+                            <button
+                              key={t.topicId}
+                              type="button"
+                              role="option"
+                              aria-selected={linkedTopicMatch?.topicId === t.topicId}
+                              className={`w-full text-left px-2 py-1 rounded-[var(--radius-sm)] text-[0.75rem] truncate cursor-pointer ${
+                                linkedTopicMatch?.topicId === t.topicId
+                                  ? "bg-[var(--sidebar-active)] font-medium text-[var(--text-primary)]"
+                                  : "hover:bg-[var(--surface-hover)] text-[var(--text-primary)]"
+                              }`}
+                              onClick={() => {
+                                onSelectTopic(t);
+                                setTopicMenuOpen(false);
+                              }}
+                            >
+                              {t.title}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
         ) : (
           <span className="truncate text-[0.8125rem] font-medium text-[var(--text-primary)]">
             {timer?.title || "Personal study session"}

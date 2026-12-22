@@ -354,6 +354,7 @@ fn reminder_evaluator_dedups_by_trigger_time_and_respects_wake_window() {
             }),
         ],
         available_topics: vec![],
+        all_available_topics: vec![],
     };
 
     let mut fired = HashSet::new();

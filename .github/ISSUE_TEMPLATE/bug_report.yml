@@ -25,7 +25,7 @@ body:
     id: version
     attributes:
       label: StudyNexus Version
-      placeholder: e.g. v0.1.0-rc.1
+      placeholder: e.g. v0.1.0
     validations:
       required: true
   - type: dropdown

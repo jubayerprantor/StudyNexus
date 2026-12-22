@@ -111,6 +111,7 @@ export function RoadmapDetailView({
   const [loading, setLoading] = useState(true);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmDeleteMsId, setConfirmDeleteMsId] = useState<string | null>(null);
+  const [confirmEmptyDelete, setConfirmEmptyDelete] = useState(false);
   const [confirmDeleteTopicId, setConfirmDeleteTopicId] = useState<string | null>(null);
   const [showHeaderActions, setShowHeaderActions] = useState(false);
   const [expandedTopicMenuId, setExpandedTopicMenuId] = useState<string | null>(null);
@@ -1166,9 +1167,51 @@ export function RoadmapDetailView({
         )}
 
         {milestones.length === 0 ? (
-          <p className="py-3 text-sm text-[var(--muted)]">
-            No milestones yet. Add a milestone to track topics.
-          </p>
+          <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-[var(--muted)]">
+              No milestones yet. Add a milestone to track topics.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              {!roadmap.archivedAt && (
+                <button
+                  type="button"
+                  className="sn-btn-quiet"
+                  onClick={() => void handleArchive()}
+                >
+                  Archive roadmap
+                </button>
+              )}
+              {confirmEmptyDelete ? (
+                <>
+                  <button
+                    type="button"
+                    className="sn-btn-quiet text-[var(--danger)]"
+                    onClick={() => {
+                      setConfirmEmptyDelete(false);
+                      void handlePermanentDelete();
+                    }}
+                  >
+                    Confirm delete
+                  </button>
+                  <button
+                    type="button"
+                    className="sn-btn-quiet"
+                    onClick={() => setConfirmEmptyDelete(false)}
+                  >
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="sn-btn-quiet text-[var(--danger)]"
+                  onClick={() => setConfirmEmptyDelete(true)}
+                >
+                  Delete roadmap
+                </button>
+              )}
+            </div>
+          </div>
         ) : (
           <div className="space-y-6">
             {milestones.map((ms, msIdx) => {
@@ -1401,18 +1444,6 @@ export function RoadmapDetailView({
                                 Focus
                               </button>
                             )}
-                            <button
-                              type="button"
-                              className="sn-btn-quiet"
-                              aria-expanded={expandedTopicMenuId === topic.id}
-                              onClick={() =>
-                                setExpandedTopicMenuId((prev) =>
-                                  prev === topic.id ? null : topic.id,
-                                )
-                              }
-                            >
-                              {expandedTopicMenuId === topic.id ? "Less" : "More"}
-                            </button>
                             {expandedTopicMenuId === topic.id && (
                               <>
                                 <button
@@ -1508,6 +1539,19 @@ export function RoadmapDetailView({
                                 )}
                               </>
                             )}
+                            <button
+                              type="button"
+                              className="sn-btn-quiet"
+                              aria-expanded={expandedTopicMenuId === topic.id}
+                              onClick={() => {
+                                setConfirmDeleteTopicId(null);
+                                setExpandedTopicMenuId((prev) =>
+                                  prev === topic.id ? null : topic.id,
+                                );
+                              }}
+                            >
+                              {expandedTopicMenuId === topic.id ? "Less" : "More"}
+                            </button>
                           </div>
                         </li>
                       ))}

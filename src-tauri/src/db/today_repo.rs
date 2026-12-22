@@ -167,11 +167,12 @@ pub fn get_today_overview(
 
     let mut seen_roadmaps: HashSet<String> = HashSet::new();
     let mut available_topics = Vec::new();
-    for item in all_unchecked {
+    for item in &all_unchecked {
         if seen_roadmaps.insert(item.roadmap_id.clone()) {
-            available_topics.push(item);
+            available_topics.push(item.clone());
         }
     }
+    let all_available_topics = all_unchecked;
 
     let mut class_entries: Vec<NextUpEntry> = Vec::new();
     for s in schedules {
@@ -224,6 +225,7 @@ pub fn get_today_overview(
         daily_goal_minutes: settings.daily_goal_minutes,
         next_up,
         available_topics,
+        all_available_topics,
     })
 }
 

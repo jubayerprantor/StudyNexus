@@ -273,6 +273,7 @@ export const api = {
   timerPause: () => invoke<TimerActionResult>("timer_pause"),
   timerStop: () => invoke<TimerActionResult>("timer_stop"),
   timerReset: () => invoke<TimerActionResult>("timer_reset"),
+  timerDiscard: () => invoke<TimerActionResult>("timer_discard"),
   timerAddTime: (minutes: number) => invoke<TimerActionResult>("timer_add_time", { minutes }),
   timerSetMode: (mode: TimerMode) => invoke<TimerActionResult>("timer_set_mode", { mode }),
   timerConfigureSession: (input: {
@@ -308,6 +309,12 @@ export const api = {
     invoke<string>("export_roadmap_markdown", { roadmapId }),
   saveMarkdownFile: (defaultName: string, content: string) =>
     invoke<string | null>("save_markdown_file", { defaultName, content }),
+  saveJsonFile: (
+    defaultName: string,
+    content: string,
+    extension?: "json" | "sntheme",
+    title?: string,
+  ) => invoke<string | null>("save_json_file", { defaultName, content, extension, title }),
   saveLogsFile: (defaultName: string, content: string, format: "csv" | "md") =>
     invoke<string | null>("save_logs_file", { defaultName, content, format }),
   getBackupSyncStatus: () => invoke<BackupSyncStatus>("get_backup_sync_status"),

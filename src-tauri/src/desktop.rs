@@ -1803,6 +1803,7 @@ pub fn spawn_reminder_worker<R: Runtime>(
                             daily_goal_minutes: 60,
                             next_up: Vec::new(),
                             available_topics: Vec::new(),
+                            all_available_topics: Vec::new(),
                         }
                     };
                     let (today_qualified, streak) = if prefs.streak_nudge_enabled {

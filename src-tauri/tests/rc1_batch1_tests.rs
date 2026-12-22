@@ -5,8 +5,8 @@ use flate2::write::GzEncoder;
 use flate2::Compression;
 use studynexus_desktop_lib::backup_sync::{
     build_sync_status, decompress_snapshot_bytes, is_supported_snapshot_name,
-    parse_gdrive_snapshot_list, read_latest_safety_backup_json, snapshot_device_type,
-    write_pre_restore_safety_backup, MAX_DECOMPRESSED_SNAPSHOT_BYTES,
+    parse_gdrive_snapshot_list, read_latest_safety_backup_json, select_desktop_gdrive_prune_ids,
+    snapshot_device_type, write_pre_restore_safety_backup, MAX_DECOMPRESSED_SNAPSHOT_BYTES,
 };
 use studynexus_desktop_lib::db::backup_repo::{
     export_backup_json_with_themes, import_backup_json, preview_restore_diff, ImportMode,
@@ -69,6 +69,31 @@ fn snapshot_history_parsing_recognizes_unified_and_legacy_names() {
         snapshot_device_type("sn-backup-20261219-143000-desktop.json.gz"),
         "Desktop"
     );
+}
+
+#[test]
+fn desktop_rotation_preserves_android_snapshots_and_keeps_7_desktop() {
+    let mut files = Vec::new();
+    for i in 1..=9 {
+        files.push(serde_json::json!({
+            "id": format!("desk-{i}"),
+            "name": format!("sn-backup-2026122{i}-100000-desktop.json.gz"),
+            "modifiedTime": "2026-12-22T10:00:00Z",
+            "size": 1024
+        }));
+    }
+    for i in 1..=3 {
+        files.push(serde_json::json!({
+            "id": format!("andr-{i}"),
+            "name": format!("sn-backup-2026121{i}-100000-android.json.gz"),
+            "modifiedTime": "2026-12-10T10:00:00Z",
+            "size": 1024
+        }));
+    }
+    let bytes = serde_json::to_vec(&serde_json::json!({ "files": files })).unwrap();
+    let parsed = parse_gdrive_snapshot_list(&bytes).unwrap();
+    let prune_ids = select_desktop_gdrive_prune_ids(&parsed, 7);
+    assert_eq!(prune_ids, vec!["desk-8".to_string(), "desk-9".to_string()]);
 }
 
 #[test]

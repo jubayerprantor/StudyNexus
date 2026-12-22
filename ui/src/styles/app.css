@@ -1309,11 +1309,11 @@ dialog.sn-cmd-dialog::backdrop {
   background-color: var(--hover-bg);
 }
 
-/* Toast */
+/* Toast — bottom-left avoids colliding with Windows bottom-right OS notifications */
 .sn-toast-host {
   position: fixed;
   inset-block-end: 1.5rem;
-  inset-inline-end: 1.5rem;
+  inset-inline-start: 1.5rem;
   z-index: 100;
   display: flex;
   flex-direction: column;
@@ -2085,6 +2085,57 @@ dialog.sn-cmd-dialog::backdrop {
   background-color: var(--surface);
   border: 1px solid var(--border);
   overflow-x: auto;
+}
+
+.sn-md-pre-wrap {
+  position: relative;
+}
+
+.sn-md-lang-badge {
+  position: absolute;
+  inset-block-start: 0.35rem;
+  inset-inline-end: 0.55rem;
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  pointer-events: none;
+  user-select: none;
+}
+
+.sn-tok-keyword {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.sn-tok-string {
+  color: var(--swatch-5);
+}
+
+.sn-tok-comment {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.sn-tok-number {
+  color: var(--swatch-7);
+}
+
+.sn-tok-type {
+  color: var(--swatch-3);
+}
+
+.sn-tok-fn {
+  color: var(--swatch-1);
+}
+
+.sn-tok-macro {
+  color: var(--swatch-6);
+}
+
+.sn-tok-punct {
+  color: var(--text-secondary);
 }
 
 .sn-md-quote {

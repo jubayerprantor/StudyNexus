@@ -1,4 +1,4 @@
-import type { CommandError } from "../types";
+import type { CommandError, NextUpTopicItem } from "../types";
 
 export function formatDuration(minutes: number): string {
   const hrs = Math.floor(minutes / 60);
@@ -117,4 +117,16 @@ export function formatError(err: unknown): string {
     return String((err as CommandError).message);
   }
   return String(err);
+}
+
+export function groupTopicsByRoadmap(
+  topics: NextUpTopicItem[],
+): [string, NextUpTopicItem[]][] {
+  const groups = new Map<string, NextUpTopicItem[]>();
+  for (const topic of topics) {
+    const list = groups.get(topic.roadmapName) ?? [];
+    list.push(topic);
+    groups.set(topic.roadmapName, list);
+  }
+  return Array.from(groups.entries());
 }

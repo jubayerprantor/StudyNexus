@@ -343,3 +343,41 @@ fn timer_corrupt_checkpoint_recovers_cleanly_add_time_caps_and_break_no_interrup
     core_state.pause(70_000);
     assert_eq!(core_state.interruptions, 0);
 }
+
+#[test]
+fn timer_discard_clears_60s_plus_session_without_logging() {
+    let tmp = tempdir().unwrap();
+    let db_path = tmp.path().join("studynexus.db");
+    let backup_dir = tmp.path().join("backups");
+
+    // Seed a paused 3-minute focus session (>= 60s).
+    {
+        let db = Database::open_at(&db_path, &backup_dir).unwrap();
+        let mut seeded = studynexus_core::timer::TimerState::new(Default::default());
+        seeded.title = "Should Discard".into();
+        seeded.start(0);
+        seeded.advance_to(180_000);
+        seeded.pause(180_000);
+        timer_repo::save_checkpoint(db.conn(), &seeded).unwrap();
+    }
+
+    let db = Database::open_at(&db_path, &backup_dir).unwrap();
+    let db_arc = Arc::new(Mutex::new(db));
+    let timer = TimerService::initialize(&db_arc).unwrap();
+
+    let res = timer.discard(&db_arc).unwrap();
+    assert!(
+        res.logged_session.is_none(),
+        "discard() must never log sessions even when >= 60s"
+    );
+    assert!(res.discarded_short_secs.is_none() || res.discarded_short_secs == Some(0));
+    assert_eq!(res.timer.phase, TimerPhase::Idle);
+
+    let guard = db_arc.lock().unwrap();
+    assert!(timer_repo::load_checkpoint(guard.conn()).unwrap().is_none());
+    let count: i64 = guard
+        .conn()
+        .query_row("SELECT COUNT(*) FROM session", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 0, "session table must remain empty after discard()");
+}

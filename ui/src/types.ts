@@ -194,6 +194,7 @@ export interface TodayOverview {
   dailyGoalMinutes: number;
   nextUp: NextUpEntry[];
   availableTopics: NextUpTopicItem[];
+  allAvailableTopics?: NextUpTopicItem[];
 }
 
 export interface ToggleTopicResult {

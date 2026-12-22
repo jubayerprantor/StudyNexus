@@ -67,6 +67,7 @@ export function SmartTimeInput({
         disabled={disabled}
         className={className}
         placeholder={placeholder ?? (timeFormat === "12h" ? "e.g. 9:30 am" : "e.g. 09:30")}
+        title="Smart time input: type shorthand like 9, 930, 1430, or 230p"
         aria-label={ariaLabel}
         aria-invalid={invalidHint || undefined}
         value={draft}

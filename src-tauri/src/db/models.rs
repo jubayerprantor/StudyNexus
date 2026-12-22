@@ -563,6 +563,8 @@ pub struct TodayOverview {
     pub daily_goal_minutes: i64,
     pub next_up: Vec<NextUpEntry>,
     pub available_topics: Vec<NextUpTopicItem>,
+    #[serde(default)]
+    pub all_available_topics: Vec<NextUpTopicItem>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

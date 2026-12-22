@@ -20,6 +20,7 @@ import {
   formatClockTime,
   formatError,
   getCurrentHhMmInTz,
+  groupTopicsByRoadmap,
 } from "../utils/format";
 import { SmartTimeInput } from "../components/SmartTimeInput";
 
@@ -42,6 +43,9 @@ interface TodayScreenProps {
   onPauseTimer: () => void;
   onStopTimer: () => void;
   onResetTimer: () => void;
+  onDiscardTimer: () => void;
+  onUpdateDurations?: (focusMins: number, breakMins: number) => Promise<void>;
+  showStreakProgress?: boolean;
   onAddTime: (minutes: number) => void;
   onSkipBreak: () => void;
   onEnterFullscreen: () => void;
@@ -70,6 +74,7 @@ interface TodayScreenProps {
 
 export function TodayScreen({
   settings,
+  stats,
   overview,
   quote,
   roadmaps,
@@ -80,6 +85,9 @@ export function TodayScreen({
   onPauseTimer,
   onStopTimer,
   onResetTimer,
+  onDiscardTimer,
+  onUpdateDurations,
+  showStreakProgress = true,
   onAddTime,
   onSkipBreak,
   onEnterFullscreen,
@@ -122,17 +130,12 @@ export function TodayScreen({
     [roadmaps],
   );
 
-  const availableTopics = overview?.availableTopics ?? [];
+  const availableTopics = overview?.allAvailableTopics ?? overview?.availableTopics ?? [];
 
-  const groupedTopics = useMemo(() => {
-    const groups = new Map<string, NextUpTopicItem[]>();
-    for (const topic of availableTopics) {
-      const list = groups.get(topic.roadmapName) ?? [];
-      list.push(topic);
-      groups.set(topic.roadmapName, list);
-    }
-    return Array.from(groups.entries());
-  }, [availableTopics]);
+  const groupedTopics = useMemo(
+    () => groupTopicsByRoadmap(availableTopics),
+    [availableTopics],
+  );
 
   const activeRoadmap = timer?.roadmapId ? roadmapById.get(timer.roadmapId) : undefined;
   const linkedTopicMatch = timer?.topicId
@@ -149,6 +152,31 @@ export function TodayScreen({
   const [goalPickerOpen, setGoalPickerOpen] = useState(false);
   const [expandedGoalRm, setExpandedGoalRm] = useState<string | null>(null);
   const goalPickerRef = useRef<HTMLDivElement | null>(null);
+  const [editingClock, setEditingClock] = useState(false);
+  const [clockDraft, setClockDraft] = useState(() => String(settings?.focusDurationMins ?? 25));
+  const clockCancelRef = useRef(false);
+  const clockInputRef = useRef<HTMLInputElement | null>(null);
+
+  const commitInlineClock = () => {
+    if (clockCancelRef.current) {
+      clockCancelRef.current = false;
+      setEditingClock(false);
+      return;
+    }
+    setEditingClock(false);
+    const currentFocus = settings?.focusDurationMins ?? 25;
+    const trimmed = clockDraft.trim();
+    let parsed = currentFocus;
+    const hm = /^(\d{1,2}):(\d{1,2})$/.exec(trimmed);
+    if (hm) {
+      parsed = Math.min(240, Math.max(1, Number(hm[1]) * 60 + Number(hm[2])));
+    } else if (/^\d+$/.test(trimmed)) {
+      parsed = Math.min(240, Math.max(1, Number(trimmed)));
+    }
+    if (parsed !== currentFocus && onUpdateDurations) {
+      void onUpdateDurations(parsed, settings?.breakDurationMins ?? 5);
+    }
+  };
 
   useEffect(() => {
     setNowHhMm(getCurrentHhMmInTz(settings?.timezone ?? "UTC"));
@@ -496,7 +524,19 @@ export function TodayScreen({
       <div className="sn-today-grid">
         {/* LEFT COLUMN: UNBOXED FOCUS TIMER */}
         <div className="min-w-0">
-          <div className="sn-eyebrow mb-2.5">{overview?.dateLabel ?? ""}</div>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+            <div className="sn-eyebrow">{overview?.dateLabel ?? ""}</div>
+            {showStreakProgress && stats && (
+              <span
+                className="font-mono text-[11px] tabular-nums"
+                style={{ color: stats.todayQualified ? "var(--swatch-5)" : "var(--text-muted)" }}
+              >
+                {stats.todayQualified
+                  ? "Streak safe"
+                  : `${Math.max(0, stats.minDailyMinutes - stats.todayMinutes)}m left for streak`}
+              </span>
+            )}
+          </div>
           <h1 id={headingId} className="sn-today-greeting mb-2">
             Good {greetingPeriod}
             {displayName ? `, ${displayName}.` : "."}
@@ -539,15 +579,27 @@ export function TodayScreen({
             <div className="inline-flex flex-wrap items-center justify-end gap-3 font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--muted)]">
               {timer?.mode === "pomodoro" && (
                 <>
-                  <span className="tracking-[0.06em]">
-                    {settings?.focusDurationMins ?? 25}m focus ·{" "}
-                    {settings?.breakDurationMins ?? 5}m break
+                  <span className="tracking-[0.06em] inline-flex items-center gap-1">
+                    <span>{settings?.focusDurationMins ?? 25}m focus ·</span>
+                    {timer.phase === "idle" && onUpdateDurations ? (
+                      <button
+                        type="button"
+                        className="border-b border-dashed border-[var(--border-strong)] text-[var(--ink)] hover:text-[var(--accent)] hover:border-[var(--accent)] cursor-pointer transition-colors"
+                        title="Click to cycle break duration (5 / 10 / 15m)"
+                        onClick={() => {
+                          const cur = settings?.breakDurationMins ?? 5;
+                          const cycle = [5, 10, 15];
+                          const idx = cycle.indexOf(cur);
+                          const next = cycle[(idx + 1) % cycle.length];
+                          void onUpdateDurations(settings?.focusDurationMins ?? 25, next);
+                        }}
+                      >
+                        {settings?.breakDurationMins ?? 5}m break
+                      </button>
+                    ) : (
+                      <span>{settings?.breakDurationMins ?? 5}m break</span>
+                    )}
                   </span>
-                  {timer.phase === "break" && (
-                    <button type="button" className="sn-btn-quiet" onClick={onSkipBreak}>
-                      Skip break
-                    </button>
-                  )}
                   <span aria-hidden="true">·</span>
                 </>
               )}
@@ -617,9 +669,7 @@ export function TodayScreen({
                       Personal study (unlinked)
                     </button>
                     {groupedTopics.map(([rmName, items]) => {
-                      const isExpanded =
-                        expandedGoalRm === rmName ||
-                        items.some((t) => t.topicId === linkedTopicMatch?.topicId);
+                      const isExpanded = expandedGoalRm === rmName;
                       return (
                         <div key={rmName} className="border-t border-[var(--border-subtle)] pt-1">
                           <button
@@ -631,7 +681,10 @@ export function TodayScreen({
                             }
                           >
                             <span className="truncate">{rmName}</span>
-                            <span className="shrink-0">{isExpanded ? "▾" : "▸"}</span>
+                            <span className="flex items-center gap-1.5 shrink-0">
+                              <span className="opacity-70">{items.length}</span>
+                              <span>{isExpanded ? "▾" : "▸"}</span>
+                            </span>
                           </button>
                           {isExpanded && (
                             <div className="space-y-0.5 pl-2 pb-1">
@@ -737,12 +790,59 @@ export function TodayScreen({
             </form>
           )}
 
-          <div
-            className="sn-timer-digits tabular"
-            data-running={timer?.isRunning ? "true" : "false"}
-          >
-            {formatClock(displaySecs)}
-          </div>
+          {timer && timer.phase === "idle" && timer.mode !== "continuous" && onUpdateDurations ? (
+            editingClock ? (
+              <div className="sn-timer-digits tabular inline-flex items-baseline">
+                <input
+                  ref={clockInputRef}
+                  type="text"
+                  inputMode="text"
+                  maxLength={5}
+                  aria-label="Timer duration in minutes"
+                  className="w-[3.1ch] bg-transparent border-0 border-b-2 border-[var(--accent)] text-[var(--accent)] font-inherit leading-none text-center outline-none p-0 m-0"
+                  value={clockDraft}
+                  onChange={(e) => setClockDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      commitInlineClock();
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      clockCancelRef.current = true;
+                      setEditingClock(false);
+                    }
+                  }}
+                  onBlur={commitInlineClock}
+                />
+                <span className="text-[var(--muted)]">:00</span>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="sn-timer-digits tabular text-left cursor-pointer hover:opacity-80 transition-opacity"
+                data-running="false"
+                title="Click to edit minutes (e.g. 25, 90, or 1:30)"
+                onClick={() => {
+                  clockCancelRef.current = false;
+                  setClockDraft(String(settings?.focusDurationMins ?? 25));
+                  setEditingClock(true);
+                  window.setTimeout(() => {
+                    clockInputRef.current?.focus();
+                    clockInputRef.current?.select();
+                  }, 0);
+                }}
+              >
+                {formatClock(displaySecs)}
+              </button>
+            )
+          ) : (
+            <div
+              className="sn-timer-digits tabular"
+              data-running={timer?.isRunning ? "true" : "false"}
+            >
+              {formatClock(displaySecs)}
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center gap-3">
             {timer?.isRunning ? (
@@ -766,6 +866,12 @@ export function TodayScreen({
             {timer && timer.phase !== "idle" && (
               <button type="button" className="sn-btn" onClick={onStopTimer}>
                 Stop &amp; Log
+              </button>
+            )}
+
+            {timer?.mode === "pomodoro" && timer.phase === "break" && (
+              <button type="button" className="sn-btn" onClick={onSkipBreak}>
+                Skip break
               </button>
             )}
 
@@ -794,30 +900,18 @@ export function TodayScreen({
                   return (
                     <div
                       role="alert"
-                      className="inline-flex flex-wrap items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5"
+                      className="inline-flex items-center gap-1.5"
                     >
-                      <span className="text-xs text-[var(--ink)]">
-                        Save or discard {mins}m session?
-                      </span>
-                      <button
-                        type="button"
-                        className="sn-btn sn-btn-primary"
-                        onClick={() => {
-                          setConfirmReset(false);
-                          onStopTimer();
-                        }}
-                      >
-                        Stop &amp; Log
-                      </button>
                       <button
                         type="button"
                         className="sn-btn sn-btn-danger"
+                        title={`Discard ${mins}m session without logging`}
                         onClick={() => {
                           setConfirmReset(false);
-                          onResetTimer();
+                          onDiscardTimer();
                         }}
                       >
-                        Discard
+                        Discard {mins}m
                       </button>
                       <button
                         type="button"
@@ -830,7 +924,7 @@ export function TodayScreen({
                   );
                 }
                 return (
-                  <div className="inline-flex flex-wrap items-center gap-2">
+                  <div className="inline-flex items-center gap-1.5">
                     <button
                       type="button"
                       className="sn-btn sn-btn-danger"
@@ -920,7 +1014,7 @@ export function TodayScreen({
                   No classes or events today.
                 </p>
               ) : (
-                <div className="space-y-3">
+                <div className="space-y-3 max-h-[260px] overflow-y-auto pr-1">
                   {classItems.length > 0 && (
                     <div>
                       <div className="sn-plan-section-title">Classes</div>
@@ -1059,12 +1153,19 @@ export function TodayScreen({
                           <span className="sn-chk-box" />
                         </button>
                         <div className="min-w-0 flex-1">
-                          <div
-                            className={`text-[13px] font-medium leading-snug ${
-                              entry.done ? "line-through text-[var(--muted)]" : "text-[var(--ink)]"
-                            }`}
-                          >
-                            {entry.title}
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span
+                              className={`text-[13px] font-medium leading-snug ${
+                                entry.done ? "line-through text-[var(--muted)]" : "text-[var(--ink)]"
+                              }`}
+                            >
+                              {entry.title}
+                            </span>
+                            {!entry.done && nowHhMm > entry.endTime && (
+                              <span className="font-mono text-[10px] uppercase tracking-[0.05em] text-[var(--muted)] shrink-0">
+                                Past
+                              </span>
+                            )}
                           </div>
                           <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
                             {formatClockTime(entry.startTime, timeFormat)}–
@@ -1134,8 +1235,15 @@ export function TodayScreen({
                             <span className="sn-chk-box" />
                           </button>
                           <div className="min-w-0 flex-1">
-                            <div className="text-[13px] text-[var(--ink)] leading-snug">
-                              {entry.title}
+                            <div className="flex items-baseline justify-between gap-2">
+                              <span className="text-[13px] text-[var(--ink)] leading-snug">
+                                {entry.title}
+                              </span>
+                              {!entry.done && entry.time && nowHhMm > entry.time && (
+                                <span className="font-mono text-[10px] uppercase tracking-[0.05em] text-[var(--muted)] shrink-0">
+                                  Past
+                                </span>
+                              )}
                             </div>
                             {entry.time && (
                               <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
@@ -1227,6 +1335,11 @@ export function TodayScreen({
                       Add
                     </button>
                   </div>
+                  <p className="mt-1 text-[10.5px] text-[var(--muted)]">
+                    Time tip: shorthand like <code className="font-mono">9</code>,{" "}
+                    <code className="font-mono">930</code>, <code className="font-mono">1430</code>,
+                    or <code className="font-mono">230p</code> converts automatically.
+                  </p>
                 </form>
               )}
 

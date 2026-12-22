@@ -691,6 +691,53 @@ impl TimerService {
         })
     }
 
+    /// Discards the active/paused session unconditionally without logging it to SQLite.
+    pub fn discard(&self, db: &Arc<Mutex<Database>>) -> Result<TimerActionResult, DbError> {
+        let _persist = self
+            .persist_lock
+            .lock()
+            .map_err(|_| DbError::Validation("timer persist mutex poisoned".into()))?;
+        let now_ms = self.now_ms();
+        let (prev_state, prev_checkpoint_ms, prev_recovered, state_snapshot, payload) = {
+            let mut rt = self
+                .inner
+                .lock()
+                .map_err(|_| DbError::Validation("timer mutex poisoned".into()))?;
+            let prev_state = rt.state.clone();
+            let prev_checkpoint_ms = rt.last_checkpoint_ms;
+            let prev_recovered = rt.recovered;
+            rt.state.reset();
+            rt.recovered = false;
+            rt.last_checkpoint_ms = now_ms;
+            let payload = payload_from_runtime(&rt, now_ms);
+            self.notify.notify_all();
+            (
+                prev_state,
+                prev_checkpoint_ms,
+                prev_recovered,
+                rt.state.clone(),
+                payload,
+            )
+        };
+
+        if let Err(err) = apply_events_and_checkpoint(db, &state_snapshot, &[]) {
+            tauri_plugin_log::log::error!("Failed persisting timer discard: {err}");
+            if let Ok(mut rt) = self.inner.lock() {
+                rt.state = prev_state;
+                rt.last_checkpoint_ms = prev_checkpoint_ms;
+                rt.recovered = prev_recovered;
+            }
+            return Err(err);
+        }
+        let _ = crate::desktop::set_display_awake(false);
+
+        Ok(TimerActionResult {
+            timer: payload,
+            logged_session: None,
+            discarded_short_secs: None,
+        })
+    }
+
     /// Adds `minutes` to the current countdown target (ignored in continuous mode, max 480m).
     pub fn add_time(
         &self,

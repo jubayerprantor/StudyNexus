@@ -146,6 +146,58 @@ pub async fn save_markdown_file(
 }
 
 #[tauri::command]
+pub async fn save_json_file(
+    default_name: String,
+    content: String,
+    extension: Option<String>,
+    title: Option<String>,
+) -> Result<Option<String>, CommandError> {
+    let ext = match extension
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) if raw.eq_ignore_ascii_case("sntheme") => "sntheme",
+        _ => "json",
+    };
+    let filter_label = if ext == "sntheme" {
+        "StudyNexus Theme"
+    } else {
+        "JSON Backup"
+    };
+    let dialog_title = title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Save JSON File");
+    let clean_name = default_name
+        .trim()
+        .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "-");
+    let suffix = format!(".{ext}");
+    let file_name = if clean_name.is_empty() {
+        format!("studynexus-export{suffix}")
+    } else if clean_name.ends_with(&suffix) {
+        clean_name
+    } else {
+        format!("{clean_name}{suffix}")
+    };
+
+    let picked = rfd::AsyncFileDialog::new()
+        .set_title(dialog_title)
+        .set_file_name(&file_name)
+        .add_filter(filter_label, &[ext])
+        .save_file()
+        .await;
+
+    let Some(handle) = picked else {
+        return Ok(None);
+    };
+    let path = handle.path().to_path_buf();
+    std::fs::write(&path, content.as_bytes()).map_err(err_internal)?;
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
 pub async fn save_logs_file(
     default_name: String,
     content: String,

@@ -118,8 +118,15 @@ export function TopicDrawer({
     onClose();
   }, [flushNotes, notesDraft, onClose, topic]);
 
+  const handleCloseRef = useRef(handleClose);
   useEffect(() => {
-    if (!topic) {
+    handleCloseRef.current = handleClose;
+  }, [handleClose]);
+
+  const activeTopicId = topic?.id ?? null;
+
+  useEffect(() => {
+    if (!activeTopicId) {
       prevFocusRef.current?.focus();
       prevFocusRef.current = null;
       return;
@@ -137,7 +144,7 @@ export function TopicDrawer({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        void handleClose();
+        void handleCloseRef.current();
         return;
       }
       if (e.key === "Tab" && drawerRef.current) {
@@ -163,7 +170,7 @@ export function TopicDrawer({
       window.clearTimeout(focusTimer);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [handleClose, initialFocus, topic]);
+  }, [activeTopicId, initialFocus]);
 
   if (!topic) return null;
 

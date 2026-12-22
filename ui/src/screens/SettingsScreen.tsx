@@ -50,6 +50,7 @@ interface SettingsScreenProps {
   streakPrefs: StreakPrefs;
   onStreakPrefsChange: (next: StreakPrefs) => void;
   onDirtyChange?: (dirty: boolean) => void;
+  saveActionRef?: { current: (() => Promise<boolean>) | null };
   onSaved: () => Promise<void>;
   onNotify: (message: string) => void;
   onError: (message: string) => void;
@@ -96,6 +97,7 @@ export function SettingsScreen({
   streakPrefs,
   onStreakPrefsChange,
   onDirtyChange,
+  saveActionRef,
   onSaved,
   onNotify,
   onError,
@@ -163,6 +165,7 @@ export function SettingsScreen({
   const [busySync, setBusySync] = useState(false);
   const [pendingCloudRestore, setPendingCloudRestore] = useState<"local" | "gdrive" | null>(null);
   const [gdriveSnapshots, setGdriveSnapshots] = useState<GdriveSnapshotInfo[]>([]);
+  const [showGdriveHistory, setShowGdriveHistory] = useState(false);
   const [loadingGdriveSnapshots, setLoadingGdriveSnapshots] = useState(false);
   const [pendingGdrivePreview, setPendingGdrivePreview] = useState<{
     fileId: string | null;
@@ -510,6 +513,42 @@ export function SettingsScreen({
       }
     };
   }, []);
+
+  async function saveDirtyChanges(): Promise<boolean> {
+    if (isSettingsDirtyRef.current) {
+      await commitSettingsRef.current();
+    }
+    if (isPolicyDirty) {
+      try {
+        setSaving(true);
+        const nextPolicy = await api.updateStreakPolicy({
+          streakMode,
+          minDailyMinutes: Math.max(10, parsedNumeric.minDaily ?? 15),
+          restWeekdays,
+        });
+        setPolicyState(nextPolicy);
+        setStreakMode(nextPolicy.streakMode);
+        setMinDailyMinutes(String(nextPolicy.minDailyMinutes));
+        setRestWeekdays(nextPolicy.restWeekdays);
+        await onSaved();
+        onNotify("Streak policy updated.");
+      } catch (err) {
+        onError(formatError(err));
+        return false;
+      } finally {
+        setSaving(false);
+      }
+    }
+    return true;
+  }
+
+  useEffect(() => {
+    if (!saveActionRef) return;
+    saveActionRef.current = saveDirtyChanges;
+    return () => {
+      saveActionRef.current = null;
+    };
+  });
 
   async function handleApplyPolicy(e: FormEvent) {
     e.preventDefault();
@@ -1010,7 +1049,7 @@ export function SettingsScreen({
                 <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
                     <label htmlFor={defaultDarkId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
-                      Default Dark
+                      Dark mode theme
                     </label>
                     <select
                       id={defaultDarkId}
@@ -1042,7 +1081,7 @@ export function SettingsScreen({
 
                   <div>
                     <label htmlFor={defaultLightId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
-                      Default Light
+                      Light mode theme
                     </label>
                     <select
                       id={defaultLightId}
@@ -1350,9 +1389,12 @@ export function SettingsScreen({
                       <span className="sn-chk-box" aria-hidden="true" />
                     </span>
                     <span className="text-[0.875rem]">
-                      Auto-start next Pomodoro focus phase after break ends
+                      Auto-start next Focus after Break
                     </span>
                   </label>
+                  <p className="pl-6 -mt-1 mb-1 text-[0.75rem] text-[var(--muted)]">
+                    Focus → Break always starts automatically; toggle this to auto-start the next Focus phase when Break ends.
+                  </p>
 
                   <label className="flex items-center gap-2 cursor-pointer min-h-[40px]">
                     <span className="sn-chk">
@@ -1760,7 +1802,7 @@ export function SettingsScreen({
                         id="sn-nudge-time"
                         type="time"
                         className="sn-input w-[116px] tabular-nums"
-                        disabled={busyDesktop || !desktopPrefs}
+                        disabled={!desktopPrefs}
                         value={nudgeTimeDraft}
                         onChange={(e) => {
                           const val = e.target.value;
@@ -1771,7 +1813,10 @@ export function SettingsScreen({
                           nudgeTimerRef.current = window.setTimeout(() => {
                             nudgeTimerRef.current = null;
                             if (val) {
-                              void updateDesktopPref({ streakNudgeTime: val });
+                              void api
+                                .updateDesktopPrefs({ streakNudgeTime: val })
+                                .then((next) => setDesktopPrefs(next))
+                                .catch((err) => onError(formatError(err)));
                             }
                           }, 400);
                         }}
@@ -1890,11 +1935,19 @@ export function SettingsScreen({
                   </div>
                 </div>
 
-                <p className="text-[0.8125rem] text-[var(--muted)]">
-                  Loosening rules (lower threshold, looser mode, or added rest days) takes effect tomorrow to keep streaks honest.
-                  {policyState?.pendingPolicy
-                    ? ` Pending from ${policyState.pendingPolicy.effectiveFrom}: ${policyState.pendingPolicy.streakMode} (${policyState.pendingPolicy.minDailyMinutes}m).`
-                    : ""}
+                <p className="text-[0.8125rem] text-[var(--muted)] leading-relaxed">
+                  <strong>Why changes wait until tomorrow:</strong> Tightening rules takes effect
+                  immediately, while loosening rules (lower daily minimum, looser mode, or extra
+                  rest days) waits until tomorrow so you cannot retroactively rescue a streak after
+                  a missed day.
+                  {policyState?.pendingPolicy ? (
+                    <span className="block mt-1 font-mono text-[0.75rem] text-[var(--amber)]">
+                      Pending from {policyState.pendingPolicy.effectiveFrom}:{" "}
+                      {policyState.pendingPolicy.streakMode} (
+                      {policyState.pendingPolicy.minDailyMinutes}m). Tightening back today clears
+                      this pending change.
+                    </span>
+                  ) : null}
                 </p>
 
                 <div className="pt-2 flex flex-wrap items-center gap-3">
@@ -2260,8 +2313,12 @@ export function SettingsScreen({
                         : "OAuth unconfigured"}
                   </span>
                 </div>
+                <p className="mb-2 text-[0.75rem] text-[var(--muted)]">
+                  Manual restore only (no cloud server) — click <strong>Sync now</strong> before
+                  switching devices.
+                </p>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {!syncStatus?.gdriveConnected ? (
                     <button
                       type="button"
@@ -2280,7 +2337,7 @@ export function SettingsScreen({
                     <>
                       <button
                         type="button"
-                        className="sn-btn sn-btn-primary"
+                        className="sn-btn sn-btn-primary px-2.5 text-[0.75rem]"
                         disabled={busySync}
                         onClick={() => void handleSyncTarget("gdrive")}
                       >
@@ -2288,25 +2345,42 @@ export function SettingsScreen({
                       </button>
                       <button
                         type="button"
-                        className="sn-btn"
+                        className="sn-btn px-2.5 text-[0.75rem]"
                         disabled={busySync}
-                        onClick={() => void handlePreviewGdriveRestore(null, null)}
+                        aria-expanded={Boolean(pendingGdrivePreview)}
+                        title={
+                          pendingGdrivePreview
+                            ? "Close snapshot preview"
+                            : "Preview & restore latest Google Drive snapshot"
+                        }
+                        onClick={() => {
+                          if (pendingGdrivePreview) {
+                            setPendingGdrivePreview(null);
+                          } else {
+                            void handlePreviewGdriveRestore(null, null);
+                          }
+                        }}
                       >
-                        Preview &amp; Restore latest
+                        {pendingGdrivePreview ? "Close preview" : "Preview latest"}
                       </button>
                       <button
                         type="button"
-                        className="sn-btn"
+                        className="sn-btn px-2.5 text-[0.75rem]"
                         disabled={busySync || loadingGdriveSnapshots}
-                        onClick={() => void handleLoadGdriveSnapshots()}
+                        aria-expanded={showGdriveHistory}
+                        onClick={() => void handleToggleGdriveHistory()}
                       >
-                        {loadingGdriveSnapshots ? "Loading…" : "Snapshot history"}
+                        {loadingGdriveSnapshots
+                          ? "Loading…"
+                          : showGdriveHistory
+                            ? "Close history"
+                            : "History"}
                       </button>
                       {confirmDisconnectDrive ? (
                         <>
                           <button
                             type="button"
-                            className="sn-btn sn-btn-danger"
+                            className="sn-btn sn-btn-danger px-2.5 text-[0.75rem]"
                             disabled={busySync}
                             onClick={() => {
                               setConfirmDisconnectDrive(false);
@@ -2317,7 +2391,7 @@ export function SettingsScreen({
                           </button>
                           <button
                             type="button"
-                            className="sn-btn"
+                            className="sn-btn px-2.5 text-[0.75rem]"
                             disabled={busySync}
                             onClick={() => setConfirmDisconnectDrive(false)}
                           >
@@ -2327,7 +2401,7 @@ export function SettingsScreen({
                       ) : (
                         <button
                           type="button"
-                          className="sn-btn sn-btn-danger"
+                          className="sn-btn sn-btn-danger px-2.5 text-[0.75rem]"
                           disabled={busySync}
                           onClick={() => setConfirmDisconnectDrive(true)}
                         >
@@ -2338,14 +2412,19 @@ export function SettingsScreen({
                   )}
                 </div>
 
-                {syncStatus?.gdriveConnected && gdriveSnapshots.length > 0 && (
-                  <div className="mt-3 border border-[var(--border)] rounded-[var(--radius-sm)] divide-y divide-[var(--border)]">
-                    {gdriveSnapshots.map((snap) => (
+                {syncStatus?.gdriveConnected && showGdriveHistory && gdriveSnapshots.length > 0 && (
+                  <div className="mt-3 max-h-56 overflow-y-auto border border-[var(--border)] rounded-[var(--radius-sm)] divide-y divide-[var(--border)]">
+                    {gdriveSnapshots.map((snap, idx) => (
                       <div
                         key={snap.id}
                         className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[0.75rem]"
                       >
                         <div className="min-w-0 flex items-center gap-2">
+                          {idx === 0 && (
+                            <span className="rounded-[3px] border border-[var(--accent)] px-1.5 py-0.5 font-mono text-[10px] uppercase text-[var(--accent)]">
+                              Latest
+                            </span>
+                          )}
                           <span className="rounded-[3px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] uppercase">
                             {snap.deviceType}
                           </span>
@@ -2437,6 +2516,19 @@ export function SettingsScreen({
                     >
                       Cancel
                     </button>
+                    {gdriveSnapshots.length > 0 && (
+                      <button
+                        type="button"
+                        className="sn-btn ml-auto"
+                        disabled={busySync}
+                        onClick={() => {
+                          setPendingGdrivePreview(null);
+                          setShowGdriveHistory(true);
+                        }}
+                      >
+                        ← History
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
@@ -2485,14 +2577,37 @@ export function SettingsScreen({
                 <summary className="cursor-pointer font-medium text-[var(--text-primary)]">
                   How sync &amp; privacy work
                 </summary>
-                <p className="mt-1.5 leading-relaxed">
-                  StudyNexus stores your primary database locally in SQLite. Google Drive sync uses
-                  the restricted <code className="font-mono">drive.appdata</code> folder (invisible
-                  to other apps) with gzipped JSON snapshots named{" "}
-                  <code className="font-mono">sn-backup-YYYYMMDD-HHmmss-desktop.json.gz</code>.
-                  Restoring is always explicit, and <code className="font-mono">Replace all</code>{" "}
-                  automatically saves a local safety snapshot first.
-                </p>
+                <ul className="mt-2 list-disc pl-4 space-y-1.5 leading-relaxed">
+                  <li>
+                    <strong className="text-[var(--text-primary)]">What&apos;s automatic:</strong>{" "}
+                    Desktop uploads a compressed snapshot on a full quit (not when minimized to the
+                    tray) and once daily after a completed session. Restores <em>never</em> run
+                    automatically on startup, so your local database is never silently overwritten.
+                  </li>
+                  <li>
+                    <strong className="text-[var(--text-primary)]">Best multi-device habit:</strong>{" "}
+                    Use one device as your primary hub (usually Desktop). Before switching, fully
+                    quit Desktop (or click <strong>Sync now</strong> if kept in the tray, or sync
+                    from Android), then run <strong>Preview latest</strong> (or{" "}
+                    <strong>History → Preview → Replace all</strong>) on the other device so edits
+                    and deletions stay 1:1.
+                  </li>
+                  <li>
+                    <strong className="text-[var(--text-primary)]">
+                      Studied offline on both devices?
+                    </strong>{" "}
+                    Choose <strong>Merge</strong> instead of <em>Replace all</em> to combine
+                    roadmaps, sessions, and tasks from both devices without losing either side.
+                  </li>
+                  <li>
+                    <strong className="text-[var(--text-primary)]">Built-in safety net:</strong>{" "}
+                    Every <em>Replace all</em> automatically saves a local pre-restore backup first (
+                    <strong>Undo last replace</strong>), and <strong>History</strong> keeps up to{" "}
+                    <strong>7 snapshots per device</strong> labeled by{" "}
+                    <code className="font-mono">Desktop</code> /{" "}
+                    <code className="font-mono">Android</code>.
+                  </li>
+                </ul>
               </details>
 
               {pendingCloudRestore && (
@@ -2573,6 +2688,7 @@ export function SettingsScreen({
       setPendingImport(null);
       setPendingCloudRestore(null);
       setGdriveSnapshots([]);
+      setShowGdriveHistory(false);
       setPendingGdrivePreview(null);
       await onSaved();
       const [nextSync, nextPolicy] = await Promise.all([
@@ -2598,13 +2714,21 @@ export function SettingsScreen({
     }
   }
 
-  async function handleLoadGdriveSnapshots() {
+  async function handleToggleGdriveHistory() {
+    if (showGdriveHistory) {
+      setShowGdriveHistory(false);
+      return;
+    }
     try {
       setLoadingGdriveSnapshots(true);
+      setPendingGdrivePreview(null);
       const list = await api.listGdriveSnapshots();
       setGdriveSnapshots(list);
       if (list.length === 0) {
+        setShowGdriveHistory(false);
         onNotify("No StudyNexus snapshots found in Google Drive.");
+      } else {
+        setShowGdriveHistory(true);
       }
     } catch (err) {
       const next = await api.getBackupSyncStatus().catch(() => null);
@@ -2621,6 +2745,7 @@ export function SettingsScreen({
   ) {
     try {
       setBusySync(true);
+      setShowGdriveHistory(false);
       const preview = await api.previewGdriveSnapshotDiff(fileId, snapshotName);
       setPendingGdrivePreview({ fileId, preview });
     } catch (err) {
@@ -2708,14 +2833,15 @@ export function SettingsScreen({
   async function handleExportThemeTemplate() {
     try {
       const raw = await api.getStarterThemeTemplate();
-      const blob = new Blob([raw], { type: "application/json;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "template.sntheme";
-      a.click();
-      URL.revokeObjectURL(url);
-      onNotify("Exported template.sntheme.");
+      const savedPath = await api.saveJsonFile(
+        "template.sntheme",
+        raw,
+        "sntheme",
+        "Save Starter Theme Template",
+      );
+      if (savedPath) {
+        onNotify(`Saved template to ${savedPath}`);
+      }
     } catch (err) {
       onError(formatError(err));
     }
@@ -2798,6 +2924,14 @@ export function SettingsScreen({
       setBusySync(true);
       const res = await api.syncBackupsNow(target);
       setSyncStatus(res.status);
+      if (target === "gdrive") {
+        if (showGdriveHistory) {
+          const fresh = await api.listGdriveSnapshots().catch(() => null);
+          if (fresh) setGdriveSnapshots(fresh);
+        } else {
+          setGdriveSnapshots([]);
+        }
+      }
       onNotify(
         target === "local"
           ? "Saved compressed snapshot to local folder."
@@ -2829,6 +2963,7 @@ export function SettingsScreen({
       const next = await api.disconnectGoogleDrive();
       setSyncStatus(next);
       setGdriveSnapshots([]);
+      setShowGdriveHistory(false);
       setPendingGdrivePreview(null);
       onNotify("Disconnected Google Drive.");
     } catch (err) {
@@ -2949,14 +3084,16 @@ export function SettingsScreen({
     try {
       setBusyBackup(true);
       const raw = await api.exportBackupJson();
-      const blob = new Blob([raw], { type: "application/json;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `studynexus-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-      onNotify("Exported JSON backup.");
+      const fileName = `studynexus-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      const savedPath = await api.saveJsonFile(
+        fileName,
+        raw,
+        "json",
+        "Export JSON Backup",
+      );
+      if (savedPath) {
+        onNotify(`Saved backup to ${savedPath}`);
+      }
     } catch (err) {
       onError(formatError(err));
     } finally {

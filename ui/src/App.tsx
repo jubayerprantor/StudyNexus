@@ -144,6 +144,7 @@ export function App() {
   const [customQuickLogId, setCustomQuickLogId] = useState<number | null>(null);
   const [customQuickLogMins, setCustomQuickLogMins] = useState<string>("25");
   const [settingsDirty, setSettingsDirty] = useState(false);
+  const settingsSaveRef = useRef<(() => Promise<boolean>) | null>(null);
   const [fullscreenFocus, setFullscreenFocus] = useState(false);
   const [floatOpen, setFloatOpen] = useState(false);
   const [pendingNav, setPendingNav] = useState<{
@@ -1070,6 +1071,23 @@ export function App() {
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
+                className="sn-btn sn-btn-primary"
+                onClick={() => {
+                  const target = pendingNav;
+                  void (async () => {
+                    const ok = settingsSaveRef.current ? await settingsSaveRef.current() : true;
+                    if (!ok) return;
+                    setSettingsDirty(false);
+                    setPendingNav(null);
+                    setSelectedRoadmapId(target.roadmapId);
+                    setScreen(target.screen);
+                  })();
+                }}
+              >
+                Save &amp; leave
+              </button>
+              <button
+                type="button"
                 className="sn-btn sn-btn-danger"
                 onClick={() => {
                   const target = pendingNav;
@@ -1128,9 +1146,20 @@ export function App() {
               }
               void runTimerCommand(api.timerStart);
             }}
+            showStreakProgress={streakPrefs.showTitlebarStreak}
             onPauseTimer={() => void runTimerCommand(api.timerPause)}
             onStopTimer={() => void runTimerCommand(api.timerStop)}
             onResetTimer={() => void runTimerCommand(api.timerReset)}
+            onDiscardTimer={() => void runTimerCommand(api.timerDiscard)}
+            onUpdateDurations={async (focusMins, breakMins) => {
+              await api.updateSettings({
+                focusDurationMins: focusMins,
+                breakDurationMins: breakMins,
+              });
+              await refreshData();
+              syncTimerState(await api.timerGetState());
+              pushToast(`Timer updated: ${focusMins}m focus · ${breakMins}m break`);
+            }}
             onAddTime={(mins) => void runTimerCommand(() => api.timerAddTime(mins))}
             onSkipBreak={() => void runTimerCommand(api.timerSkipBreak)}
             onEnterFullscreen={() => setFullscreenFocus(true)}
@@ -1221,6 +1250,7 @@ export function App() {
             streakPrefs={streakPrefs}
             onStreakPrefsChange={setStreakPrefs}
             onDirtyChange={setSettingsDirty}
+            saveActionRef={settingsSaveRef}
             onSaved={async () => {
               setSettingsDirty(false);
               setPendingNav(null);

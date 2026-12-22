@@ -25,11 +25,11 @@ const ROADMAP_PROMPT_TEMPLATE = `Create a structured study roadmap as a single M
 | Day | Milestone | Objective | Topics | Duration |
 
 Rules:
-- Day: starting day number (integer, e.g. 1, 6, 11)
+- Day: cumulative starting day number of each milestone (integer, e.g. 1, 6, 11 — NOT milestone index)
 - Milestone: short phase or module title
 - Objective: concise 1-sentence goal for the milestone
 - Topics: comma-separated checklist items using [ ] (e.g. [ ] Variables, [ ] Loops)
-- Duration: number of days (integer)
+- Duration: number of days for that milestone (integer)
 - Output ONLY the Markdown table with no extra commentary.
 
 --- Fill in your details below ---
@@ -270,7 +270,13 @@ export function RoadmapsScreen({
             <div className={createMode === "markdown" ? "sn-split-2col-wide" : "sn-split-2col"}>
               {/* LEFT PANE */}
               <div className="space-y-4 min-w-0">
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_130px]">
+                <div
+                  className={
+                    createMode === "markdown"
+                      ? "grid grid-cols-1 gap-4"
+                      : "grid grid-cols-1 gap-4 sm:grid-cols-[1fr_130px]"
+                  }
+                >
                   <div>
                     <label htmlFor={nameId} className="section-lbl mb-1.5 block">
                       Roadmap name
@@ -287,20 +293,26 @@ export function RoadmapsScreen({
                     />
                   </div>
 
-                  <div>
-                    <label htmlFor={daysId} className="section-lbl mb-1.5 block">
-                      Target days
-                    </label>
-                    <input
-                      id={daysId}
-                      type="number"
-                      min={1}
-                      max={730}
-                      className="sn-input tabular"
-                      value={targetDays}
-                      onChange={(e) => setTargetDays(Number(e.target.value))}
-                    />
-                  </div>
+                  {createMode === "markdown" ? (
+                    <p className="text-[0.75rem] text-[var(--muted)] -mt-2">
+                      Target days auto-calculate from the table&apos;s <code className="font-mono">Duration</code> column.
+                    </p>
+                  ) : (
+                    <div>
+                      <label htmlFor={daysId} className="section-lbl mb-1.5 block">
+                        Target days
+                      </label>
+                      <input
+                        id={daysId}
+                        type="number"
+                        min={1}
+                        max={730}
+                        className="sn-input tabular"
+                        value={targetDays}
+                        onChange={(e) => setTargetDays(Number(e.target.value))}
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <div>

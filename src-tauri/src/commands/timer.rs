@@ -86,6 +86,17 @@ pub fn timer_reset<R: Runtime>(
 }
 
 #[tauri::command]
+pub fn timer_discard<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> Result<TimerActionResult, CommandError> {
+    let db = state.db_arc();
+    let res = state.timer.discard(&db)?;
+    emit_timer_events(&app, &db, &res);
+    Ok(res)
+}
+
+#[tauri::command]
 pub fn timer_add_time<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,

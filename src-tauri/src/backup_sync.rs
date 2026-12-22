@@ -94,6 +94,21 @@ pub fn is_supported_snapshot_name(name: &str) -> bool {
     valid_prefix && valid_ext
 }
 
+/// Selects Desktop-owned Google Drive snapshot IDs beyond `keep` for rotation.
+/// Never selects Android (`*-android.*`) or unknown snapshot files.
+pub fn select_desktop_gdrive_prune_ids(
+    snapshots: &[GdriveSnapshotInfo],
+    keep: usize,
+) -> Vec<String> {
+    snapshots
+        .iter()
+        .filter(|s| s.device_type == "Desktop")
+        .skip(keep)
+        .filter(|s| validate_gdrive_file_id(&s.id).is_ok())
+        .map(|s| s.id.clone())
+        .collect()
+}
+
 /// Infers the originating platform (`"Desktop"`, `"Android"`, or `"Unknown"`) from a snapshot filename.
 pub fn snapshot_device_type(name: &str) -> &'static str {
     let lower = name.to_ascii_lowercase();
@@ -1047,7 +1062,8 @@ pub async fn upload_snapshot_to_gdrive(
         return Err(format!("Google Drive upload error ({status}): {msg}"));
     }
 
-    // Rotate remote snapshots inside appDataFolder, keeping latest 7.
+    // Rotate Desktop-owned remote snapshots inside appDataFolder, keeping latest 7 Desktop files.
+    // Never prunes Android (`*-android.*`) snapshots.
     if let Ok(list_resp) = client
         .get("https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&fields=files(id,name)&orderBy=modifiedTime%20desc&pageSize=30")
         .bearer_auth(&access_token)
@@ -1057,17 +1073,14 @@ pub async fn upload_snapshot_to_gdrive(
         if list_resp.status().is_success() {
             if let Ok(bytes) = list_resp.bytes().await {
                 if let Ok(snapshots) = parse_gdrive_snapshot_list(&bytes) {
-                    for old in snapshots.into_iter().skip(LOCAL_ROTATION_KEEP) {
-                        if validate_gdrive_file_id(&old.id).is_ok() {
-                            let _ = client
-                                .delete(format!(
-                                    "https://www.googleapis.com/drive/v3/files/{}",
-                                    old.id
-                                ))
-                                .bearer_auth(&access_token)
-                                .send()
-                                .await;
-                        }
+                    for old_id in select_desktop_gdrive_prune_ids(&snapshots, LOCAL_ROTATION_KEEP) {
+                        let _ = client
+                            .delete(format!(
+                                "https://www.googleapis.com/drive/v3/files/{old_id}"
+                            ))
+                            .bearer_auth(&access_token)
+                            .send()
+                            .await;
                     }
                 }
             }
@@ -1099,7 +1112,7 @@ pub async fn list_gdrive_snapshots(app_data_dir: &Path) -> Result<Vec<GdriveSnap
     .await?;
 
     let list_resp = client
-        .get("https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&orderBy=modifiedTime%20desc&pageSize=10&fields=files(id,name,modifiedTime,size)")
+        .get("https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&orderBy=modifiedTime%20desc&pageSize=15&fields=files(id,name,modifiedTime,size)")
         .bearer_auth(&access_token)
         .send()
         .await

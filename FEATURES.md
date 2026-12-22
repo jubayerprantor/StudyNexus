@@ -9,10 +9,12 @@ A complete reference to every feature in **StudyNexus Desktop**—how it works u
 The **Today** view is split by a `1px` hairline into an unboxed **Focus Timer** on the left and a scrollable **TODAY'S PLAN** rail on the right.
 
 ### Timer Modes & Safeguards
-- **Focus:** Countdown timer (default 25 min, configurable in **Settings → Focus**; idle duration updates live). When a block completes while minimized or unfocused, StudyNexus fires a native OS notification and optional subtle WebAudio completion chime.
-- **Pomodoro:** Alternates between Focus work blocks and Break intervals, with optional auto-start for the next phase.
-- **Continuous:** Open-ended count-up stopwatch for deep work without a fixed cutoff.
-- **Reset Safeguard:** Clicking **Reset** after `60s+` of focus prompts `Save or discard Xm session?` (**Stop & Log**, **Discard**, or **Cancel**) so valid sessions are never lost by accident.
+- **Focus:** Countdown timer (default 25 min, configurable in **Settings → Focus**, or click the idle timer clock on **Today** to adjust Focus/Break presets live). When a block completes while minimized or unfocused, StudyNexus fires a native OS notification and subtle in-app toast (bottom-left, clear of Windows OS notifications) plus an optional WebAudio completion chime.
+- **Pomodoro:** Alternates between Focus work blocks and Break intervals (Focus → Break starts automatically; Break → next Focus is controlled by **Auto-start next Focus after Break**). Includes a **Skip break** button directly in the main timer control row.
+- **Continuous:** Open-ended count-up stopwatch for deep work without a fixed cutoff (`MM:SS`, switching to `HH:MM:SS` at `1h+`).
+- **Reset Safeguard (`Discard` vs `Stop & Log`):** Clicking **Reset** after `60s+` of focus offers **Discard Xm** (clears without logging) or **Cancel**, alongside the main **Stop & Log** button so sessions are neither lost nor logged by mistake.
+- **Streak Progress Indicator:** When titlebar streak visibility is enabled, **Today** shows `Xm left for streak` (or `Streak safe`) beside the date based on your active daily minimum.
+- **Grouped Goal Picker:** Click the active topic selector above the timer to pick **Personal study (unlinked)** or expand any active roadmap to choose any of its unchecked topics.
 
 ### Strict Focus (Fullscreen Sanctuary)
 - Toggle **Fullscreen** during an active Focus or Pomodoro session to expand the timer across the entire screen, removing sidebar and desktop distractions until you complete or stop the session. Includes a quick **Light / Dark theme switcher** in the top-right bar.
@@ -22,8 +24,8 @@ The **Today** view is split by a `1px` hairline into an unboxed **Focus Timer** 
 - **Adjusting time before start:** Clicking `+5 min` / `+10 min` (configurable quick increment) before starting adjusts the session duration immediately and preserves that duration when you click **Start session**.
 
 ### One-Off Tasks, `.ics` Classes & Auto-Cleanup
-- **Classes & Events:** Displays manual `Class` / `Event` routines and today's expanded `.ics` calendar classes chronologically (all-day events first, `.ics` items shown read-only).
-- **Tasks:** Combines dated one-off tasks with `Task`, `Study`, and `Work` timetable routines in one place. Add quick daily tasks (with optional reminder time) directly inside **TODAY'S PLAN** or from **Timetable → Add → One-off Task**, edit them inline, move individual tasks or **Move unfinished to tomorrow**, and undo accidental single deletes within 5 seconds.
+- **Classes & Events:** Displays manual `Class` / `Event` routines and today's expanded `.ics` calendar classes chronologically in a bounded scroll container (all-day events first, `.ics` items shown read-only, finished items subtly struck through).
+- **Tasks:** Combines dated one-off tasks with `Task`, `Study`, and `Work` timetable routines in one place. Add quick daily tasks with **Smart Time Input** (`9`, `930`, `1430`, `230p`) directly inside **TODAY'S PLAN** or from **Timetable → Add → One-off Task**, edit them inline, see a quiet `Past` label on overdue unchecked items, move individual tasks or **Move unfinished to tomorrow**, and undo accidental single deletes within 5 seconds.
 - Checked-off tasks collapse into a **Completed (N)** drawer at the bottom of the Tasks list to keep the rail uncluttered.
 - **Manual cleanup:** Hover any one-off task and click `×` to delete it (with a 5-second **Undo** toast), or click **Clear** on the **Completed (N)** header to remove all completed one-off tasks at once.
 - **Automatic cleanup:** In **Settings → General**, set **Auto-clear completed tasks** to `Next day` (default), `After 7 days`, or `Never`. Cleanup runs automatically on startup and day rollover in your configured timezone, strictly scoped to completed one-off tasks (never touching Roadmap topics or Timetable classes).
@@ -43,7 +45,7 @@ StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full work
 
 - **Switching modes:** Click the **Widget** icon in the top-right titlebar tab, use the System Tray menu, or press `Ctrl+Shift+Space`. The main window hides (preserving its exact state and scroll position) and the always-on-top **Companion Widget** appears.
 - **Returning to Main:** Click `×` on the widget header or press `Ctrl+Shift+Space` again to dock back into the main window.
-- **Compact state:** Opens top-right on your active monitor (DPI-aware) and remembers its dragged position during the session. Shows the live monospace timer, a `2px` elapsed progress bar, an inline topic switcher with its `8px × 8px` roadmap color swatch, **Play / Pause**, and **Stop & Log**.
+- **Compact state:** Opens top-right on your active monitor (DPI-aware) and remembers its dragged position during the session. Shows the live monospace timer, a `2px` elapsed progress bar, a themed grouped topic popover (`Personal study` + active roadmaps collapsed by default) with its `8px × 8px` roadmap color swatch, **Play / Pause**, and **Stop & Log**.
 - **Expanded checklist:** Click the expand chevron (`v`) to reveal **TODAY'S PLAN** underneath. Checking off tasks or roadmap goals in the widget syncs live with SQLite and the main window.
 - **Theme switcher & Tray:** Use the Sun/Moon icon in the widget header to flip themes on the fly. Closing or minimizing to the tray keeps StudyNexus running quietly in the background (`Start minimized to tray` and `Launch at startup` are configurable in **Settings → System**).
 
@@ -54,14 +56,14 @@ StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full work
 ### Creating & Organizing Roadmaps
 - Switch between **Active**, **Archived**, and **Create** sub-tabs on the **Roadmaps** screen.
 - **Create → Manual:** Set roadmap name, target days, default timer duration, description, first milestone topics, `8px × 8px` accent swatch, and sidebar pinning in a 2-column layout.
-- **Create → Markdown:** Paste a Markdown table or structured list on the left and inspect the live **Parsed Milestones Preview** on the right before creating.
+- **Create → Markdown:** Copy the built-in 5-column prompt (`Start Day | Milestone | Objective | Topics | Duration`), paste a Markdown table on the left, and inspect the live **Parsed Milestones Preview** on the right before creating (`Target days` auto-calculates from the milestone `Duration` column).
 - Pin key roadmaps to the sidebar for 1-click access and live progress tracking.
 - **Forgot timer? Quick-Log:** Checking off a topic on a day with `0` logged minutes surfaces a non-blocking `+15m` / `+30m` / `Custom` quick-log prompt so offline study still counts toward Analytics and streaks.
 
 ### Per-Topic Notes & Resources Drawer
 - Inside any opened Roadmap, each topic row includes a thin right-edge action tray with monochrome **Note** and **Resource** icons (accented when populated, muted when empty).
 - Clicking either icon slides open the right-side **Topic Drawer**:
-  - **Write / Preview Markdown Editor:** Supports headings, lists, code blocks, clickable `http://` / `https://` links (opening in your default OS browser), and **offline KaTeX math** (`$inline$` and `$$block$$` equations rendered locally with bundled `.woff2` fonts).
+  - **Write / Preview Markdown Editor:** Supports headings, lists, theme-aware syntax-highlighted fenced code blocks (`python`, `rust`, `js`/`ts`, `c`/`cpp`, `java`, `go`, `sql`, `bash`, `json`, `html`/`css`), clickable `http://` / `https://` links (opening in your default OS browser), and **offline KaTeX math** (`$inline$` and `$$block$$` equations rendered locally with bundled `.woff2` fonts).
   - **Resources Manager:** Attach and remove titled external links (docs, papers, videos, repos) per topic.
 
 ### Roadmap `Notes & Resources` & `Study Sheet`
@@ -111,16 +113,16 @@ StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full work
 StudyNexus supports portable `.sntheme` JSON theme files without allowing raw CSS injection—ensuring concave titlebar curves and layouts always remain crisp.
 
 - **Where themes live:** Stored in your OS app-config `themes/` directory (accessible via **Settings → Appearance → Open themes folder**).
-- **Installing, switching & deleting:** Click **Load .sntheme** to validate, import, and apply a theme file immediately, switch between `Warm Carbon (Dark)`, `Warm Alabaster (Light)`, and installed `.sntheme` packs from the Theme dropdown, or delete unused custom packs (automatically resetting `Default Dark` / `Default Light` if deleted). Changes apply live across both the main window and the Floating Companion Widget, and pre-paint initialization (`theme-init.js`) prevents startup color flashes.
-- **Default Dark & Default Light:** Choose your preferred **Default Dark** and **Default Light** themes in **Settings → Appearance** (automatically remembered when you select a theme). Clicking the titlebar Sun/Moon toggle or using `Ctrl+K` switches directly between your chosen dark and light defaults.
-- **Creating your own:** Click **Export starter template** (`template.sntheme`) to generate a JSON file with `"base": "dark" | "light"`, partial overrides for the 12 core CSS tokens, and optional overrides for the 8 roadmap swatches.
+- **Installing, switching & deleting:** Click **Load .sntheme** to validate, import, and apply a theme file immediately, switch between `Warm Carbon (Dark)`, `Warm Alabaster (Light)`, and installed `.sntheme` packs from the Theme dropdown, or delete unused custom packs (automatically resetting **Dark mode theme** / **Light mode theme** if deleted). Changes apply live across both the main window and the Floating Companion Widget, and pre-paint initialization (`theme-init.js`) prevents startup color flashes.
+- **Dark mode theme & Light mode theme:** Choose your preferred **Dark mode theme** and **Light mode theme** in **Settings → Appearance** (automatically updated when you select a theme). Clicking the titlebar contrast toggle or using `Ctrl+K` switches directly between your chosen dark and light themes.
+- **Creating your own:** Click **Export starter template** (`template.sntheme`) to save a JSON file via the native **Save As** dialog with `"base": "dark" | "light"`, partial overrides for the 12 core CSS tokens, and optional overrides for the 8 roadmap swatches.
 
 ---
 
 ## 6. Data, Diagnostics & Dual Automatic Backup
 
 ### Manual Backup (**Settings → Data & Backup**) & Diagnostics (**Settings → System → Diagnostics**)
-- **Export JSON Backup / Import & Restore:** Export your entire SQLite database (including roadmaps, topic notes, resources, sessions, routines, streak policy history, and settings) to JSON, or restore a StudyNexus JSON backup to merge with or replace local data.
+- **Export JSON Backup / Import & Restore:** Export your entire SQLite database (including roadmaps, topic notes, resources, sessions, routines, streak policy history, and settings) to JSON via the native **Save As** dialog, or restore a StudyNexus JSON backup with a pre-restore diff preview to merge with or replace local data (see [docs/SYNC_AND_PRIVACY.md](docs/SYNC_AND_PRIVACY.md)).
 - **Optional Theme Sync:** Toggle **Include custom themes & appearance in backups/sync** (enabled by default). When on, valid `.sntheme` packs (`<= 100 KB`) and your active theme are bundled into manual backups and Local/Google Drive snapshots and merged non-destructively on restore; device-specific settings like local sync paths and window positions always stay local.
 - **Local Logging & Crash Reporting:** Runtime startup, sync, timer, and notification events are written to `logs/studynexus.log`, and sanitized panic logs (OS, app version, panic backtrace—zero personal study data) are saved alongside them. Use **Open logs folder** or **Copy latest crash report** if troubleshooting an issue.
 - **Signed In-App Updates:** Checks GitHub Releases quietly on startup (without blocking offline use) and manually in **Settings → General → About**, showing download progress and a **Restart to install** action for signed desktop builds. *(On Linux, in-app self-updates apply to `.AppImage`; `.deb` and `.rpm` installs update via package download. On macOS, unsigned/un-notarized builds must be placed in `/Applications` and may require a manual `.dmg` fallback if Gatekeeper blocks in-place replacement.)*

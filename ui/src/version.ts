@@ -6,4 +6,4 @@ const envVersion = (import.meta.env.VITE_APP_DISPLAY_VERSION as string | undefin
 
 export const APP_DISPLAY_VERSION =
   envVersion ||
-  (typeof __APP_VERSION__ === "string" && __APP_VERSION__ ? `v${__APP_VERSION__}` : "v0.1.0-rc.1");
+  (typeof __APP_VERSION__ === "string" && __APP_VERSION__ ? `v${__APP_VERSION__}` : "v0.1.0");
