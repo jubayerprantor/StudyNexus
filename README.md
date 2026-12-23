@@ -19,6 +19,66 @@ For detailed instructions on how every feature works and how to use it, see **[F
 
 ---
 
+## Download & Installation
+
+Download the latest installers from **[GitHub Releases](https://github.com/jubayerprantor/StudyNexus/releases)** or **[studynexus.app](https://www.studynexus.app/)** (for Android, see **[StudyNexus Mobile](https://github.com/jubayerprantor/StudyNexus-mobile/releases)**).
+
+> **Why does my OS sometimes show a warning?**
+> StudyNexus is a **100% free, GPL-3.0 open-source** project built transparently in public by GitHub Actions. Commercial code-signing certificates cost hundreds of dollars per year (plus Apple's $99/year Developer fee), so installers are currently unsigned—warnings mean *"unregistered publisher"*, **not** malware.
+
+### Windows (`StudyNexus_*_x64-setup.exe`)
+1. Download and run `StudyNexus_<version>_x64-setup.exe`.
+2. **If Windows Defender SmartScreen appears** (*"Windows protected your PC"*): click **`More info` → `Run anyway`**.
+   - *Why:* Windows shows this on newly released unsigned `.exe` downloads until enough users download them.
+3. Requires Microsoft Edge WebView2 (pre-installed on Windows 10/11).
+
+### macOS (`StudyNexus_*_universal.dmg`, macOS 11.0+)
+- **Homebrew (recommended):**
+  ```bash
+  brew install --cask --no-quarantine jubayerprantor/tap/studynexus
+  ```
+- **Manual `.dmg`:**
+  1. Open the `.dmg` and drag **StudyNexus.app** into your **`Applications`** folder (required so signed in-app updates have permission to replace the app).
+  2. **If Gatekeeper blocks first launch** (*"cannot be verified"* or *"is damaged and can't be opened"*):
+     - **Option A:** Open **System Settings → Privacy & Security**, scroll down, and click **`Open Anyway`**.
+     - **Option B (Terminal):** Remove the browser quarantine flag:
+       ```bash
+       xattr -cr /Applications/StudyNexus.app
+       ```
+     - *Why:* Apple requires paid notarization ($99/year Apple Developer Program) for apps downloaded outside the Mac App Store; without it, macOS flags downloaded `.dmg` files automatically.
+
+### Linux (`.AppImage` / `.deb` / `.rpm`)
+- **`.AppImage` (Recommended for in-app updates):**
+  ```bash
+  chmod +x StudyNexus*.AppImage
+  ./StudyNexus*.AppImage
+  ```
+  - *Note (Ubuntu 22.04+):* AppImages require FUSE (`sudo apt install libfuse2t64` or `libfuse2`). Only `.AppImage` supports in-app self-updates; `.deb` and `.rpm` update by downloading the new package.
+- **`.deb` (Debian/Ubuntu):** `sudo apt install ./StudyNexus_*.deb`
+- **Desktop environment notes:** GNOME requires an AppIndicator extension for system tray icons. Wayland restricts programmatic always-on-top / window positioning for the floating widget, and Linux display keep-awake is currently a no-op.
+
+### Android (`StudyNexus-Mobile-*.apk`, Android 8.0+ / `arm64-v8a`)
+1. Download `StudyNexus-Mobile-*.apk` from **[StudyNexus Mobile Releases](https://github.com/jubayerprantor/StudyNexus-mobile/releases)**.
+2. Tap the `.apk` and allow **"Install unknown apps"** for your browser or Files app if prompted (tap *Install anyway* if Play Protect asks about a direct GitHub APK).
+   - *Why:* Android prompts whenever an app is installed directly from GitHub instead of the Google Play Store.
+3. Optional permissions (only requested if you enable **Deep Focus**): **Notifications**, **Do Not Disturb**, **Usage Access**, and **Display over other apps**.
+
+---
+
+## Google Drive Sync Setup (Optional)
+
+StudyNexus works **100% offline** with zero accounts. If you want encrypted-in-transit cross-device backups between Desktop and Android:
+
+1. Open **Settings → Data & Backup → Google Drive (appData)** and click **Connect Google Drive**.
+2. Sign in with your Google account in the browser and approve the **`drive.appdata`** permission.
+3. **If Google shows *"Google hasn't verified this app"*:** click **`Advanced` → `Go to StudyNexus`**.
+   - *Why:* Google displays this notice until OAuth app verification is finalized; StudyNexus only requests the restricted `drive.appdata` scope.
+4. **"Why don't I see StudyNexus files in my Google Drive?"**
+   - `drive.appdata` is a **hidden, app-only folder** (`appDataFolder`). StudyNexus **cannot** see, read, or modify any of your personal Drive files, and your snapshots won't clutter your Drive. Manage and restore them inside **Settings → Data & Backup → History** (keeps up to **7 Desktop + 7 Android** snapshots).
+5. **Switching between Desktop & Android:** Restores are **always manual** on startup so one device never silently overwrites another. Quit Desktop fully (or click **Sync now**), then open **Preview latest** / **History** on the other device and choose **`Replace all`** (for a clean handoff) or **`Merge`** (if both devices were used offline). See **[docs/SYNC_AND_PRIVACY.md](docs/SYNC_AND_PRIVACY.md)**.
+
+---
+
 ## Tech Stack
 
 - **Desktop Shell & Backend:** Tauri v2, Rust, `rusqlite` (bundled SQLite with WAL mode & schema migrations), `tokio`, `reqwest`, `keyring`, `flate2`
