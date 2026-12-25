@@ -138,6 +138,9 @@ pub struct BackupSyncConfig {
     pub local_sync_enabled: bool,
     #[serde(default)]
     pub local_sync_dir: Option<String>,
+    /// Automatic folder backup was turned off by clearing all data, not by the user.
+    #[serde(default)]
+    pub local_paused_after_clear: bool,
     #[serde(default)]
     pub last_local_synced_at: Option<String>,
     #[serde(default)]
@@ -217,6 +220,7 @@ pub struct SuggestedSyncFolder {
 pub struct BackupSyncStatus {
     pub local_sync_enabled: bool,
     pub local_sync_dir: Option<String>,
+    pub local_paused_after_clear: bool,
     pub last_local_synced_at: Option<String>,
     pub local_snapshot_count: usize,
     pub suggested_folders: Vec<SuggestedSyncFolder>,
@@ -275,6 +279,18 @@ where
     let json = serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
     atomic_write_file(&path, json.as_bytes())?;
     Ok(cfg)
+}
+
+/// Turns automatic folder backup off before all data is cleared. The folder keeps only the latest
+/// snapshots, so nearly empty ones would otherwise push out those that still hold the old data.
+pub fn pause_local_sync_for_clear(app_data_dir: &Path) -> Result<(), String> {
+    update_sync_config(app_data_dir, |cfg| {
+        if cfg.local_sync_enabled {
+            cfg.local_sync_enabled = false;
+            cfg.local_paused_after_clear = true;
+        }
+    })
+    .map(|_| ())
 }
 
 pub fn gdrive_client_credentials() -> Option<(String, String)> {
@@ -722,6 +738,7 @@ pub fn build_sync_status(app_data_dir: &Path) -> BackupSyncStatus {
         latest_safety_backup_info(app_data_dir);
     BackupSyncStatus {
         local_sync_enabled: cfg.local_sync_enabled,
+        local_paused_after_clear: cfg.local_paused_after_clear,
         local_sync_dir: cfg.local_sync_dir,
         last_local_synced_at: cfg.last_local_synced_at,
         local_snapshot_count,

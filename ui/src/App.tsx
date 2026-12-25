@@ -1123,15 +1123,9 @@ export function App() {
             onStopTimer={() => void runTimerCommand(api.timerStop)}
             onResetTimer={() => void runTimerCommand(api.timerReset)}
             onDiscardTimer={() => void runTimerCommand(api.timerDiscard)}
-            onUpdateDurations={async (focusMins, breakMins) => {
-              await api.updateSettings({
-                focusDurationMins: focusMins,
-                breakDurationMins: breakMins,
-              });
-              await refreshData();
-              syncTimerState(await api.timerGetState());
-              pushToast(`Timer updated: ${focusMins}m focus · ${breakMins}m break`);
-            }}
+            onSetSessionDurations={async (focusMins, breakMins) =>
+              syncTimerState(await api.timerSetSessionDurations(focusMins, breakMins))
+            }
             onAddTime={(mins) => void runTimerCommand(() => api.timerAddTime(mins))}
             onSkipBreak={() => void runTimerCommand(api.timerSkipBreak)}
             onEnterFullscreen={() => setFullscreenFocus(true)}

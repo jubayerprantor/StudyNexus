@@ -113,7 +113,14 @@ impl TimerService {
 
         let (state, recovered) = match load_checkpoint(guard.conn()) {
             Ok(Some(cp)) => match checkpoint_to_recovered_state(&cp) {
-                Ok(s) => (s, true),
+                // The recovered session may have had its own lengths, so remember the usual ones.
+                Ok(mut s) => {
+                    s.usual_durations = Some((
+                        default_config.focus_duration_secs,
+                        default_config.break_duration_secs,
+                    ));
+                    (s, true)
+                }
                 Err(err) => {
                     tauri_plugin_log::log::warn!(
                         "Corrupt timer_checkpoint cleared on startup: {err}"
@@ -510,11 +517,7 @@ impl TimerService {
         rt.state.config.auto_start_pomodoro = settings.auto_start_pomodoro;
         let focus_secs = (settings.focus_duration_mins.max(1) as u64) * 60;
         let break_secs = (settings.break_duration_mins.max(1) as u64) * 60;
-        rt.state.config.focus_duration_secs = focus_secs;
-        rt.state.config.break_duration_secs = break_secs;
-        if rt.state.phase == TimerPhase::Idle && rt.state.config.mode != TimerMode::Continuous {
-            rt.state.phase_target_secs = focus_secs;
-        }
+        rt.state.set_usual_durations(focus_secs, break_secs);
         Ok(payload_from_runtime(&rt, now_ms))
     }
 
@@ -539,7 +542,7 @@ impl TimerService {
                 .lock()
                 .map_err(|_| DbError::Validation("timer mutex poisoned".into()))?;
             rt.state.config.auto_start_pomodoro = settings.auto_start_pomodoro;
-            if rt.state.phase == TimerPhase::Idle {
+            if rt.state.phase == TimerPhase::Idle && rt.state.usual_durations.is_none() {
                 rt.state.config.focus_duration_secs =
                     (settings.focus_duration_mins.max(1) as u64) * 60;
                 rt.state.config.break_duration_secs =
@@ -763,6 +766,37 @@ impl TimerService {
         })
     }
 
+    /// Changes the focus and break lengths for the next session only. Settings stay the same.
+    pub fn set_session_durations(
+        &self,
+        focus_mins: u64,
+        break_mins: u64,
+    ) -> Result<TimerSyncPayload, DbError> {
+        if !(1..=480).contains(&focus_mins) || !(1..=480).contains(&break_mins) {
+            return Err(DbError::Validation(
+                "minutes must be between 1 and 480".into(),
+            ));
+        }
+        let _persist = self
+            .persist_lock
+            .lock()
+            .map_err(|_| DbError::Validation("timer persist mutex poisoned".into()))?;
+        let now_ms = self.now_ms();
+        let mut rt = self
+            .inner
+            .lock()
+            .map_err(|_| DbError::Validation("timer mutex poisoned".into()))?;
+        if !rt
+            .state
+            .set_session_durations(focus_mins * 60, break_mins * 60)
+        {
+            return Err(DbError::Validation(
+                "the length can only change before a session starts".into(),
+            ));
+        }
+        Ok(payload_from_runtime(&rt, now_ms))
+    }
+
     /// Switches timer mode when not running.
     pub fn set_mode(
         &self,
@@ -792,6 +826,7 @@ impl TimerService {
                     "pause or stop the timer before changing mode".into(),
                 ));
             }
+            rt.state.usual_durations = None;
             rt.state.config.focus_duration_secs = (settings.focus_duration_mins.max(1) as u64) * 60;
             rt.state.config.break_duration_secs = (settings.break_duration_mins.max(1) as u64) * 60;
             rt.state.config.auto_start_pomodoro = settings.auto_start_pomodoro;

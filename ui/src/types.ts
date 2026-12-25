@@ -503,6 +503,8 @@ export interface RestoreDiffPreview {
 export interface BackupSyncStatus {
   localSyncEnabled: boolean;
   localSyncDir: string | null;
+  /** Clearing all data turned automatic folder backup off. */
+  localPausedAfterClear: boolean;
   lastLocalSyncedAt: string | null;
   localSnapshotCount: number;
   suggestedFolders: SuggestedSyncFolder[];

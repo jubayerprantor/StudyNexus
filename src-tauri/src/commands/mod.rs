@@ -101,6 +101,7 @@ pub fn invoke_handler<R: tauri::Runtime>(
         timer::timer_reset,
         timer::timer_discard,
         timer::timer_add_time,
+        timer::timer_set_session_durations,
         timer::timer_set_mode,
         timer::timer_configure_session,
         timer::timer_record_interruption,

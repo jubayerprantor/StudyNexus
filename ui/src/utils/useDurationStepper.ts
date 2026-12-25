@@ -22,6 +22,8 @@ interface DurationStepperOptions {
   targetRef: RefObject<HTMLElement | null>;
   onSave: (minutes: number) => Promise<void>;
   onError: (err: unknown) => void;
+  /** Set while the length is being typed inside `targetRef`: steps change the typed number instead. */
+  onStepDraft?: (delta: number) => void;
 }
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -76,6 +78,10 @@ export function useDurationStepper(options: DurationStepperOptions) {
     if (!enabled) return;
 
     const step = (delta: number) => {
+      if (optionsRef.current.onStepDraft) {
+        optionsRef.current.onStepDraft(delta);
+        return;
+      }
       const current = pendingRef.current ?? optionsRef.current.minutes;
       const next = clampFocusMinutes(current + delta);
       if (next === current) return;
@@ -88,7 +94,10 @@ export function useDurationStepper(options: DurationStepperOptions) {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (isTypingTarget(e.target) || document.querySelector(OPEN_POPUP)) return;
+      const inDraft =
+        optionsRef.current.onStepDraft && targetRef.current?.contains(e.target as Node);
+      if (!inDraft && isTypingTarget(e.target)) return;
+      if (document.querySelector(OPEN_POPUP)) return;
       e.preventDefault();
       const size = e.shiftKey ? 1 : optionsRef.current.stepMins;
       step(e.key === "ArrowUp" ? size : -size);

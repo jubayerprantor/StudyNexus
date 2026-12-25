@@ -12,8 +12,9 @@ use studynexus_desktop_lib::db::{
     roadmap_repo, session_repo, settings_repo, timetable_repo, today_repo, topic_repo, Database,
 };
 use studynexus_desktop_lib::desktop::{
-    delete_custom_theme, evaluate_due_reminders, install_custom_theme, load_stored_prefs,
-    save_stored_prefs, starter_theme_template_json, StoredDesktopPrefs,
+    delete_all_custom_themes, delete_custom_theme, evaluate_due_reminders, install_custom_theme,
+    list_installed_themes, load_stored_prefs, save_stored_prefs, starter_theme_template_json,
+    StoredDesktopPrefs,
 };
 
 #[test]
@@ -313,6 +314,26 @@ fn delete_custom_theme_resets_default_and_active_slots() {
     assert_eq!(updated.default_dark_theme, "dark");
     assert_eq!(updated.active_theme, "dark");
     assert_eq!(load_stored_prefs(&data_dir).default_dark_theme, "dark");
+}
+
+#[test]
+fn deleting_every_custom_theme_goes_back_to_a_built_in_one() {
+    let temp = tempfile::tempdir().unwrap();
+    let (config_dir, data_dir) = (temp.path().join("config"), temp.path().join("data"));
+    let install =
+        |name: &str| install_custom_theme(&config_dir, name, &starter_theme_template_json());
+    let active = install("midnight.sntheme").unwrap();
+    install("dawn.sntheme").unwrap();
+    let prefs = StoredDesktopPrefs {
+        active_theme: active.id.clone(),
+        default_dark_theme: active.id,
+        ..Default::default()
+    };
+    save_stored_prefs(&data_dir, &prefs).unwrap();
+
+    delete_all_custom_themes(&config_dir, &data_dir).unwrap();
+    assert!(list_installed_themes(&config_dir).is_empty());
+    assert_eq!(load_stored_prefs(&data_dir).active_theme, "dark");
 }
 
 #[test]

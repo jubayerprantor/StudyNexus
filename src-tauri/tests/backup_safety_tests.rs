@@ -7,9 +7,9 @@ use chrono::Utc;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use studynexus_desktop_lib::backup_sync::{
-    build_snapshot, import_with_safety_backup, load_sync_config, read_latest_local_snapshot_json,
-    save_local_snapshot, save_sync_config, undo_last_replace, write_local_snapshot_and_rotate,
-    BackupSyncConfig,
+    build_snapshot, import_with_safety_backup, load_sync_config, pause_local_sync_for_clear,
+    read_latest_local_snapshot_json, save_local_snapshot, save_sync_config, undo_last_replace,
+    write_local_snapshot_and_rotate, BackupSyncConfig,
 };
 use studynexus_desktop_lib::db::backup_repo::{
     export_backup_json, import_backup_json, BackupImportSummary, ImportMode,
@@ -469,4 +469,23 @@ fn daily_backup_retries_only_the_destination_that_failed() {
 
     cfg.gdrive_connected = false;
     assert!(!cfg.daily_gdrive_due("2026-12-24"));
+}
+
+#[test]
+fn clearing_all_data_pauses_only_an_active_folder_backup() {
+    for enabled in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let before = BackupSyncConfig {
+            local_sync_enabled: enabled,
+            local_sync_dir: Some("C:/Backups".into()),
+            ..Default::default()
+        };
+        save_sync_config(tmp.path(), &before).unwrap();
+        pause_local_sync_for_clear(tmp.path()).unwrap();
+
+        let after = load_sync_config(tmp.path());
+        assert!(!after.local_sync_enabled && !after.daily_local_due("2026-12-25"));
+        assert_eq!(after.local_paused_after_clear, enabled);
+        assert_eq!(after.local_sync_dir, before.local_sync_dir);
+    }
 }

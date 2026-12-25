@@ -3,9 +3,11 @@
 use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
-use studynexus_core::timer::{TimerMode, TimerPhase};
+use studynexus_core::timer::{TimerConfig, TimerMode, TimerPhase, TimerState};
 use studynexus_desktop_lib::db::backup_repo::{export_backup_json, import_backup_json, ImportMode};
-use studynexus_desktop_lib::db::{roadmap_repo, timer_repo, topic_repo, Database, DbError};
+use studynexus_desktop_lib::db::{
+    roadmap_repo, settings_repo, timer_repo, topic_repo, Database, DbError,
+};
 use studynexus_desktop_lib::timer::{
     ConfigureTimerSessionInput, TimerActionResult, TimerService, TimerSyncPayload,
 };
@@ -251,4 +253,64 @@ fn moving_a_session_to_another_topic_keeps_earlier_time_on_the_old_one() {
     assert_eq!(moved.timer.topic_id.as_deref(), Some("t2"));
     assert_eq!(moved.timer.phase_target_secs, 5 * 60);
     assert_eq!(checkpoint_links(&db).1.as_deref(), Some("t2"));
+}
+
+#[test]
+fn a_length_set_for_one_session_never_becomes_the_usual_one() {
+    let db = seeded();
+    let settings = || settings_repo::get_settings(db.lock().unwrap().conn()).unwrap();
+    let timer = TimerService::initialize(&db).unwrap();
+    let lengths = |t: &TimerSyncPayload| (t.focus_duration_secs / 60, t.break_duration_secs / 60);
+
+    timer.set_session_durations(50, 10).unwrap();
+    // Saving some other setting must not undo it.
+    let waiting = timer.sync_from_settings(&settings()).unwrap();
+    assert_eq!(
+        (lengths(&waiting), waiting.phase_target_secs),
+        ((50, 10), 3000)
+    );
+
+    let running = timer.start(&db).unwrap().timer;
+    assert_eq!(
+        (lengths(&running), running.phase_target_secs),
+        ((50, 10), 3000)
+    );
+    assert!(timer.set_session_durations(30, 5).is_err());
+    assert_eq!(settings().focus_duration_mins, 25);
+
+    // Quitting in the middle keeps the session's length, and the usual one comes back after it.
+    timer.checkpoint_and_shutdown(&db).unwrap();
+    let timer = TimerService::initialize(&db).unwrap();
+    let recovered = timer.get_state(&db).unwrap();
+    assert!(recovered.recovered);
+    assert_eq!(lengths(&recovered), (50, 10));
+    let after = timer.discard(&db).unwrap().timer;
+    assert_eq!((lengths(&after), after.phase_target_secs), ((25, 5), 1500));
+
+    // A new usual length replaces one that is still waiting.
+    timer.set_session_durations(50, 10).unwrap();
+    let mut changed = settings();
+    changed.focus_duration_mins = 40;
+    let next = timer.sync_from_settings(&changed).unwrap();
+    assert_eq!((lengths(&next), next.phase_target_secs), ((40, 5), 2400));
+    assert!(timer.set_session_durations(0, 5).is_err());
+}
+
+#[test]
+fn a_pomodoro_uses_its_own_lengths_in_every_round() {
+    let mut state = TimerState::new(TimerConfig {
+        mode: TimerMode::Pomodoro,
+        auto_start_pomodoro: true,
+        ..Default::default()
+    });
+    assert!(state.set_session_durations(50 * 60, 10 * 60));
+    state.start(0);
+    state.advance_to(61 * 60_000); // 50 focus, 10 break, 1 minute into the second round.
+    assert_eq!(
+        (state.phase, state.phase_target_secs),
+        (TimerPhase::Focus, 50 * 60)
+    );
+    state.stop(62 * 60_000);
+    assert_eq!(state.config.focus_duration_secs, 25 * 60);
+    assert_eq!(state.phase_target_secs, 25 * 60);
 }

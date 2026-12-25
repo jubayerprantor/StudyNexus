@@ -121,6 +121,18 @@ pub fn timer_add_time<R: Runtime>(
 }
 
 #[tauri::command]
+pub fn timer_set_session_durations<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    focus_mins: u64,
+    break_mins: u64,
+) -> Result<TimerSyncPayload, CommandError> {
+    let payload = state.timer.set_session_durations(focus_mins, break_mins)?;
+    let _ = app.emit("timer:state", &payload);
+    Ok(payload)
+}
+
+#[tauri::command]
 pub fn timer_set_mode<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,

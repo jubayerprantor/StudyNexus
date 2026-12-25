@@ -284,6 +284,9 @@ export const api = {
   timerReset: () => invoke<TimerActionResult>("timer_reset"),
   timerDiscard: () => invoke<TimerActionResult>("timer_discard"),
   timerAddTime: (minutes: number) => invoke<TimerActionResult>("timer_add_time", { minutes }),
+  /** Changes the lengths for the next session only. */
+  timerSetSessionDurations: (focusMins: number, breakMins: number) =>
+    invoke<TimerSyncPayload>("timer_set_session_durations", { focusMins, breakMins }),
   timerSetMode: (mode: TimerMode) => invoke<TimerActionResult>("timer_set_mode", { mode }),
   timerConfigureSession: (input: {
     title?: string;
@@ -347,7 +350,8 @@ export const api = {
   restoreLatestGdriveBackup: (mode: "merge" | "replace") =>
     invoke<BackupImportSummary>("restore_latest_gdrive_backup", { mode }),
   undoLastReplace: () => invoke<BackupImportSummary>("undo_last_replace"),
-  clearAllLocalData: () => invoke<void>("clear_all_local_data"),
+  clearAllLocalData: (deleteThemes: boolean) =>
+    invoke<void>("clear_all_local_data", { deleteThemes }),
   exportDiagnosticLogs: () => invoke<string | null>("export_diagnostic_logs"),
   onPhaseTransition: (
     cb: (payload: { kind: string; title: string; body: string }) => void,

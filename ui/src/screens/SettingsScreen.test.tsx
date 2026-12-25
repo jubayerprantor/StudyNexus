@@ -112,3 +112,35 @@ it("treats an invalid value as unsaved and does not leave with it", async () => 
   expect(onError).toHaveBeenCalled();
   expect(save).not.toHaveBeenCalled();
 });
+
+it("clears data, keeps themes unless asked, and offers to resume folder backup", async () => {
+  const status = { localSyncEnabled: false, localSyncDir: "D:/Backups", suggestedFolders: [] };
+  const clearAllLocalData = vi.fn(async () => {});
+  const configureLocalSync = vi.fn(async () => ({ ...status, localSyncEnabled: true }));
+  const onNotify = vi.fn();
+  renderSettings(save, {
+    onNotify,
+    customThemes: [
+      { id: "custom:a.sntheme", fileName: "a.sntheme", name: "A", base: "dark", colors: {} } as never,
+    ],
+  });
+  mockApi({
+    clearAllLocalData,
+    configureLocalSync: configureLocalSync as never,
+    getBackupSyncStatus: (async () => ({ ...status, localPausedAfterClear: true })) as never,
+  });
+  fireEvent.click(screen.getByRole("tab", { name: /backup/i }));
+  const clear = async () => {
+    fireEvent.change(screen.getByLabelText(/type delete/i), { target: { value: "DELETE" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /clear all local/i })));
+  };
+  await clear();
+  fireEvent.click(screen.getByLabelText(/also delete custom themes/i));
+  await clear();
+  expect(clearAllLocalData.mock.calls).toEqual([[false], [true]]);
+  expect(onNotify).toHaveBeenLastCalledWith(expect.stringContaining("Folder backup is paused"));
+
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Turn back on" })));
+  expect(configureLocalSync).toHaveBeenCalledWith(true, "D:/Backups");
+  expect(screen.queryByRole("button", { name: "Turn back on" })).not.toBeInTheDocument();
+});

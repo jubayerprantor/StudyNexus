@@ -154,6 +154,7 @@ export function SettingsScreen({
   const prevGdriveFocusRef = useRef<HTMLElement | null>(null);
   const [tzSearch, setTzSearch] = useState("");
   const [clearDataConfirm, setClearDataConfirm] = useState("");
+  const [clearThemesToo, setClearThemesToo] = useState(false);
   const [busyClearData, setBusyClearData] = useState(false);
   const [busyDesktop, setBusyDesktop] = useState(false);
   const [autoSaveState, setAutoSaveState] = useState<
@@ -2111,8 +2112,39 @@ export function SettingsScreen({
               <section className="sn-settings-divider" aria-label="Clear all local data">
                 <h2 className="sn-settings-heading text-[var(--danger)]">Clear all local data</h2>
                 <p className="text-[0.8125rem] text-[var(--muted)] mb-2">
-                  Permanently deletes all roadmaps, topics, sessions, routines, and streak history
-                  from your local SQLite database. Type{" "}
+                  <strong className="text-[var(--text-primary)]">Deletes</strong> roadmaps, sessions,
+                  timetable, tasks, calendars, streaks, your name and timer settings. Also disconnects
+                  Google Drive.
+                </p>
+                <p className="text-[0.8125rem] text-[var(--muted)] mb-2">
+                  <strong className="text-[var(--text-primary)]">Keeps</strong> themes, reminder and
+                  window settings, and the backups you already have. Automatic folder backup is paused
+                  so new backups don&rsquo;t replace them.
+                </p>
+                {customThemes.length > 0 && (
+                  <div className="mb-2">
+                    <label className="flex items-center gap-2 cursor-pointer min-h-[36px]">
+                      <span className="sn-chk">
+                        <input
+                          type="checkbox"
+                          checked={clearThemesToo}
+                          onChange={(e) => setClearThemesToo(e.target.checked)}
+                        />
+                        <span className="sn-chk-box" aria-hidden="true" />
+                      </span>
+                      <span className="text-[0.8125rem]">
+                        Also delete custom themes ({customThemes.length})
+                      </span>
+                    </label>
+                    {clearThemesToo && desktopPrefs?.syncThemes === false && (
+                      <p className="text-[0.75rem] text-[var(--danger)]">
+                        Themes are not included in your backups, so they can&rsquo;t be brought back.
+                      </p>
+                    )}
+                  </div>
+                )}
+                <p className="text-[0.8125rem] text-[var(--muted)] mb-2">
+                  A safety copy is saved first, so you can use Undo last replace. Type{" "}
                   <code className="text-[var(--text-primary)]">DELETE</code> to confirm.
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
@@ -2229,6 +2261,23 @@ export function SettingsScreen({
                         ))}
                       </div>
                     )}
+                  </div>
+                )}
+
+                {syncStatus?.localPausedAfterClear && (
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border border-[var(--border)] rounded-[var(--radius-sm)] px-3 py-2">
+                    <span className="text-[0.75rem] text-[var(--muted)]">
+                      Paused when you cleared your data, so new backups don&rsquo;t replace your older
+                      ones.
+                    </span>
+                    <button
+                      type="button"
+                      className="sn-btn"
+                      disabled={busySync}
+                      onClick={() => void handleToggleLocalSync(true)}
+                    >
+                      Turn back on
+                    </button>
                   </div>
                 )}
 
@@ -2493,7 +2542,7 @@ export function SettingsScreen({
               {syncStatus?.hasPreRestoreSafetyBackup && (
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border border-[var(--border)] rounded-[var(--radius-sm)] px-3 py-2">
                   <span className="text-[0.75rem] text-[var(--muted)]">
-                    Local safety snapshot saved before last Replace all.
+                    Safety copy saved before your last Replace all or Clear all.
                   </span>
                   <ConfirmButton
                     label="Undo last replace"
@@ -2620,8 +2669,9 @@ export function SettingsScreen({
     if (clearDataConfirm.trim() !== "DELETE") return;
     try {
       setBusyClearData(true);
-      await api.clearAllLocalData();
+      await api.clearAllLocalData(clearThemesToo);
       setClearDataConfirm("");
+      setClearThemesToo(false);
       setLastImport(null);
       setPendingImport(null);
       setPendingCloudRestore(null);
@@ -2635,7 +2685,11 @@ export function SettingsScreen({
       ]);
       if (nextSync) setSyncStatus(nextSync);
       if (nextPolicy) setPolicyState(nextPolicy);
-      onNotify("Cleared all local study data.");
+      onNotify(
+        nextSync?.localPausedAfterClear
+          ? "Cleared all local study data. Folder backup is paused."
+          : "Cleared all local study data.",
+      );
     } catch (err) {
       onError(formatError(err));
     } finally {

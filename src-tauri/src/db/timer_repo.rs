@@ -152,6 +152,7 @@ pub fn checkpoint_to_recovered_state(
         title: record.title.clone(),
         roadmap_id: record.roadmap_id.clone(),
         topic_id: record.topic_id.clone(),
+        usual_durations: None,
     })
 }
 

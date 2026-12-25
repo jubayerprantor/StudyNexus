@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { expect, it, vi } from "vitest";
@@ -79,19 +79,39 @@ it("labels unfinished tasks from earlier days as overdue", () => {
   expect(screen.getByText("Read paper").closest("li")).not.toHaveTextContent("Overdue");
 });
 
-it("saves a changed length before the session starts", async () => {
+it("applies a changed length before the session starts", async () => {
   const calls: string[] = [];
   renderToday({
     displaySecs: 1500,
     settings: { focusDurationMins: 25, breakDurationMins: 5, timerIncrementMins: 5 } as never,
-    timer: { mode: "focus", phase: "idle", isRunning: false, title: "Graphs" } as never,
-    onUpdateDurations: async (focus, rest) => void calls.push(`save ${focus}/${rest}`),
+    timer: { mode: "focus", phase: "idle", isRunning: false, title: "Graphs", breakDurationSecs: 300 } as never,
+    onSetSessionDurations: async (focus, rest) => void calls.push(`save ${focus}/${rest}`),
     onStartTimer: () => calls.push("start"),
   });
   await userEvent.keyboard("{ArrowUp}");
   expect(screen.getByText("30:00")).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Start session" }));
   expect(calls).toEqual(["save 30/5", "start"]);
+});
+
+it("changes the number being typed with the arrow keys and the wheel", async () => {
+  const onSetSessionDurations = vi.fn(async () => {});
+  renderToday({
+    displaySecs: 2100, // 25 saved, plus 10 added for this session.
+    settings: { focusDurationMins: 25, breakDurationMins: 5, timerIncrementMins: 10 } as never,
+    timer: { mode: "focus", phase: "idle", isRunning: false, title: "Graphs", breakDurationSecs: 300 } as never,
+    onSetSessionDurations,
+  });
+  await userEvent.click(screen.getByText("35:00"));
+  const box = screen.getByLabelText("Timer duration in minutes");
+  expect(box).toHaveValue("35");
+  await userEvent.type(box, "{ArrowUp}{ArrowUp}{Shift>}{ArrowDown}{/Shift}");
+  expect(box).toHaveValue("54");
+  fireEvent.wheel(box, { deltaY: 100 });
+  expect(box).toHaveValue("44");
+  expect(onSetSessionDurations).not.toHaveBeenCalled();
+  await userEvent.type(box, "{Enter}");
+  expect(onSetSessionDurations.mock.calls).toEqual([[44, 5]]);
 });
 
 it("keeps every timer button in place and greys out the ones that do not apply", () => {

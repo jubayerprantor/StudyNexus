@@ -8,6 +8,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use crate::backup_sync::{self, BackupSyncStatus, GdriveSnapshotInfo, SyncExecutionResult};
 use crate::db::backup_repo::{self, BackupImportSummary, ImportMode, RestoreDiffPreview};
+use crate::db::settings_repo;
 use crate::desktop;
 use crate::state::AppState;
 
@@ -269,6 +270,7 @@ pub fn configure_local_sync<R: Runtime>(
     let app_data_dir = app.path().app_data_dir().map_err(err_internal)?;
     let mut cfg = backup_sync::load_sync_config(&app_data_dir);
     cfg.local_sync_enabled = enabled;
+    cfg.local_paused_after_clear = false;
     if let Some(d) = dir {
         let trimmed = d.trim();
         cfg.set_local_sync_dir((!trimmed.is_empty()).then(|| trimmed.to_string()));
@@ -525,8 +527,10 @@ pub fn undo_last_replace<R: Runtime>(
 pub fn clear_all_local_data<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
+    delete_themes: bool,
 ) -> Result<(), CommandError> {
     let app_data_dir = app.path().app_data_dir().map_err(err_internal)?;
+    let app_config_dir = app.path().app_config_dir().map_err(err_internal)?;
     let (themes, active) = themes_for_backup(&app);
     let db_arc = state.db_arc();
     // 1. Write a pre-wipe safety backup before deleting SQLite data.
@@ -541,19 +545,32 @@ pub fn clear_all_local_data<R: Runtime>(
         )
         .map_err(err_internal)?;
     }
+    backup_sync::pause_local_sync_for_clear(&app_data_dir).map_err(err_internal)?;
     // 2. Clear in-memory timer state cleanly without logging a session.
     let _ = state.timer.discard_to_idle(&db_arc);
     // 3. Wipe user tables in SQLite.
-    {
+    let settings = {
         let mut db = state.lock_db()?;
         backup_repo::clear_all_local_data(db.conn_mut(), Utc::now())?;
-    }
+        settings_repo::get_settings(db.conn())?
+    };
+    state.timer.sync_from_settings(&settings)?;
     unlink_deleted(&app, &state);
     // 4. Clear Google Drive credentials and sync metadata.
     backup_sync::clear_gdrive_auth_state(&app_data_dir);
     let _ = app.emit("timer:state", &state.timer.get_state(&db_arc)?);
     notify_data_changed(&app);
     let _ = app.emit("backup-sync:changed", ());
+    // 5. The data is gone by now, so a theme that cannot be deleted must not hide that.
+    if delete_themes {
+        let deleted = desktop::delete_all_custom_themes(&app_config_dir, &app_data_dir);
+        let _ = app.emit("themes:changed", ());
+        deleted.map_err(|err| {
+            err_internal(format!(
+                "Your data was cleared, but some themes could not be deleted: {err}"
+            ))
+        })?;
+    }
     Ok(())
 }
 

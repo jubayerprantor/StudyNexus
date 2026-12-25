@@ -114,6 +114,10 @@ pub struct TimerState {
     pub title: String,
     pub roadmap_id: Option<String>,
     pub topic_id: Option<String>,
+    /// The usual focus and break lengths while `config` holds different ones for this session
+    /// only. [`TimerState::reset`] puts them back.
+    #[serde(default)]
+    pub usual_durations: Option<(u64, u64)>,
 }
 
 impl TimerState {
@@ -131,6 +135,42 @@ impl TimerState {
             title: "Personal study session".to_string(),
             roadmap_id: None,
             topic_id: None,
+            usual_durations: None,
+        }
+    }
+
+    /// Changes the lengths for the next session only (no-op once a session has started).
+    pub fn set_session_durations(&mut self, focus_secs: u64, break_secs: u64) -> bool {
+        if self.phase != TimerPhase::Idle || self.config.mode == TimerMode::Continuous {
+            return false;
+        }
+        let usual = self.usual_durations.unwrap_or((
+            self.config.focus_duration_secs,
+            self.config.break_duration_secs,
+        ));
+        self.usual_durations = (usual != (focus_secs, break_secs)).then_some(usual);
+        self.config.focus_duration_secs = focus_secs;
+        self.config.break_duration_secs = break_secs;
+        self.phase_target_secs = focus_secs;
+        true
+    }
+
+    /// Applies new usual lengths. Lengths set for one session stay while it runs, or while it
+    /// waits to start if the usual ones are the same as before.
+    pub fn set_usual_durations(&mut self, focus_secs: u64, break_secs: u64) {
+        let idle = self.phase == TimerPhase::Idle;
+        if let Some(usual) = &mut self.usual_durations {
+            if !idle || *usual == (focus_secs, break_secs) {
+                *usual = (focus_secs, break_secs);
+                return;
+            }
+            self.usual_durations = None;
+        }
+        let focus_changed = self.config.focus_duration_secs != focus_secs;
+        self.config.focus_duration_secs = focus_secs;
+        self.config.break_duration_secs = break_secs;
+        if idle && focus_changed {
+            self.phase_target_secs = focus_secs;
         }
     }
 
@@ -224,6 +264,10 @@ impl TimerState {
 
     /// Resets the timer back to idle without logging a session.
     pub fn reset(&mut self) {
+        if let Some((focus_secs, break_secs)) = self.usual_durations.take() {
+            self.config.focus_duration_secs = focus_secs;
+            self.config.break_duration_secs = break_secs;
+        }
         self.phase = TimerPhase::Idle;
         self.is_running = false;
         self.phase_target_secs = self.config.focus_duration_secs;

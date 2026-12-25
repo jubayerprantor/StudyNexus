@@ -16,6 +16,7 @@ import {
 } from "../types";
 import type { PendingDeletes } from "../utils/delayedDelete";
 import {
+  clampFocusMinutes,
   formatClock,
   formatClockTime,
   formatError,
@@ -52,7 +53,7 @@ interface TodayScreenProps {
   onStopTimer: () => void;
   onResetTimer: () => void;
   onDiscardTimer: () => void;
-  onUpdateDurations?: (focusMins: number, breakMins: number) => Promise<void>;
+  onSetSessionDurations?: (focusMins: number, breakMins: number) => Promise<void>;
   showStreakProgress?: boolean;
   onAddTime: (minutes: number) => void;
   onSkipBreak: () => void;
@@ -94,7 +95,7 @@ export function TodayScreen({
   onStopTimer,
   onResetTimer,
   onDiscardTimer,
-  onUpdateDurations,
+  onSetSessionDurations,
   showStreakProgress = true,
   onAddTime,
   onSkipBreak,
@@ -143,21 +144,33 @@ export function TodayScreen({
   const [clockDraft, setClockDraft] = useState(() => String(settings?.focusDurationMins ?? 25));
   const clockCancelRef = useRef(false);
   const clockInputRef = useRef<HTMLInputElement | null>(null);
-  const clockButtonRef = useRef<HTMLButtonElement | null>(null);
+  const clockRef = useRef<HTMLDivElement | null>(null);
 
+  const breakMins = timer
+    ? Math.round(timer.breakDurationSecs / 60)
+    : (settings?.breakDurationMins ?? 5);
   const canEditClock = Boolean(
-    timer && timer.phase === "idle" && timer.mode !== "continuous" && onUpdateDurations,
+    timer && timer.phase === "idle" && timer.mode !== "continuous" && onSetSessionDurations,
   );
   const { pendingMins, flush: flushDuration } = useDurationStepper({
     enabled: canEditClock,
     minutes: Math.round(displaySecs / 60),
     stepMins: incrementMins,
-    targetRef: clockButtonRef,
-    onSave: async (mins) => onUpdateDurations?.(mins, settings?.breakDurationMins ?? 5),
+    targetRef: clockRef,
+    onSave: async (mins) => onSetSessionDurations?.(mins, breakMins),
     onError: (err) => onError(formatError(err)),
+    onStepDraft: editingClock
+      ? (delta) =>
+          setClockDraft((draft) =>
+            String(clampFocusMinutes((parseClockMinutes(draft) ?? shownMins) + delta)),
+          )
+      : undefined,
   });
-  const focusMins = pendingMins ?? settings?.focusDurationMins ?? 25;
   const shownSecs = canEditClock && pendingMins !== null ? pendingMins * 60 : displaySecs;
+  const shownMins = Math.round(shownSecs / 60);
+  /** The focus length of this session, which can differ from the one in Settings. */
+  const focusMins =
+    timer && timer.phase !== "idle" ? Math.round(timer.focusDurationSecs / 60) : shownMins;
 
   /** Runs a timer action after any length change that is still waiting to be saved. */
   const afterDurationSave = (action: () => void) => {
@@ -170,8 +183,8 @@ export function TodayScreen({
     });
   };
 
-  const saveDurations = (focus: number, rest: number) => {
-    void onUpdateDurations?.(focus, rest).catch((err) => onError(formatError(err)));
+  const setDurations = (focus: number, rest: number) => {
+    void onSetSessionDurations?.(focus, rest).catch((err) => onError(formatError(err)));
   };
 
   const commitInlineClock = () => {
@@ -181,10 +194,9 @@ export function TodayScreen({
       return;
     }
     setEditingClock(false);
-    const currentFocus = settings?.focusDurationMins ?? 25;
-    const parsed = parseClockMinutes(clockDraft) ?? currentFocus;
-    if (parsed !== currentFocus && onUpdateDurations) {
-      saveDurations(parsed, settings?.breakDurationMins ?? 5);
+    const parsed = parseClockMinutes(clockDraft) ?? shownMins;
+    if (parsed !== shownMins && onSetSessionDurations) {
+      setDurations(parsed, breakMins);
     }
   };
 
@@ -532,23 +544,22 @@ export function TodayScreen({
                 <>
                   <span className="inline-flex items-center gap-1">
                     <span>{focusMins}m focus ·</span>
-                    {timer.phase === "idle" && onUpdateDurations ? (
+                    {timer.phase === "idle" && onSetSessionDurations ? (
                       <button
                         type="button"
                         className="border-b border-dashed border-[var(--border-strong)] text-[var(--ink)] hover:text-[var(--accent)] hover:border-[var(--accent)] cursor-pointer transition-colors"
-                        data-tip="Click to change the break: 5, 10 or 15 minutes"
+                        data-tip="Click to change the break for this session: 5, 10 or 15 minutes"
                         onClick={() => {
-                          const cur = settings?.breakDurationMins ?? 5;
                           const cycle = [5, 10, 15];
-                          const idx = cycle.indexOf(cur);
+                          const idx = cycle.indexOf(breakMins);
                           const next = cycle[(idx + 1) % cycle.length];
-                          afterDurationSave(() => saveDurations(focusMins, next));
+                          afterDurationSave(() => setDurations(focusMins, next));
                         }}
                       >
-                        {settings?.breakDurationMins ?? 5}m break
+                        {breakMins}m break
                       </button>
                     ) : (
-                      <span>{settings?.breakDurationMins ?? 5}m break</span>
+                      <span>{breakMins}m break</span>
                     )}
                   </span>
                 </>
@@ -573,6 +584,7 @@ export function TodayScreen({
 
           <div className="sn-timer-row">
             <div
+              ref={clockRef}
               className="sn-timer-clock"
               style={{ "--clock-chars": editingClock ? 6.2 : formatClock(shownSecs).length } as CSSProperties}
             >
@@ -605,15 +617,14 @@ export function TodayScreen({
                   </div>
                 ) : (
                   <button
-                    ref={clockButtonRef}
                     type="button"
                     className="sn-timer-digits tabular text-left cursor-pointer hover:opacity-80 transition-opacity"
                     data-running="false"
-                    data-tip="Scroll or press ↑ ↓ to change, or click to type"
+                    data-tip="This session only: scroll, press ↑ ↓ or click to type"
                     onClick={() => {
                       void flushDuration();
                       clockCancelRef.current = false;
-                      setClockDraft(String(focusMins));
+                      setClockDraft(String(shownMins));
                       setEditingClock(true);
                       window.setTimeout(() => {
                         clockInputRef.current?.focus();

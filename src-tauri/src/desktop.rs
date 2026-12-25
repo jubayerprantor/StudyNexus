@@ -1146,6 +1146,20 @@ pub fn delete_custom_theme(
     Ok(stored)
 }
 
+/// Deletes every installed theme, going back to a built-in one if needed. Tries them all and
+/// returns the first error.
+pub fn delete_all_custom_themes(
+    app_config_dir: &std::path::Path,
+    app_data_dir: &std::path::Path,
+) -> Result<(), String> {
+    let mut first_error = Ok(());
+    for theme in list_installed_themes(app_config_dir) {
+        let deleted = delete_custom_theme(app_config_dir, app_data_dir, &theme.file_name);
+        first_error = first_error.and(deleted.map(|_| ()));
+    }
+    first_error
+}
+
 pub fn starter_theme_template_json() -> String {
     let mut colors = std::collections::BTreeMap::new();
     colors.insert("--topbar-bg".to_string(), "#060607".to_string());
