@@ -304,6 +304,8 @@ export interface CalendarSourceRecord {
   active: boolean;
   lastSyncedAt: string | null;
   eventCount: number;
+  /** Events that could not be read. Only an import or refresh reports them. */
+  skippedEvents: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -322,6 +324,8 @@ export interface TimetableIcsItem {
   startTime: string;
   endTime: string;
   date: string;
+  /** True on the second and later days of an event that spans several days. */
+  isContinuation: boolean;
 }
 
 export type TimetableDayEntry =

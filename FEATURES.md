@@ -88,7 +88,7 @@ StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full work
   - **Weekly repeat:** the same weekdays every week.
   - **By date:** a single date, or one that repeats every 2 weeks, every month, every 2 months, or a custom number of days, weeks, or months, with an optional end date. The form previews the next dates. A monthly routine on the 29th–31st uses the last day of shorter months.
   - A `Task` added by date stays on **Today** as `Overdue` until you tick it or its next date arrives. Other routines are only shown on their day.
-- **Feeds (.ics):** Subscribe to remote `.ics` calendar URLs or import local `.ics` files. StudyNexus expands `RRULE` recurrences locally in Rust (`studynexus-core`), lets you edit feed names/colors/URLs or toggle visibility anytime, and automatically refreshes active URL feeds ~15s after startup and every **60 minutes** (keeping cached events untouched offline).
+- **Feeds (.ics):** Subscribe to remote `.ics` calendar URLs or import local `.ics` files. StudyNexus expands `RRULE` recurrences locally in Rust (`studynexus-core`), shows moved or cancelled dates and multi-day events on the right days, understands Outlook time zone names, skips events it cannot read (and says how many), lets you edit feed names/colors/URLs or toggle visibility anytime, and automatically refreshes active URL feeds ~15s after startup and every **60 minutes** (keeping cached events untouched offline).
 
 ### Notifications & Reminders (**Settings → Focus**, **Streaks**, & **System**)
 - **Class & `.ics` event pre-reminders:** `Off | 5 min | 10 min | 15 min` (default `10 min` before start).

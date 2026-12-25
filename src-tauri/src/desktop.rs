@@ -1689,8 +1689,8 @@ pub fn evaluate_due_reminders(
                     if item.is_all_day {
                         continue;
                     }
-                    // Skip yesterday's overnight .ics events that overlap into today.
-                    if item.date != today_str {
+                    // Only the day an event starts gets a reminder, not the days it runs into.
+                    if item.is_continuation || item.date != today_str {
                         continue;
                     }
                     if let Ok(start_t) =

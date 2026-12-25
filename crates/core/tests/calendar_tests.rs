@@ -1,6 +1,6 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use studynexus_core::calendar::{
-    expand_ics_for_range, expand_ics_for_sun_sat_week, parse_ics, CalendarError,
+    expand_ics_for_range, expand_ics_for_sun_sat_week, parse_calendar, parse_ics, CalendarError,
 };
 use studynexus_core::streak::parse_timezone;
 
@@ -144,4 +144,159 @@ END:VCALENDAR
         expand_ics_for_range(ics_huge_duration, d, d, chrono_tz::UTC),
         Err(CalendarError::InvalidDateTime(_))
     ));
+}
+
+fn day(text: &str) -> NaiveDate {
+    text.parse().unwrap()
+}
+
+/// Expands `events` in Dhaka as `date start-end title`, checking that every ID is unique.
+fn dhaka(events: &str, from: &str, to: &str) -> Vec<String> {
+    let ics = format!("BEGIN:VCALENDAR\n{events}\nEND:VCALENDAR");
+    let tz = parse_timezone("Asia/Dhaka").unwrap();
+    let out = expand_ics_for_range(&ics, day(from), day(to), tz).unwrap();
+    let ids: std::collections::HashSet<_> = out.iter().map(|e| &e.id).collect();
+    assert_eq!(ids.len(), out.len(), "{out:?}");
+    out.iter()
+        .map(|e| {
+            format!(
+                "{} {}-{} {}",
+                &e.local_date[5..],
+                e.start_time,
+                e.end_time,
+                e.title
+            )
+        })
+        .collect()
+}
+
+fn event(lines: &str) -> String {
+    format!("BEGIN:VEVENT\n{lines}\nEND:VEVENT\n")
+}
+
+#[test]
+fn outlook_and_vendor_time_zones_convert() {
+    for (zone, expected) in [
+        ("India Standard Time", "12-07 10:30-11:30 A"),
+        ("\"Bangladesh Standard Time\"", "12-07 10:00-11:00 A"),
+        ("GMT Standard Time", "12-07 16:00-17:00 A"),
+        (
+            "/mozilla.org/20050126_1/Asia/Kolkata",
+            "12-07 10:30-11:30 A",
+        ),
+        ("\"tzone://Microsoft/Utc\"", "12-07 16:00-17:00 A"),
+    ] {
+        let ev = event(&format!(
+            "UID:a\nSUMMARY:A\nDTSTART;TZID={zone}:20261207T100000\nDTEND;TZID={zone}:20261207T110000"
+        ));
+        assert_eq!(dhaka(&ev, "2026-12-07", "2026-12-07"), [expected], "{zone}");
+    }
+}
+
+#[test]
+fn moved_and_cancelled_dates_replace_the_original() {
+    let series = event("UID:c\nSUMMARY:Class\nDTSTART;TZID=Asia/Dhaka:20261207T090000\nDTEND;TZID=Asia/Dhaka:20261207T100000\nRRULE:FREQ=DAILY;COUNT=5");
+    // The 8th moves to the 9th (written in UTC), the 10th is cancelled, and an older revision
+    // of the first change is ignored whatever its position.
+    let moved = event("UID:c\nSUMMARY:Moved\nSEQUENCE:2\nRECURRENCE-ID:20261208T030000Z\nDTSTART:20261209T080000Z\nDTEND:20261209T090000Z");
+    let stale = event("UID:c\nSUMMARY:Stale\nSEQUENCE:1\nRECURRENCE-ID:20261208T030000Z\nDTSTART:20261208T080000Z\nDTEND:20261208T090000Z");
+    let cancelled = event("UID:c\nSUMMARY:Class\nSTATUS:CANCELLED\nRECURRENCE-ID;TZID=Asia/Dhaka:20261210T090000\nDTSTART;TZID=Asia/Dhaka:20261210T090000");
+    let expected = [
+        "12-07 09:00-10:00 Class",
+        "12-09 09:00-10:00 Class",
+        "12-09 14:00-15:00 Moved",
+        "12-11 09:00-10:00 Class",
+    ];
+    let forward = format!("{series}{stale}{moved}{cancelled}");
+    let backward = format!("{cancelled}{moved}{stale}{series}");
+    assert_eq!(dhaka(&forward, "2026-12-06", "2026-12-12"), expected);
+    assert_eq!(dhaka(&backward, "2026-12-06", "2026-12-12"), expected);
+    // Looking only at the day it moved to still finds it.
+    assert_eq!(dhaka(&forward, "2026-12-08", "2026-12-08").len(), 0);
+    assert_eq!(dhaka(&forward, "2026-12-09", "2026-12-09").len(), 2);
+
+    // Cancelling the whole series also drops its changed dates.
+    let gone = series.replace("SUMMARY:Class", "SUMMARY:Class\nSTATUS:CANCELLED");
+    assert!(dhaka(&format!("{gone}{moved}"), "2026-12-06", "2026-12-12").is_empty());
+}
+
+#[test]
+fn whole_day_exclusions_and_all_day_changes_apply() {
+    let timed = event("UID:t\nSUMMARY:T\nDTSTART;TZID=Asia/Dhaka:20261207T090000\nDTEND;TZID=Asia/Dhaka:20261207T100000\nRRULE:FREQ=DAILY;COUNT=3\nEXDATE;VALUE=DATE:20261208");
+    assert_eq!(
+        dhaka(&timed, "2026-12-07", "2026-12-12"),
+        ["12-07 09:00-10:00 T", "12-09 09:00-10:00 T"]
+    );
+    let all_day = event("UID:d\nSUMMARY:D\nDTSTART;VALUE=DATE:20261207\nRRULE:FREQ=DAILY;COUNT=2")
+        + &event(
+            "UID:d\nSUMMARY:D2\nRECURRENCE-ID;VALUE=DATE:20261208\nDTSTART;VALUE=DATE:20261210",
+        );
+    assert_eq!(
+        dhaka(&all_day, "2026-12-07", "2026-12-12"),
+        ["12-07 00:00-23:59 D", "12-10 00:00-23:59 D2"]
+    );
+}
+
+#[test]
+fn events_over_several_days_appear_on_each_day() {
+    let trip = event("UID:trip\nSUMMARY:Trip\nDTSTART;TZID=Asia/Dhaka:20261207T220000\nDTEND;TZID=Asia/Dhaka:20261209T020000");
+    let all = [
+        "12-07 22:00-24:00 Trip",
+        "12-08 00:00-24:00 Trip",
+        "12-09 00:00-02:00 Trip",
+    ];
+    assert_eq!(dhaka(&trip, "2026-12-06", "2026-12-12"), all);
+    assert_eq!(dhaka(&trip, "2026-12-08", "2026-12-08"), all[1..2]);
+
+    let until_midnight = event("UID:m\nSUMMARY:M\nDTSTART;TZID=Asia/Dhaka:20261207T220000\nDTEND;TZID=Asia/Dhaka:20261208T000000");
+    assert_eq!(
+        dhaka(&until_midnight, "2026-12-06", "2026-12-12"),
+        ["12-07 22:00-24:00 M"]
+    );
+
+    // All-day ends are exclusive too.
+    let exams = event("UID:x\nSUMMARY:X\nDTSTART;VALUE=DATE:20261205\nDTEND;VALUE=DATE:20261208");
+    assert_eq!(
+        dhaka(&exams, "2026-12-06", "2026-12-12"),
+        ["12-06 00:00-23:59 X", "12-07 00:00-23:59 X"]
+    );
+
+    let ics = format!("BEGIN:VCALENDAR\n{trip}END:VCALENDAR");
+    let tz = parse_timezone("Asia/Dhaka").unwrap();
+    let days = expand_ics_for_range(&ics, day("2026-12-07"), day("2026-12-09"), tz).unwrap();
+    let continued: Vec<bool> = days.iter().map(|e| e.is_continuation).collect();
+    assert_eq!(continued, [false, true, true]);
+}
+
+#[test]
+fn one_bad_event_does_not_block_the_rest() {
+    let good = event("UID:g\nSUMMARY:Good\nDTSTART:20261207T030000Z\nDTEND:20261207T040000Z");
+    let bad_date = event("UID:b1\nSUMMARY:Bad\nDTSTART:soon");
+    let bad_rule =
+        event("UID:b2\nSUMMARY:Bad\nDTSTART:20261207T030000Z\nRRULE:FREQ=WEEKLY;BYDAY=é");
+    let ics = format!("BEGIN:VCALENDAR\n{bad_date}{good}{bad_rule}END:VCALENDAR");
+    let parsed = parse_calendar(&ics).unwrap();
+    assert_eq!((parsed.events.len(), parsed.skipped), (1, 2));
+
+    let only_bad = format!("BEGIN:VCALENDAR\n{bad_date}{bad_rule}END:VCALENDAR");
+    assert!(matches!(
+        parse_calendar(&only_bad),
+        Err(CalendarError::InvalidDateTime(_))
+    ));
+}
+
+#[test]
+fn fortnightly_weeks_follow_the_first_day_of_the_week() {
+    // Tuesday 1 Dec 2026, every 2 weeks on Tuesday and Sunday (RFC 5545 WKST).
+    let class = |wkst: &str| {
+        event(&format!("UID:w\nSUMMARY:W\nDTSTART;TZID=Asia/Dhaka:20261201T090000\nDTEND;TZID=Asia/Dhaka:20261201T100000\nRRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,SU{wkst}"))
+    };
+    let days = |wkst: &str| -> Vec<String> {
+        dhaka(&class(wkst), "2026-12-01", "2026-12-20")
+            .iter()
+            .map(|line| line[..5].to_string())
+            .collect()
+    };
+    assert_eq!(days(""), ["12-01", "12-06", "12-15", "12-20"]);
+    assert_eq!(days(";WKST=SU"), ["12-01", "12-13", "12-15"]);
 }

@@ -704,6 +704,9 @@ pub struct CalendarSourceRecord {
     pub active: bool,
     pub last_synced_at: Option<String>,
     pub event_count: i64,
+    /// Events that could not be read, reported only by the import or refresh that found them.
+    #[serde(default)]
+    pub skipped_events: usize,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -739,6 +742,9 @@ pub struct TimetableIcsItem {
     pub start_time: String,
     pub end_time: String,
     pub date: String,
+    /// True on the second and later days of an event that spans several days.
+    #[serde(default)]
+    pub is_continuation: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

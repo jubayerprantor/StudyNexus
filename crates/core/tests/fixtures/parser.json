@@ -53,6 +53,8 @@
             "title": "Missing Duration & Short Tokens",
             "objective": "Check defaults",
             "topics": [
+              "a",
+              "ab",
               "abc",
               "def"
             ],

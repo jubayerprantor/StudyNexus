@@ -509,9 +509,10 @@ pub fn spawn_ics_auto_refresh<R: Runtime>(
                                 Ok(rec) => {
                                     any_updated = true;
                                     tauri_plugin_log::log::info!(
-                                        "Auto-refreshed .ics feed {} ({} events)",
+                                        "Auto-refreshed .ics feed {} ({} events, {} skipped)",
                                         rec.id,
-                                        rec.event_count
+                                        rec.event_count,
+                                        rec.skipped_events
                                     );
                                 }
                                 Err(err) => {

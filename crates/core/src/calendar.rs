@@ -4,7 +4,7 @@
 //! boundaries and floating/recurring events used server-local time instead of
 //! the user's configured IANA timezone.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{
     DateTime, Datelike, Duration, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc,
@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::streak::parse_timezone;
+use crate::windows_zones::iana_name;
 
 const MAX_RRULE_ITERATIONS: usize = 20_000;
 
@@ -52,6 +53,18 @@ pub struct ParsedIcsEvent {
     pub rrule: Option<String>,
     pub exdates: Vec<IcsDateTime>,
     pub cancelled: bool,
+    /// Set on an entry that replaces one date of the repeating event with the same `uid`:
+    /// the start that date had originally.
+    pub recurrence_id: Option<IcsDateTime>,
+    /// Revision number, used when a file holds several versions of a replacement.
+    pub sequence: i64,
+}
+
+/// Events read from an `.ics` payload, with the number that could not be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedCalendar {
+    pub events: Vec<ParsedIcsEvent>,
+    pub skipped: usize,
 }
 
 /// Expanded event occurrence resolved into the user's configured IANA timezone.
@@ -70,6 +83,9 @@ pub struct ExpandedCalendarEvent {
     pub start_at: String,
     pub end_at: String,
     pub recurrence: Option<String>,
+    /// True on the second and later days of an event that spans several days.
+    #[serde(default)]
+    pub is_continuation: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,10 +105,18 @@ struct RRule {
     by_day: Vec<(Option<i32>, Weekday)>,
     by_month_day: Vec<i32>,
     by_month: Vec<u32>,
+    week_start: Weekday,
 }
 
-/// Parses raw `.ics` text into base `VEVENT` definitions.
+/// Parses raw `.ics` text into base `VEVENT` definitions, like [`parse_calendar`].
 pub fn parse_ics(raw: &str) -> Result<Vec<ParsedIcsEvent>, CalendarError> {
+    parse_calendar(raw).map(|calendar| calendar.events)
+}
+
+/// Parses raw `.ics` text, skipping and counting events that cannot be read.
+///
+/// Fails when the text is not a calendar, or when none of its events can be read.
+pub fn parse_calendar(raw: &str) -> Result<ParsedCalendar, CalendarError> {
     let lines = unfold_ics_lines(raw);
     if !lines.iter().any(|l| {
         l.eq_ignore_ascii_case("BEGIN:VCALENDAR") || l.eq_ignore_ascii_case("BEGIN:VEVENT")
@@ -101,6 +125,8 @@ pub fn parse_ics(raw: &str) -> Result<Vec<ParsedIcsEvent>, CalendarError> {
     }
 
     let mut events = Vec::new();
+    let mut skipped = 0;
+    let mut first_error = None;
     let mut current: Option<RawEventBuilder> = None;
     let mut nested_depth: usize = 0;
 
@@ -116,8 +142,13 @@ pub fn parse_ics(raw: &str) -> Result<Vec<ParsedIcsEvent>, CalendarError> {
         }
         if trimmed.eq_ignore_ascii_case("END:VEVENT") {
             if let Some(builder) = current.take() {
-                if let Some(ev) = builder.build(events.len())? {
-                    events.push(ev);
+                match builder.build(events.len()) {
+                    Ok(Some(ev)) => events.push(ev),
+                    Ok(None) => skipped += 1,
+                    Err(err) => {
+                        skipped += 1;
+                        first_error.get_or_insert(err);
+                    }
                 }
             }
             continue;
@@ -133,52 +164,110 @@ pub fn parse_ics(raw: &str) -> Result<Vec<ParsedIcsEvent>, CalendarError> {
                 continue;
             }
             if nested_depth == 0 {
-                builder.push_line(trimmed)?;
+                if let Err(err) = builder.push_line(trimmed) {
+                    builder.error.get_or_insert(err);
+                }
             }
         }
     }
 
-    Ok(events)
+    match first_error {
+        Some(err) if events.is_empty() => Err(err),
+        _ => Ok(ParsedCalendar { events, skipped }),
+    }
 }
 
-/// Expands all non-cancelled `.ics` events overlapping `[range_start, range_end]`
-/// resolved in `user_tz` (inclusive calendar dates in `user_tz`).
+/// Parses `raw` and expands it with [`expand_events_for_range`].
 pub fn expand_ics_for_range(
     raw: &str,
     range_start: NaiveDate,
     range_end: NaiveDate,
     user_tz: Tz,
 ) -> Result<Vec<ExpandedCalendarEvent>, CalendarError> {
-    if range_end < range_start {
-        return Ok(Vec::new());
-    }
-    let parsed = parse_ics(raw)?;
-    let window_start_utc = resolve_local_midnight_utc(range_start, user_tz);
-    let window_end_utc = resolve_local_midnight_utc(range_end + Duration::days(1), user_tz);
+    let events = parse_ics(raw)?;
+    Ok(expand_events_for_range(
+        &events,
+        range_start,
+        range_end,
+        user_tz,
+    ))
+}
 
-    let mut out = Vec::new();
-    for ev in parsed {
-        if ev.cancelled {
+/// Expands events into one entry per day they cover in `[range_start, range_end]`
+/// (inclusive calendar dates in `user_tz`), leaving out cancelled ones.
+pub fn expand_events_for_range(
+    events: &[ParsedIcsEvent],
+    range_start: NaiveDate,
+    range_end: NaiveDate,
+    user_tz: Tz,
+) -> Vec<ExpandedCalendarEvent> {
+    if range_end < range_start {
+        return Vec::new();
+    }
+    let mut window = Window {
+        first: range_start,
+        last: range_end,
+        tz: user_tz,
+        out: Vec::new(),
+    };
+
+    let is_series = |ev: &ParsedIcsEvent| ev.recurrence_id.is_none();
+    let live_series: HashSet<&str> = events
+        .iter()
+        .filter(|ev| is_series(ev) && !ev.cancelled)
+        .map(|ev| ev.uid.as_str())
+        .collect();
+    let cancelled_series: HashSet<&str> = events
+        .iter()
+        .filter(|ev| is_series(ev) && ev.cancelled && !live_series.contains(ev.uid.as_str()))
+        .map(|ev| ev.uid.as_str())
+        .collect();
+
+    // Changed dates by series. The latest revision of each one wins.
+    let mut changes: HashMap<&str, HashMap<DateTime<Utc>, &ParsedIcsEvent>> = HashMap::new();
+    for ev in events {
+        let Some(original) = &ev.recurrence_id else {
+            continue;
+        };
+        let latest = changes
+            .entry(ev.uid.as_str())
+            .or_default()
+            .entry(resolve_timed_to_utc(original, user_tz))
+            .or_insert(ev);
+        if ev.sequence >= latest.sequence {
+            *latest = ev;
+        }
+    }
+
+    for ev in events.iter().filter(|ev| is_series(ev) && !ev.cancelled) {
+        let changed = changes
+            .get(ev.uid.as_str())
+            .into_iter()
+            .flat_map(|by_date| by_date.values())
+            .filter_map(|change| change.recurrence_id.as_ref());
+        // An unreadable repeat rule is refused by `parse_calendar`, so nothing is dropped here.
+        let _ = expand_series(ev, changed, &mut window);
+    }
+    for (uid, by_date) in &changes {
+        if cancelled_series.contains(uid) {
             continue;
         }
-        expand_single_event(
-            &ev,
-            range_start,
-            range_end,
-            window_start_utc,
-            window_end_utc,
-            user_tz,
-            &mut out,
-        )?;
+        for (original, ev) in by_date.iter().filter(|(_, ev)| !ev.cancelled) {
+            let id = format!("{uid}-moved-{}", original.format("%Y%m%dT%H%M%S"));
+            let (start, length) = event_span(ev, user_tz);
+            window.push(ev, &id, start, length);
+        }
     }
 
+    let mut out = window.out;
     out.sort_by(|a, b| {
         a.local_date
             .cmp(&b.local_date)
             .then_with(|| a.start_at.cmp(&b.start_at))
             .then_with(|| a.title.cmp(&b.title))
+            .then_with(|| a.id.cmp(&b.id))
     });
-    Ok(out)
+    out
 }
 
 /// Convenience helper expanding the `Sun`–`Sat` (or `Today`-first 7-day) week containing `anchor_utc`
@@ -231,6 +320,9 @@ struct RawEventBuilder {
     rrule: Option<String>,
     exdates: Vec<IcsDateTime>,
     cancelled: bool,
+    recurrence_id: Option<IcsDateTime>,
+    sequence: i64,
+    error: Option<CalendarError>,
 }
 
 impl RawEventBuilder {
@@ -279,6 +371,10 @@ impl RawEventBuilder {
             "RRULE" => {
                 self.rrule = Some(value.trim().to_string());
             }
+            "RECURRENCE-ID" => {
+                self.recurrence_id = Some(parse_ics_datetime(value, &params)?);
+            }
+            "SEQUENCE" => self.sequence = value.trim().parse().unwrap_or(0),
             "EXDATE" => {
                 for item in value.split(',') {
                     if !item.trim().is_empty() {
@@ -292,9 +388,15 @@ impl RawEventBuilder {
     }
 
     fn build(self, index: usize) -> Result<Option<ParsedIcsEvent>, CalendarError> {
+        if let Some(err) = self.error {
+            return Err(err);
+        }
         let Some(start) = self.dtstart else {
             return Ok(None);
         };
+        if let Some(rule) = &self.rrule {
+            parse_rrule(rule)?;
+        }
         let is_all_day = matches!(start, IcsDateTime::AllDay(_));
         let title = self
             .summary
@@ -313,267 +415,187 @@ impl RawEventBuilder {
             rrule: self.rrule,
             exdates: self.exdates,
             cancelled: self.cancelled,
+            recurrence_id: self.recurrence_id,
+            sequence: self.sequence,
         }))
     }
 }
 
-fn expand_single_event(
-    ev: &ParsedIcsEvent,
-    range_start: NaiveDate,
-    range_end: NaiveDate,
-    window_start_utc: DateTime<Utc>,
-    window_end_utc: DateTime<Utc>,
-    user_tz: Tz,
-    out: &mut Vec<ExpandedCalendarEvent>,
-) -> Result<(), CalendarError> {
-    if ev.is_all_day {
-        return expand_all_day_event(ev, range_start, range_end, user_tz, out);
-    }
-
-    let start_utc = resolve_timed_to_utc(&ev.start, user_tz);
-    let end_utc = match &ev.end {
-        Some(e) => resolve_timed_to_utc(e, user_tz),
-        None => match ev.duration {
-            Some(dur) => start_utc + dur,
-            None => start_utc,
-        },
-    };
-    let duration = if end_utc >= start_utc {
-        end_utc - start_utc
-    } else {
-        Duration::zero()
-    };
-
-    let Some(ref rrule_raw) = ev.rrule else {
-        if timed_overlaps(start_utc, end_utc, window_start_utc, window_end_utc) {
-            out.push(format_timed_occurrence(ev, 0, start_utc, end_utc, user_tz));
-        }
-        return Ok(());
-    };
-
-    let rrule = parse_rrule(rrule_raw)?;
-    let exdate_instants: HashSet<DateTime<Utc>> = ev
-        .exdates
-        .iter()
-        .map(|ex| resolve_timed_to_utc(ex, user_tz))
-        .collect();
-    let until_utc = rrule
-        .until
-        .as_ref()
-        .map(|u| resolve_until_to_utc(u, user_tz));
-
-    let event_tz = match &ev.start {
-        IcsDateTime::Zoned { tz, .. } => *tz,
-        IcsDateTime::Utc(_) => chrono_tz::UTC,
-        IcsDateTime::Floating(_) | IcsDateTime::AllDay(_) => user_tz,
-    };
-    let anchor_local = match &ev.start {
-        IcsDateTime::Zoned { dt, .. } | IcsDateTime::Floating(dt) => *dt,
-        IcsDateTime::Utc(dt) => dt.naive_utc(),
-        IcsDateTime::AllDay(d) => d.and_hms_opt(0, 0, 0).expect("valid midnight"),
-    };
-
-    let mut occ_idx: usize = 0;
-
-    let max_date = {
-        let win_end_local =
-            window_end_utc.with_timezone(&event_tz).date_naive() + Duration::days(1);
-        match until_utc {
-            Some(u) => {
-                win_end_local.min(u.with_timezone(&event_tz).date_naive() + Duration::days(1))
-            }
-            None => win_end_local,
-        }
-    };
-
-    for (emitted_count, candidate_date) in
-        (0_u32..).zip(generate_rrule_dates(anchor_local.date(), &rrule, max_date))
-    {
-        let candidate_local = candidate_date.and_time(anchor_local.time());
-        let occ_start_utc = resolve_naive_in_tz(candidate_local, event_tz);
-
-        if let Some(until) = until_utc {
-            if occ_start_utc > until {
-                break;
-            }
-        }
-        if let Some(max_count) = rrule.count {
-            if emitted_count >= max_count {
-                break;
-            }
-        }
-
-        if occ_start_utc >= window_end_utc {
-            break;
-        }
-
-        if exdate_instants.contains(&occ_start_utc) {
-            continue;
-        }
-
-        let occ_end_utc = occ_start_utc + duration;
-        if timed_overlaps(occ_start_utc, occ_end_utc, window_start_utc, window_end_utc) {
-            out.push(format_timed_occurrence(
-                ev,
-                occ_idx,
-                occ_start_utc,
-                occ_end_utc,
-                user_tz,
-            ));
-            occ_idx += 1;
-        }
-    }
-
-    Ok(())
+/// When an event starts, before it is resolved to a day in the user's time zone.
+enum EventStart {
+    Day(NaiveDate),
+    At(DateTime<Utc>),
 }
 
-fn expand_all_day_event(
-    ev: &ParsedIcsEvent,
-    range_start: NaiveDate,
-    range_end: NaiveDate,
-    user_tz: Tz,
-    out: &mut Vec<ExpandedCalendarEvent>,
-) -> Result<(), CalendarError> {
-    let start_date = match ev.start {
-        IcsDateTime::AllDay(d) => d,
-        _ => resolve_timed_to_utc(&ev.start, user_tz)
-            .with_timezone(&user_tz)
-            .date_naive(),
-    };
-    let span_days = match &ev.end {
-        Some(IcsDateTime::AllDay(end_d)) => (*end_d - start_date).num_days().max(1),
-        Some(other) => {
-            let end_d = resolve_timed_to_utc(other, user_tz)
-                .with_timezone(&user_tz)
-                .date_naive();
-            (end_d - start_date).num_days().max(1)
-        }
-        None => ev.duration.map(|d| d.num_days().max(1)).unwrap_or(1),
-    };
+/// The visible days, and the entries found for them.
+struct Window {
+    first: NaiveDate,
+    last: NaiveDate,
+    tz: Tz,
+    out: Vec<ExpandedCalendarEvent>,
+}
 
-    let ex_dates: HashSet<NaiveDate> = ev
-        .exdates
-        .iter()
-        .map(|ex| match ex {
-            IcsDateTime::AllDay(d) => *d,
-            other => resolve_timed_to_utc(other, user_tz)
-                .with_timezone(&user_tz)
-                .date_naive(),
-        })
-        .collect();
-
-    let push_all_day =
-        |occ_start: NaiveDate, occ_idx: usize, out: &mut Vec<ExpandedCalendarEvent>| {
-            let occ_end_excl = occ_start + Duration::days(span_days);
-            if occ_start <= range_end && occ_end_excl > range_start {
-                let start_utc = resolve_local_midnight_utc(occ_start, user_tz);
-                let end_utc = resolve_local_midnight_utc(occ_end_excl, user_tz);
-                out.push(ExpandedCalendarEvent {
-                    id: if ev.rrule.is_some() {
-                        format!("{}-{occ_idx}", ev.uid)
-                    } else {
-                        ev.uid.clone()
-                    },
-                    uid: ev.uid.clone(),
-                    title: ev.title.clone(),
-                    description: ev.description.clone(),
-                    location: ev.location.clone(),
-                    is_all_day: true,
-                    local_date: occ_start.format("%Y-%m-%d").to_string(),
-                    start_time: "00:00".to_string(),
-                    end_time: "23:59".to_string(),
-                    start_at: start_utc.to_rfc3339(),
-                    end_at: end_utc.to_rfc3339(),
-                    recurrence: ev.rrule.clone(),
-                });
+impl Window {
+    /// Adds one entry for each visible day that the event covers. Its end is exclusive, so an
+    /// event that ends at midnight does not reach the next day.
+    fn push(&mut self, ev: &ParsedIcsEvent, id: &str, start: EventStart, length: Duration) {
+        let tz = self.tz;
+        let (start_utc, end_utc, first_day, last_day) = match start {
+            EventStart::Day(day) => {
+                let end = day + length;
+                (
+                    resolve_local_midnight_utc(day, tz),
+                    resolve_local_midnight_utc(end, tz),
+                    day,
+                    end - Duration::days(1),
+                )
+            }
+            EventStart::At(at) => {
+                let end = at + length;
+                let last_moment = if end > at {
+                    end - Duration::seconds(1)
+                } else {
+                    at
+                };
+                (
+                    at,
+                    end,
+                    at.with_timezone(&tz).date_naive(),
+                    last_moment.with_timezone(&tz).date_naive(),
+                )
             }
         };
+        let local_start = start_utc.with_timezone(&tz);
+        let local_end = end_utc.with_timezone(&tz);
 
-    let Some(ref rrule_raw) = ev.rrule else {
-        push_all_day(start_date, 0, out);
+        let mut day = first_day.max(self.first);
+        while day <= last_day.min(self.last) {
+            let day_index = (day - first_day).num_days();
+            let start_time = if ev.is_all_day || day_index > 0 {
+                "00:00".to_string()
+            } else {
+                local_start.format("%H:%M").to_string()
+            };
+            let end_time = if ev.is_all_day {
+                "23:59".to_string()
+            } else if local_end.date_naive() > day {
+                "24:00".to_string()
+            } else {
+                local_end.format("%H:%M").to_string()
+            };
+            self.out.push(ExpandedCalendarEvent {
+                id: if day_index > 0 {
+                    format!("{id}-day{}", day_index + 1)
+                } else {
+                    id.to_string()
+                },
+                uid: ev.uid.clone(),
+                title: ev.title.clone(),
+                description: ev.description.clone(),
+                location: ev.location.clone(),
+                is_all_day: ev.is_all_day,
+                local_date: day.format("%Y-%m-%d").to_string(),
+                start_time,
+                end_time,
+                start_at: start_utc.to_rfc3339(),
+                end_at: end_utc.to_rfc3339(),
+                recurrence: ev.rrule.clone(),
+                is_continuation: day_index > 0,
+            });
+            day += Duration::days(1);
+        }
+    }
+}
+
+/// The start and length of an event. All-day events last at least one day.
+fn event_span(ev: &ParsedIcsEvent, user_tz: Tz) -> (EventStart, Duration) {
+    if let IcsDateTime::AllDay(start) = ev.start {
+        let days = match &ev.end {
+            Some(IcsDateTime::AllDay(end)) => (*end - start).num_days(),
+            Some(other) => {
+                let end = resolve_timed_to_utc(other, user_tz).with_timezone(&user_tz);
+                (end.date_naive() - start).num_days()
+            }
+            None => ev.duration.map_or(1, |d| d.num_days()),
+        };
+        return (EventStart::Day(start), Duration::days(days.max(1)));
+    }
+    let start = resolve_timed_to_utc(&ev.start, user_tz);
+    let length = match &ev.end {
+        Some(end) => resolve_timed_to_utc(end, user_tz) - start,
+        None => ev.duration.unwrap_or_else(Duration::zero),
+    };
+    (EventStart::At(start), length.max(Duration::zero()))
+}
+
+/// Expands an event and its repeats, leaving out excluded dates and those in `changed`.
+fn expand_series<'a>(
+    ev: &'a ParsedIcsEvent,
+    changed: impl Iterator<Item = &'a IcsDateTime>,
+    window: &mut Window,
+) -> Result<(), CalendarError> {
+    let user_tz = window.tz;
+    let (first_start, length) = event_span(ev, user_tz);
+    let Some(rrule_raw) = &ev.rrule else {
+        window.push(ev, &ev.uid, first_start, length);
         return Ok(());
     };
-
     let rrule = parse_rrule(rrule_raw)?;
-    let until_date = rrule.until.as_ref().map(|u| match u {
-        IcsDateTime::AllDay(d) => *d,
-        other => resolve_timed_to_utc(other, user_tz)
-            .with_timezone(&user_tz)
-            .date_naive(),
-    });
 
-    let max_date = match until_date {
-        Some(u) => range_end.min(u),
-        None => range_end,
+    // Repeats keep the wall-clock time of the event's own zone.
+    let (event_tz, anchor) = match &ev.start {
+        IcsDateTime::Zoned { dt, tz } => (*tz, *dt),
+        IcsDateTime::Floating(dt) => (user_tz, *dt),
+        IcsDateTime::Utc(dt) => (chrono_tz::UTC, dt.naive_utc()),
+        IcsDateTime::AllDay(d) => (user_tz, d.and_time(NaiveTime::MIN)),
     };
 
-    let mut occ_idx: usize = 0;
-    for (emitted_count, candidate_date) in
-        (0_u32..).zip(generate_rrule_dates(start_date, &rrule, max_date))
-    {
-        if let Some(until) = until_date {
-            if candidate_date > until {
-                break;
+    let mut hidden_days = HashSet::new();
+    let mut hidden_times = HashSet::new();
+    for date in ev.exdates.iter().chain(changed) {
+        match date {
+            IcsDateTime::AllDay(d) => {
+                hidden_days.insert(*d);
+            }
+            IcsDateTime::Zoned { dt, .. } | IcsDateTime::Floating(dt) if ev.is_all_day => {
+                hidden_days.insert(dt.date());
+            }
+            IcsDateTime::Utc(dt) if ev.is_all_day => {
+                hidden_days.insert(dt.with_timezone(&user_tz).date_naive());
+            }
+            other => {
+                hidden_times.insert(resolve_timed_to_utc(other, event_tz));
             }
         }
-        if let Some(max_count) = rrule.count {
-            if emitted_count >= max_count {
-                break;
-            }
-        }
+    }
 
-        if candidate_date > range_end {
+    let until = rrule
+        .until
+        .as_ref()
+        .map(|until| resolve_until_to_utc(until, user_tz));
+    // One day of slack on each side covers any difference between the two zones.
+    let mut max_date = window.last + Duration::days(1);
+    if let Some(until) = until {
+        max_date = max_date.min(until.with_timezone(&event_tz).date_naive());
+    }
+
+    for date in generate_rrule_dates(anchor.date(), &rrule, max_date) {
+        let start_utc = resolve_naive_in_tz(date.and_time(anchor.time()), event_tz);
+        if until.is_some_and(|until| start_utc > until) {
             break;
         }
-        if ex_dates.contains(&candidate_date) {
+        if hidden_days.contains(&date) || hidden_times.contains(&start_utc) {
             continue;
         }
-        push_all_day(candidate_date, occ_idx, out);
-        occ_idx += 1;
+        let start = if ev.is_all_day {
+            EventStart::Day(date)
+        } else {
+            EventStart::At(start_utc)
+        };
+        let id = format!("{}-{}", ev.uid, date.format("%Y%m%d"));
+        window.push(ev, &id, start, length);
     }
     Ok(())
-}
-
-fn format_timed_occurrence(
-    ev: &ParsedIcsEvent,
-    occ_idx: usize,
-    start_utc: DateTime<Utc>,
-    end_utc: DateTime<Utc>,
-    user_tz: Tz,
-) -> ExpandedCalendarEvent {
-    let local_start = start_utc.with_timezone(&user_tz);
-    let local_end = end_utc.with_timezone(&user_tz);
-    ExpandedCalendarEvent {
-        id: if ev.rrule.is_some() {
-            format!("{}-{occ_idx}", ev.uid)
-        } else {
-            ev.uid.clone()
-        },
-        uid: ev.uid.clone(),
-        title: ev.title.clone(),
-        description: ev.description.clone(),
-        location: ev.location.clone(),
-        is_all_day: false,
-        local_date: local_start.format("%Y-%m-%d").to_string(),
-        start_time: local_start.format("%H:%M").to_string(),
-        end_time: local_end.format("%H:%M").to_string(),
-        start_at: start_utc.to_rfc3339(),
-        end_at: end_utc.to_rfc3339(),
-        recurrence: ev.rrule.clone(),
-    }
-}
-
-fn timed_overlaps(
-    start: DateTime<Utc>,
-    end: DateTime<Utc>,
-    window_start: DateTime<Utc>,
-    window_end: DateTime<Utc>,
-) -> bool {
-    if end == start {
-        start >= window_start && start < window_end
-    } else {
-        start < window_end && end > window_start
-    }
 }
 
 fn resolve_timed_to_utc(dt: &IcsDateTime, user_tz: Tz) -> DateTime<Utc> {
@@ -650,18 +672,21 @@ fn generate_rrule_dates(start: NaiveDate, rule: &RRule, max_date: NaiveDate) -> 
             } else {
                 rule.by_day.iter().take(14).map(|(_, wd)| *wd).collect()
             };
-            let start_sun_offset = i64::from(start.weekday().num_days_from_sunday());
-            let mut week_sun = match start.checked_sub_signed(Duration::days(start_sun_offset)) {
-                Some(d) => d,
-                None => return dates,
-            };
+            let days_into_week = (7 + start.weekday().num_days_from_monday()
+                - rule.week_start.num_days_from_monday())
+                % 7;
+            let mut week_start =
+                match start.checked_sub_signed(Duration::days(i64::from(days_into_week))) {
+                    Some(d) => d,
+                    None => return dates,
+                };
 
             for _ in 0..MAX_RRULE_ITERATIONS {
-                if week_sun > max_date || dates.len() >= MAX_RRULE_ITERATIONS {
+                if week_start > max_date || dates.len() >= MAX_RRULE_ITERATIONS {
                     break;
                 }
                 for offset in 0..7_i64 {
-                    let Some(d) = week_sun.checked_add_signed(Duration::days(offset)) else {
+                    let Some(d) = week_start.checked_add_signed(Duration::days(offset)) else {
                         return dates;
                     };
                     if d < start {
@@ -682,7 +707,7 @@ fn generate_rrule_dates(start: NaiveDate, rule: &RRule, max_date: NaiveDate) -> 
                         }
                     }
                 }
-                week_sun = match week_sun.checked_add_signed(Duration::weeks(step)) {
+                week_start = match week_start.checked_add_signed(Duration::weeks(step)) {
                     Some(next) => next,
                     None => break,
                 };
@@ -855,6 +880,8 @@ fn parse_rrule(raw: &str) -> Result<RRule, CalendarError> {
     let mut by_day = Vec::new();
     let mut by_month_day = Vec::new();
     let mut by_month = Vec::new();
+    // Weeks start on Monday unless the rule says otherwise (RFC 5545).
+    let mut week_start = Weekday::Mon;
 
     for part in raw.trim().split(';') {
         if part.is_empty() {
@@ -890,6 +917,7 @@ fn parse_rrule(raw: &str) -> Result<RRule, CalendarError> {
             "UNTIL" => {
                 until = Some(parse_ics_datetime(v, &[])?);
             }
+            "WKST" => week_start = parse_byday_token(v.trim())?.1,
             "BYDAY" => {
                 for tok in v.split(',') {
                     by_day.push(parse_byday_token(tok.trim())?);
@@ -926,16 +954,16 @@ fn parse_rrule(raw: &str) -> Result<RRule, CalendarError> {
         by_day,
         by_month_day,
         by_month,
+        week_start,
     })
 }
 
 fn parse_byday_token(tok: &str) -> Result<(Option<i32>, Weekday), CalendarError> {
-    if tok.len() < 2 {
-        return Err(CalendarError::InvalidRRule(tok.to_string()));
-    }
-    let split_idx = tok.len() - 2;
-    let prefix = &tok[..split_idx];
-    let wd_str = &tok[split_idx..];
+    let (prefix, wd_str) = tok
+        .len()
+        .checked_sub(2)
+        .and_then(|split_idx| tok.split_at_checked(split_idx))
+        .ok_or_else(|| CalendarError::InvalidRRule(tok.to_string()))?;
 
     let ordinal = if prefix.is_empty() {
         None
@@ -961,27 +989,29 @@ fn parse_byday_token(tok: &str) -> Result<(Option<i32>, Weekday), CalendarError>
 
 fn parse_ics_datetime(raw: &str, params: &[(&str, &str)]) -> Result<IcsDateTime, CalendarError> {
     let val = raw.trim();
+    let invalid = || CalendarError::InvalidDateTime(val.to_string());
     let is_date_param = params
         .iter()
         .any(|(k, v)| k.eq_ignore_ascii_case("VALUE") && v.eq_ignore_ascii_case("DATE"));
+    // Four-digit years only, so later date arithmetic cannot overflow.
+    if !val.bytes().take(8).all(|b| b.is_ascii_digit()) || val.len() < 8 {
+        return Err(invalid());
+    }
 
-    if is_date_param || (val.len() == 8 && val.bytes().all(|b| b.is_ascii_digit())) {
-        let d = NaiveDate::parse_from_str(val, "%Y%m%d")
-            .map_err(|_| CalendarError::InvalidDateTime(val.to_string()))?;
+    if is_date_param || val.len() == 8 {
+        let d = NaiveDate::parse_from_str(val, "%Y%m%d").map_err(|_| invalid())?;
         return Ok(IcsDateTime::AllDay(d));
     }
 
     if let Some(stripped) = val.strip_suffix('Z') {
-        let ndt = NaiveDateTime::parse_from_str(stripped, "%Y%m%dT%H%M%S")
-            .map_err(|_| CalendarError::InvalidDateTime(val.to_string()))?;
+        let ndt =
+            NaiveDateTime::parse_from_str(stripped, "%Y%m%dT%H%M%S").map_err(|_| invalid())?;
         return Ok(IcsDateTime::Utc(
             DateTime::<Utc>::from_naive_utc_and_offset(ndt, Utc),
         ));
     }
 
-    let ndt = NaiveDateTime::parse_from_str(val, "%Y%m%dT%H%M%S")
-        .or_else(|_| NaiveDate::parse_from_str(val, "%Y%m%d").map(|d| d.and_time(NaiveTime::MIN)))
-        .map_err(|_| CalendarError::InvalidDateTime(val.to_string()))?;
+    let ndt = NaiveDateTime::parse_from_str(val, "%Y%m%dT%H%M%S").map_err(|_| invalid())?;
 
     if let Some((_, tz_raw)) = params.iter().find(|(k, _)| k.eq_ignore_ascii_case("TZID")) {
         if let Some(tz) = resolve_tzid(tz_raw) {
@@ -992,18 +1022,24 @@ fn parse_ics_datetime(raw: &str, params: &[(&str, &str)]) -> Result<IcsDateTime,
     Ok(IcsDateTime::Floating(ndt))
 }
 
+/// Resolves an IANA name, a Windows name, or an IANA name behind a vendor prefix, such as
+/// `/mozilla.org/20050126_1/Asia/Dhaka`.
 fn resolve_tzid(raw: &str) -> Option<Tz> {
-    if let Ok(tz) = parse_timezone(raw) {
+    let name = raw.trim();
+    if let Ok(tz) = parse_timezone(name) {
         return Some(tz);
     }
-    match raw.trim() {
-        "UTC" | "Etc/UTC" | "GMT" => Some(chrono_tz::UTC),
-        "Eastern Standard Time" | "US/Eastern" => Some(chrono_tz::America::New_York),
-        "Central Standard Time" | "US/Central" => Some(chrono_tz::America::Chicago),
-        "Mountain Standard Time" | "US/Mountain" => Some(chrono_tz::America::Denver),
-        "Pacific Standard Time" | "US/Pacific" => Some(chrono_tz::America::Los_Angeles),
-        _ => None,
+    if let Some(iana) = iana_name(name) {
+        return iana.parse().ok();
     }
+    name.match_indices('/')
+        .map(|(i, _)| &name[i + 1..])
+        .find_map(|rest| {
+            if rest.eq_ignore_ascii_case("UTC") {
+                return Some(chrono_tz::UTC);
+            }
+            rest.parse().ok()
+        })
 }
 
 fn parse_ics_duration(raw: &str) -> Result<Duration, CalendarError> {

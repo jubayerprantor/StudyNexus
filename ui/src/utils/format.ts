@@ -27,7 +27,8 @@ export function formatClockTime(hhmm: string, timeFormat: "12h" | "24h"): string
   if (Number.isNaN(h) || Number.isNaN(m)) {
     return hhmm;
   }
-  const suffix = h >= 12 ? "PM" : "AM";
+  // An event that runs to midnight ends at 24:00.
+  const suffix = h % 24 >= 12 ? "PM" : "AM";
   const h12 = h % 12 === 0 ? 12 : h % 12;
   return `${h12}:${String(m).padStart(2, "0")} ${suffix}`;
 }

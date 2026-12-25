@@ -1475,7 +1475,7 @@ function CalendarSourcesPanel({
       setUrlName("");
       setIcalUrl("");
       await onUpdated();
-      onNotify(`Subscribed to "${created.name}" (${created.eventCount} events)`);
+      onNotify(`Subscribed to "${created.name}" (${describeEvents(created)})`);
     } catch (err) {
       onError(formatError(err));
     } finally {
@@ -1514,7 +1514,7 @@ function CalendarSourcesPanel({
         fileInputRef.current.value = "";
       }
       await onUpdated();
-      onNotify(`Imported "${created.name}" (${created.eventCount} events)`);
+      onNotify(`Imported "${created.name}" (${describeEvents(created)})`);
     } catch (err) {
       onError(formatError(err));
     } finally {
@@ -1527,7 +1527,7 @@ function CalendarSourcesPanel({
       setBusySourceId(source.id);
       const refreshed = await api.refreshIcsSource(source.id);
       await onUpdated();
-      onNotify(`Refreshed "${refreshed.name}" (${refreshed.eventCount} events)`);
+      onNotify(`Refreshed "${refreshed.name}" (${describeEvents(refreshed)})`);
     } catch (err) {
       onError(formatError(err));
     } finally {
@@ -1909,4 +1909,9 @@ function CalendarSourcesPanel({
       </div>
     </section>
   );
+}
+
+function describeEvents({ eventCount, skippedEvents }: CalendarSourceRecord): string {
+  const count = `${eventCount} event${eventCount === 1 ? "" : "s"}`;
+  return skippedEvents > 0 ? `${count}; ${skippedEvents} couldn't be read and were skipped` : count;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BackupImportSummary } from "../types";
-import { formatClock, formatImportSummary, parseClockMinutes, parseSmartTime } from "./format";
+import { formatClock, formatClockTime, formatImportSummary, parseClockMinutes, parseSmartTime } from "./format";
 
 const summary: BackupImportSummary = {
   format: "studynexus-desktop-1.0",
@@ -20,6 +20,14 @@ describe("formatClock", () => {
   it("adds hours only when needed", () => {
     expect(formatClock(1500)).toBe("25:00");
     expect(formatClock(5400)).toBe("01:30:00");
+  });
+});
+
+describe("formatClockTime", () => {
+  it("shows an event that runs to midnight", () => {
+    expect(formatClockTime("24:00", "12h")).toBe("12:00 AM");
+    expect(formatClockTime("24:00", "24h")).toBe("24:00");
+    expect(formatClockTime("12:30", "12h")).toBe("12:30 PM");
   });
 });
 

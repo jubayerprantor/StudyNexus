@@ -3,13 +3,14 @@
 //! Intentionally imports zero Tauri types so all persistence and calendar
 //! expansion logic is directly testable against an in-memory SQLite database.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
 use rusqlite::{params, Connection, OptionalExtension};
 use studynexus_core::calendar::{
-    base_event_utc_bounds, expand_ics_for_range, parse_ics, ParsedIcsEvent,
+    base_event_utc_bounds, expand_events_for_range, parse_calendar, ParsedIcsEvent,
 };
 use studynexus_core::repeat::RepeatRule;
 use studynexus_core::streak::{local_date_in_tz, parse_timezone};
@@ -521,7 +522,7 @@ pub fn save_ics_source(
 
     let settings = get_settings(conn)?;
     let tz = parse_timezone(&settings.timezone)?;
-    let parsed = validate_and_parse_ics(raw_ics, now_utc, tz)?;
+    let parsed = parse_calendar(raw_ics)?;
 
     let normalized_color = match color {
         Some(c) if !c.trim().is_empty() => normalize_curated_color(c)?,
@@ -545,10 +546,13 @@ pub fn save_ics_source(
             now
         ],
     )?;
-    insert_calendar_events_for_source(&tx, &id, &parsed, tz, &now)?;
+    insert_calendar_events_for_source(&tx, &id, &parsed.events, tz, &now)?;
     tx.commit()?;
 
-    get_calendar_source_by_id(conn, &id)
+    Ok(CalendarSourceRecord {
+        skipped_events: parsed.skipped,
+        ..get_calendar_source_by_id(conn, &id)?
+    })
 }
 
 /// Replaces cached `raw_ics` and synced base `calendar_event` rows for an existing source.
@@ -561,7 +565,7 @@ pub fn update_ics_source_raw(
     let existing = get_calendar_source_by_id(conn, source_id)?;
     let settings = get_settings(conn)?;
     let tz = parse_timezone(&settings.timezone)?;
-    let parsed = validate_and_parse_ics(raw_ics, now_utc, tz)?;
+    let parsed = parse_calendar(raw_ics)?;
     let now = now_utc.to_rfc3339();
 
     let tx = conn.unchecked_transaction()?;
@@ -575,10 +579,13 @@ pub fn update_ics_source_raw(
         "DELETE FROM calendar_event WHERE calendar_source_id = ?1",
         params![existing.id],
     )?;
-    insert_calendar_events_for_source(&tx, &existing.id, &parsed, tz, &now)?;
+    insert_calendar_events_for_source(&tx, &existing.id, &parsed.events, tz, &now)?;
     tx.commit()?;
 
-    get_calendar_source_by_id(conn, source_id)
+    Ok(CalendarSourceRecord {
+        skipped_events: parsed.skipped,
+        ..get_calendar_source_by_id(conn, source_id)?
+    })
 }
 
 /// Returns the configured subscription URL for a `url` calendar source.
@@ -693,6 +700,37 @@ pub fn delete_calendar_source(conn: &Connection, source_id: &str) -> Result<(), 
     Ok(())
 }
 
+type ParsedFeeds = HashMap<String, Arc<Vec<ParsedIcsEvent>>>;
+
+/// Parses each feed, reusing the result while its text is unchanged. Reminders and Today ask
+/// for the same feeds every few seconds. A feed that cannot be read gives no events.
+fn parsed_feeds(raw_feeds: Vec<String>) -> Vec<Arc<Vec<ParsedIcsEvent>>> {
+    static CACHE: Mutex<Option<ParsedFeeds>> = Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut previous = cache.take().unwrap_or_default();
+    let mut current = ParsedFeeds::new();
+    let mut parsed = Vec::with_capacity(raw_feeds.len());
+    for raw in raw_feeds {
+        let events = current
+            .get(&raw)
+            .cloned()
+            .or_else(|| previous.remove(&raw))
+            .unwrap_or_else(|| {
+                Arc::new(parse_calendar(&raw).map_or_else(
+                    |err| {
+                        tauri_plugin_log::log::warn!("Skipped an unreadable .ics feed: {err}");
+                        Vec::new()
+                    },
+                    |calendar| calendar.events,
+                ))
+            });
+        parsed.push(Arc::clone(&events));
+        current.insert(raw, events);
+    }
+    *cache = Some(current);
+    parsed
+}
+
 /// Expands active `.ics` calendar sources across `[start_date, end_date]` in `tz`,
 /// grouped by `YYYY-MM-DD` local date.
 pub(crate) fn expand_active_ics_for_range(
@@ -710,18 +748,22 @@ pub(crate) fn expand_active_ics_for_range(
     let active_sources = active_ics_stmt
         .query_map([], |row| {
             Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
+                (
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ),
                 row.get::<_, String>(3)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut ics_by_date: BTreeMap<String, Vec<TimetableIcsItem>> = BTreeMap::new();
-    for (source_id, source_name, color, raw_ics) in active_sources {
-        let expanded = expand_ics_for_range(&raw_ics, start_date, end_date, tz)?;
-        for ev in expanded {
+    let (sources, raw_feeds): (Vec<_>, Vec<_>) = active_sources.into_iter().unzip();
+    for ((source_id, source_name, color), events) in
+        sources.into_iter().zip(parsed_feeds(raw_feeds))
+    {
+        for ev in expand_events_for_range(&events, start_date, end_date, tz) {
             let date = ev.local_date.clone();
             ics_by_date
                 .entry(date.clone())
@@ -739,6 +781,7 @@ pub(crate) fn expand_active_ics_for_range(
                     start_time: ev.start_time,
                     end_time: ev.end_time,
                     date,
+                    is_continuation: ev.is_continuation,
                 });
         }
     }
@@ -891,17 +934,6 @@ fn entry_sort_key(entry: &TimetableDayEntry) -> (String, u8, String) {
     }
 }
 
-fn validate_and_parse_ics(
-    raw_ics: &str,
-    now_utc: DateTime<Utc>,
-    tz: Tz,
-) -> Result<Vec<ParsedIcsEvent>, DbError> {
-    let parsed = parse_ics(raw_ics)?;
-    let today = now_utc.with_timezone(&tz).date_naive();
-    expand_ics_for_range(raw_ics, today, today, tz)?;
-    Ok(parsed)
-}
-
 pub(crate) fn insert_calendar_events_for_source(
     tx: &Connection,
     source_id: &str,
@@ -995,6 +1027,7 @@ fn map_calendar_source_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Calendar
         active: super::from_sqlite_bool(row.get::<_, i64>(5)?),
         last_synced_at: row.get(6)?,
         event_count: row.get(7)?,
+        skipped_events: 0,
         created_at: row.get(8)?,
         updated_at: row.get(9)?,
     })

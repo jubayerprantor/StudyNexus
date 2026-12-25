@@ -9,6 +9,7 @@ use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension, ToSql};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use studynexus_core::parser::{escape_table_cell, escape_topic_cell};
 use studynexus_core::streak::{local_date_in_tz, parse_timezone};
 
 use crate::desktop::BackupCustomTheme;
@@ -398,7 +399,7 @@ pub fn import_backup_json_guarded(
 }
 
 /// Exports a single roadmap's milestones and topics as a Markdown table compatible
-/// with `parse_roadmap_markdown`.
+/// with `parse_markdown_table`.
 pub fn export_roadmap_markdown(conn: &Connection, roadmap_id: &str) -> Result<String, DbError> {
     let detail = get_roadmap(conn, roadmap_id)?;
     let mut out = format!("# {}\n\n", detail.roadmap.name);
@@ -419,7 +420,7 @@ pub fn export_roadmap_markdown(conn: &Connection, roadmap_id: &str) -> Result<St
                 .iter()
                 .map(|t| {
                     let prefix = if t.done { "[x]" } else { "[ ]" };
-                    format!("{prefix} {}", escape_md_cell(&t.title))
+                    format!("{prefix} {}", escape_topic_cell(&t.title))
                 })
                 .collect::<Vec<_>>()
                 .join("; ")
@@ -427,18 +428,14 @@ pub fn export_roadmap_markdown(conn: &Connection, roadmap_id: &str) -> Result<St
         out.push_str(&format!(
             "| {} | {} | {} | {} | {} |\n",
             ms.day_number,
-            escape_md_cell(&ms.title),
-            escape_md_cell(ms.objective.as_deref().unwrap_or("")),
+            escape_table_cell(&ms.title),
+            escape_table_cell(ms.objective.as_deref().unwrap_or("")),
             topics_cell,
             ms.duration_days,
         ));
     }
 
     Ok(out)
-}
-
-fn escape_md_cell(raw: &str) -> String {
-    raw.replace('|', "\\|").replace(['\r', '\n'], " ")
 }
 
 fn wipe_user_tables(tx: &Connection) -> Result<(), DbError> {
