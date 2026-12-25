@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type {
   AnalyticsOverview,
@@ -6,7 +6,9 @@ import type {
   SessionRecord,
   TodayOverview,
 } from "../types";
-import { formatDuration, formatError } from "../utils/format";
+import { formatDuration, formatError, formatHours } from "../utils/format";
+import { formatDay } from "../utils/repeat";
+import { listAllSessions } from "../utils/sessions";
 
 interface AnalyticsScreenProps {
   overview: TodayOverview | null;
@@ -60,31 +62,22 @@ export function AnalyticsScreen({
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [loading, setLoading] = useState(true);
 
+  const loadSeqRef = useRef(0);
   const loadAnalytics = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     try {
       setLoading(true);
-      const fetchAllSessions = async (): Promise<SessionRecord[]> => {
-        const all: SessionRecord[] = [];
-        for (let page = 0; page < 20; page++) {
-          const batch = await api.listSessions({
-            limit: 2000,
-            offset: page * 2000,
-          });
-          all.push(...batch);
-          if (batch.length < 2000) break;
-        }
-        return all;
-      };
       const [nextOverview, nextSessions] = await Promise.all([
         api.getAnalyticsOverview(),
-        fetchAllSessions(),
+        listAllSessions(),
       ]);
+      if (seq !== loadSeqRef.current) return;
       setData(nextOverview);
       setSessions(nextSessions);
     } catch (err) {
-      onError(formatError(err));
+      if (seq === loadSeqRef.current) onError(formatError(err));
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
   }, [onError]);
 
@@ -138,7 +131,10 @@ export function AnalyticsScreen({
     for (const [mKey, mins] of minutesByMonth.entries()) {
       if (mins > bestMonthMins) {
         bestMonthMins = mins;
-        bestMonthLabel = mKey;
+        bestMonthLabel = new Date(`${mKey}-01T00:00:00`).toLocaleDateString("en-GB", {
+          month: "short",
+          year: "numeric",
+        });
       }
     }
 
@@ -275,7 +271,7 @@ export function AnalyticsScreen({
         </div>
         {stats && (
           <div className="font-mono text-[11.5px] text-[var(--muted)] tabular-nums">
-            {(stats.totalMinutes / 60).toFixed(1)}h lifetime · {stats.displayStreak}d streak (best{" "}
+            {formatHours(stats.totalMinutes)} lifetime · {stats.displayStreak}d streak (best{" "}
             {stats.longestStreak}d) · {stats.consistency30dPct}% 30d consistency
           </div>
         )}
@@ -375,8 +371,8 @@ export function AnalyticsScreen({
                   >
                     {derived.rangeDays.map((day) => {
                       const label = day.isFuture
-                        ? `${day.date}: upcoming`
-                        : `${day.date}: ${day.minutes}m (${day.sessionCount} sessions)`;
+                        ? `${formatDay(day.date)}: upcoming`
+                        : `${formatDay(day.date)}: ${formatDuration(day.minutes)} (${day.sessionCount} session${day.sessionCount === 1 ? "" : "s"})`;
                       return (
                         <div
                           key={day.date}
@@ -402,7 +398,7 @@ export function AnalyticsScreen({
                   <div>
                     <div className="sn-section-label">Best month</div>
                     <div className="mt-1 font-mono text-base font-semibold tabular-nums">
-                      {derived.bestMonthLabel} ({(derived.bestMonthMins / 60).toFixed(1)}h)
+                      {derived.bestMonthLabel} ({formatHours(derived.bestMonthMins)})
                     </div>
                   </div>
                   <div>
@@ -435,7 +431,7 @@ export function AnalyticsScreen({
                       <div className="flex justify-between text-xs mb-1">
                         <span className="text-[var(--muted)]">Yearly</span>
                         <span className="font-mono tabular-nums">
-                          {(stats.yearMinutes / 60).toFixed(1)}h / {stats.yearlyGoalHours}h (
+                          {formatHours(stats.yearMinutes)} / {stats.yearlyGoalHours}h (
                           {yearlyGoalPct}%)
                         </span>
                       </div>
@@ -450,18 +446,18 @@ export function AnalyticsScreen({
                   <div className="sn-section-label">Comparative analysis</div>
                   <div>
                     <div className="font-mono text-2xl font-semibold tabular-nums">
-                      {(derived.thisMonthMins / 60).toFixed(1)}h
+                      {formatHours(derived.thisMonthMins)}
                     </div>
                     <div className="text-xs text-[var(--muted)] mt-1 font-mono tabular-nums">
                       {derived.monthDeltaPct === null
                         ? "No data last month"
-                        : `vs. ${(derived.lastMonthMins / 60).toFixed(1)}h last month (${
+                        : `vs. ${formatHours(derived.lastMonthMins)} last month (${
                             derived.monthDeltaPct >= 0 ? "+" : ""
                           }${derived.monthDeltaPct}%)`}
                     </div>
                   </div>
                   <div className="text-[11.5px] text-[var(--muted)]">
-                    Weekly total: {((overview?.weekTotalMinutes ?? 0) / 60).toFixed(1)}h
+                    Weekly total: {formatHours(overview?.weekTotalMinutes ?? 0)}
                   </div>
                 </div>
 
@@ -573,7 +569,7 @@ export function AnalyticsScreen({
                         </div>
                         <span className="font-mono text-[11px] text-[var(--muted)]">{label}</span>
                         <span className="font-mono text-[10.5px] tabular-nums">
-                          {(mins / 60).toFixed(1)}h
+                          {formatHours(mins)}
                         </span>
                       </div>
                     );
@@ -638,13 +634,13 @@ export function AnalyticsScreen({
                   <div>
                     <div className="text-[11px] text-[var(--muted)]">Planned weekly</div>
                     <div className="font-mono text-xl font-semibold tabular-nums mt-0.5">
-                      {(plannedWeekMins / 60).toFixed(1)}h
+                      {formatHours(plannedWeekMins)}
                     </div>
                   </div>
                   <div>
                     <div className="text-[11px] text-[var(--muted)]">Actual this week</div>
                     <div className="font-mono text-xl font-semibold tabular-nums mt-0.5">
-                      {(actualWeekMins / 60).toFixed(1)}h
+                      {formatHours(actualWeekMins)}
                     </div>
                   </div>
                 </div>
@@ -727,7 +723,7 @@ export function AnalyticsScreen({
                                   </div>
                                 </td>
                                 <td className="font-mono text-xs tabular-nums">
-                                  {(row.totalMinutes / 60).toFixed(1)}h
+                                  {formatHours(row.totalMinutes)}
                                 </td>
                                 <td className="font-mono text-xs tabular-nums">
                                   {row.totalTopics > 0
@@ -753,7 +749,7 @@ export function AnalyticsScreen({
                 </div>
                 {personalRow && personalRow.sessionCount > 0 && (
                   <p className="font-mono text-[11.5px] text-[var(--muted)] tabular-nums px-1">
-                    Personal / Unlinked: {(personalRow.totalMinutes / 60).toFixed(1)}h across{" "}
+                    Personal / Unlinked: {formatHours(personalRow.totalMinutes)} across{" "}
                     {personalRow.sessionCount} session{personalRow.sessionCount === 1 ? "" : "s"}
                   </p>
                 )}

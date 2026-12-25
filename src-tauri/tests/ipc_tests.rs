@@ -295,3 +295,90 @@ fn deleting_the_linked_topic_or_roadmap_updates_the_running_timer() {
     assert_eq!(state["roadmapId"], Value::Null);
     assert_eq!(state["isRunning"], json!(true));
 }
+
+#[test]
+fn every_change_tells_the_other_window() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tauri::Listener;
+
+    let (app, webview) = setup_test_webview();
+    let events = std::sync::Arc::new(AtomicUsize::new(0));
+    let counter = events.clone();
+    app.listen_any("data:changed", move |_| {
+        counter.fetch_add(1, Ordering::SeqCst);
+    });
+    let change = |cmd: &str, args: Value| {
+        let before = events.load(Ordering::SeqCst);
+        let out = invoke_ipc(&webview, cmd, args).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+        assert_eq!(events.load(Ordering::SeqCst), before + 1, "{cmd}");
+        out
+    };
+    let id_of = |v: &Value| v["id"].as_str().unwrap().to_string();
+
+    let rm = change("create_roadmap", json!({ "input": { "name": "Calculus" } }));
+    let rm_id = id_of(&rm["roadmap"]);
+    change(
+        "update_roadmap",
+        json!({ "roadmapId": rm_id, "input": { "name": "Calculus I" } }),
+    );
+    let ms = change(
+        "add_milestone",
+        json!({ "roadmapId": rm_id, "input": { "title": "Limits", "topics": [] } }),
+    );
+    let ms_id = id_of(&ms);
+    change(
+        "reorder_milestones",
+        json!({ "roadmapId": rm_id, "orderedIds": [ms_id] }),
+    );
+    let topic_id = id_of(&change(
+        "add_topic",
+        json!({ "milestoneId": ms_id, "title": "Epsilon" }),
+    ));
+    change(
+        "update_topic_title",
+        json!({ "topicId": topic_id, "title": "Delta" }),
+    );
+    change(
+        "reorder_topics",
+        json!({ "milestoneId": ms_id, "orderedIds": [topic_id] }),
+    );
+    change("delete_topic", json!({ "topicId": topic_id }));
+    change("delete_milestone", json!({ "milestoneId": ms_id }));
+    change("archive_roadmap", json!({ "roadmapId": rm_id }));
+    change("restore_roadmap", json!({ "roadmapId": rm_id }));
+    change("delete_roadmap_permanently", json!({ "roadmapId": rm_id }));
+
+    let session_id = id_of(&change(
+        "log_session",
+        json!({ "input": { "title": "Reading", "durationMinutes": 20 } }),
+    ));
+    change(
+        "update_session",
+        json!({ "sessionId": session_id, "input": { "title": "Notes" } }),
+    );
+    change("delete_session", json!({ "sessionId": session_id }));
+
+    let routine = change(
+        "create_schedule",
+        json!({ "input": { "title": "Lecture", "kind": "class", "daysOfWeek": [1], "startTime": "09:00", "endTime": "10:00" } }),
+    );
+    change(
+        "set_schedule_skipped",
+        json!({ "scheduleId": id_of(&routine[0]), "date": "2026-12-07", "skipped": true }),
+    );
+    change(
+        "delete_schedule",
+        json!({ "scheduleId": id_of(&routine[0]) }),
+    );
+
+    let ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:1\r\nDTSTART:20261207T090000Z\r\nDTEND:20261207T100000Z\r\nSUMMARY:Lab\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let source_id = id_of(&change(
+        "add_ics_file_source",
+        json!({ "input": { "name": "Uni", "rawIcs": ics } }),
+    ));
+    change(
+        "toggle_calendar_source",
+        json!({ "sourceId": source_id, "active": false }),
+    );
+    change("delete_calendar_source", json!({ "sourceId": source_id }));
+}

@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { api } from "../api";
+import { ConfirmButton } from "../components/ConfirmButton";
 import type { RoadmapSummary, SessionRecord, TimerMode } from "../types";
 import type { PendingDeletes } from "../utils/delayedDelete";
 import { formatDuration, formatError } from "../utils/format";
+import { formatDay } from "../utils/repeat";
+import { listAllSessions, PERSONAL_LABEL, TIMER_MODES } from "../utils/sessions";
 
 interface LogsScreenProps {
   pendingDeletes: PendingDeletes;
@@ -24,25 +27,6 @@ function csvCell(value: string): string {
 
 /** Rows drawn at first, and added by each "Load more". */
 const ROWS_PER_STEP = 200;
-/** The most rows the backend returns for one request. */
-const MAX_ROWS_PER_REQUEST = 2000;
-
-async function listAllSessions(filter: {
-  roadmapId: string | null;
-  fromDate: string | null;
-  toDate: string | null;
-}): Promise<SessionRecord[]> {
-  const all: SessionRecord[] = [];
-  for (;;) {
-    const page = await api.listSessions({
-      ...filter,
-      limit: MAX_ROWS_PER_REQUEST,
-      offset: all.length,
-    });
-    all.push(...page);
-    if (page.length < MAX_ROWS_PER_REQUEST) return all;
-  }
-}
 
 export function LogsScreen({
   pendingDeletes,
@@ -90,7 +74,6 @@ export function LogsScreen({
   // Bulk select
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
-  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
 
   const { hiddenKeys, scheduleDelete } = pendingDeletes;
 
@@ -120,7 +103,6 @@ export function LogsScreen({
   // Start over when the filters change, so rows that are no longer shown cannot be deleted.
   useEffect(() => {
     setSelectedIds(new Set());
-    setConfirmBulkDelete(false);
     setVisibleCount(ROWS_PER_STEP);
   }, [fromDate, logTab, roadmapFilter, searchQuery, toDate]);
 
@@ -245,7 +227,6 @@ export function LogsScreen({
       const count = await api.bulkDeleteSessions(ids);
       setSelectedIds(new Set());
       setSelectMode(false);
-      setConfirmBulkDelete(false);
       await Promise.all([loadLogs(), onDataChanged()]);
       onNotify(`Deleted ${count} session${count === 1 ? "" : "s"}.`);
     } catch (err) {
@@ -260,7 +241,7 @@ export function LogsScreen({
       if (format === "csv") {
         const header = "Date,Roadmap,Session,Mode,Duration (min),Interruptions,Notes";
         const rows = filteredSessions.map((s) => {
-          const rmName = s.roadmapId ? (roadmapById.get(s.roadmapId)?.name ?? "Roadmap") : "Personal study (unlinked)";
+          const rmName = s.roadmapId ? (roadmapById.get(s.roadmapId)?.name ?? "Roadmap") : PERSONAL_LABEL;
           return [
             csvCell(s.localDate),
             csvCell(rmName),
@@ -282,7 +263,7 @@ export function LogsScreen({
           "| :--- | :--- | :--- | :--- | ---: | :--- |",
         ];
         for (const s of filteredSessions) {
-          const rmName = s.roadmapId ? (roadmapById.get(s.roadmapId)?.name ?? "Roadmap") : "Personal study (unlinked)";
+          const rmName = s.roadmapId ? (roadmapById.get(s.roadmapId)?.name ?? "Roadmap") : PERSONAL_LABEL;
           const safeTitle = s.title.replace(/\|/g, "\\|");
           const safeNotes = (s.notes ?? "").replace(/\|/g, "\\|").replace(/\n/g, " ");
           lines.push(
@@ -315,7 +296,7 @@ export function LogsScreen({
           </h1>
           <p className="mt-1 text-[0.8125rem] text-[var(--muted)] tabular-nums">
             {filteredSessions.length} session{filteredSessions.length === 1 ? "" : "s"} &middot;{" "}
-            {(totalMinutes / 60).toFixed(1)}h ({formatDuration(totalMinutes)})
+            {formatDuration(totalMinutes)}
             {hasMore ? ` (showing ${visibleSessions.length})` : ""}
           </p>
         </div>
@@ -395,7 +376,6 @@ export function LogsScreen({
             onClick={() => {
               setSelectMode((v) => !v);
               setSelectedIds(new Set());
-              setConfirmBulkDelete(false);
             }}
           >
             {selectMode ? "Done selecting" : "Select"}
@@ -452,9 +432,11 @@ export function LogsScreen({
                 value={addMode}
                 onChange={(e) => setAddMode(e.target.value as TimerMode)}
               >
-                <option value="focus">Focus</option>
-                <option value="pomodoro">Pomodoro</option>
-                <option value="continuous">Continuous</option>
+                {TIMER_MODES.map((mode) => (
+                  <option key={mode.id} value={mode.id}>
+                    {mode.label}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
@@ -466,7 +448,7 @@ export function LogsScreen({
                 value={addRoadmapId}
                 onChange={(e) => setAddRoadmapId(e.target.value)}
               >
-                <option value="">Personal study (unlinked)</option>
+                <option value="">{PERSONAL_LABEL}</option>
                 {allRoadmaps
                   .filter((r) => !r.archivedAt)
                   .map((rm) => (
@@ -524,36 +506,12 @@ export function LogsScreen({
             </button>
           </div>
           <div className="flex items-center gap-2">
-            {confirmBulkDelete ? (
-              <>
-                <span className="text-xs text-[var(--danger)]">
-                  Delete {selectedIds.size} session{selectedIds.size === 1 ? "" : "s"}?
-                </span>
-                <button
-                  type="button"
-                  className="sn-btn sn-btn-danger"
-                  onClick={() => void handleBulkDelete()}
-                >
-                  Confirm delete
-                </button>
-                <button
-                  type="button"
-                  className="sn-btn"
-                  onClick={() => setConfirmBulkDelete(false)}
-                >
-                  Cancel
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="sn-btn sn-btn-danger"
-                disabled={selectedIds.size === 0}
-                onClick={() => setConfirmBulkDelete(true)}
-              >
-                Delete selected ({selectedIds.size})
-              </button>
-            )}
+            <ConfirmButton
+              label={`Delete selected (${selectedIds.size})`}
+              confirmLabel={`Delete ${selectedIds.size} session${selectedIds.size === 1 ? "" : "s"}?`}
+              disabled={selectedIds.size === 0}
+              onConfirm={() => void handleBulkDelete()}
+            />
           </div>
         </div>
       )}
@@ -692,9 +650,11 @@ export function LogsScreen({
                               value={editMode}
                               onChange={(e) => setEditMode(e.target.value as TimerMode)}
                             >
-                              <option value="focus">Focus</option>
-                              <option value="pomodoro">Pomodoro</option>
-                              <option value="continuous">Continuous</option>
+                              {TIMER_MODES.map((mode) => (
+                                <option key={mode.id} value={mode.id}>
+                                  {mode.label}
+                                </option>
+                              ))}
                             </select>
                           </div>
                           <div>
@@ -704,7 +664,7 @@ export function LogsScreen({
                               value={editRoadmapId}
                               onChange={(e) => setEditRoadmapId(e.target.value)}
                             >
-                              <option value="">Personal study (unlinked)</option>
+                              <option value="">{PERSONAL_LABEL}</option>
                               {allRoadmaps.map((r) => (
                                 <option key={r.id} value={r.id}>
                                   {r.name}
@@ -786,7 +746,7 @@ export function LogsScreen({
                       </td>
                     )}
                     <td className="font-mono text-[0.75rem] tabular-nums text-[var(--muted)] whitespace-nowrap">
-                      {session.localDate}
+                      {formatDay(session.localDate)}
                     </td>
                     <td>
                       {rm ? (
@@ -799,7 +759,7 @@ export function LogsScreen({
                           <span>{rm.name}</span>
                         </span>
                       ) : (
-                        <span className="text-[var(--muted)]">Personal study (unlinked)</span>
+                        <span className="text-[var(--muted)]">{PERSONAL_LABEL}</span>
                       )}
                     </td>
                     <td>

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { NextUpTopicItem } from "../types";
@@ -54,4 +54,11 @@ it("moves with the arrow keys without changing the timer", async () => {
   window.removeEventListener("keydown", timerKeys);
   expect(onSelect).toHaveBeenCalledWith("b");
   expect(timerKeys).toHaveNthReturnedWith(1, true); // The timer ignores handled keys.
+});
+
+it("keeps roadmaps with the same name apart", () => {
+  cleanup();
+  const twins = [topic("a", "Math", "Limits"), { ...topic("b", "Math", "Sets"), roadmapId: "2" }];
+  render(<TopicPicker topics={twins} selectedId="" onSelect={onSelect} />);
+  expect(screen.getAllByRole("group", { name: "Math" })).toHaveLength(2);
 });

@@ -339,6 +339,7 @@ fn reminder_evaluator_dedups_by_trigger_time_and_respects_wake_window() {
                 id: "s1".into(),
                 date: "2026-06-10".into(),
                 stays_due: false,
+                skipped: false,
                 title: "Calculus".into(),
                 kind: "class".into(),
                 start_time: "09:00".into(),

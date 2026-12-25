@@ -31,7 +31,8 @@ pub fn list_schedules(conn: &Connection) -> Result<Vec<ScheduleRecord>, DbError>
     let mut stmt = conn.prepare(
         "SELECT sc.id, sc.roadmap_id, r.name, sc.title, sc.kind, sc.day_of_week,
                 sc.date, sc.start_time, sc.end_time, COALESCE(sc.color, r.color),
-                sc.created_at, sc.updated_at, sc.repeat_unit, sc.repeat_every, sc.repeat_until
+                sc.created_at, sc.updated_at, sc.repeat_unit, sc.repeat_every, sc.repeat_until,
+                sc.skipped_dates
          FROM schedule sc
          LEFT JOIN roadmap r ON r.id = sc.roadmap_id
          ORDER BY CASE WHEN sc.day_of_week IS NULL THEN 1 ELSE 0 END,
@@ -50,8 +51,19 @@ fn dated_rule(schedule: &ScheduleRecord) -> Option<RepeatRule> {
     Some(repeating.unwrap_or_else(|| RepeatRule::once(start)))
 }
 
-/// Whether the routine falls on `day`.
+/// Whether the user skipped the routine on `day`.
+fn is_skipped(schedule: &ScheduleRecord, day: NaiveDate) -> bool {
+    let day = day.format("%Y-%m-%d").to_string();
+    schedule.skipped_dates.contains(&day)
+}
+
+/// Whether the routine takes place on `day`.
 pub(super) fn occurs_on(schedule: &ScheduleRecord, day: NaiveDate) -> bool {
+    falls_on(schedule, day) && !is_skipped(schedule, day)
+}
+
+/// Whether `day` is one of the routine's dates, skipped or not.
+fn falls_on(schedule: &ScheduleRecord, day: NaiveDate) -> bool {
     match dated_rule(schedule) {
         Some(rule) => rule.occurs_on(day),
         None => schedule.day_of_week == Some(i64::from(day.weekday().num_days_from_sunday())),
@@ -78,7 +90,7 @@ pub(super) fn due_date(schedule: &ScheduleRecord, today: NaiveDate, tz: Tz) -> O
         .ok();
     dated_rule(schedule)?
         .last_on_or_before(today)
-        .filter(|date| added.is_none_or(|added| *date >= added))
+        .filter(|date| added.is_none_or(|added| *date >= added) && !is_skipped(schedule, *date))
 }
 
 pub(super) fn schedule_item(
@@ -92,6 +104,7 @@ pub(super) fn schedule_item(
         kind: schedule.kind.clone(),
         date,
         stays_due: stays_due(schedule),
+        skipped: false,
         start_time: schedule.start_time.clone(),
         end_time: schedule.end_time.clone(),
         roadmap_id: schedule.roadmap_id.clone(),
@@ -123,6 +136,7 @@ pub fn preview_repeat_dates(
     conn: &Connection,
     date: &str,
     repeat: Option<ScheduleRepeat>,
+    skipped_dates: &[String],
     now_utc: DateTime<Utc>,
 ) -> Result<Vec<String>, DbError> {
     const SHOWN: usize = 4;
@@ -141,7 +155,10 @@ pub fn preview_repeat_dates(
         let Some(next) = from.and_then(|day| rule.first_on_or_after(day)) else {
             break;
         };
-        dates.push(next.format("%Y-%m-%d").to_string());
+        let date = next.format("%Y-%m-%d").to_string();
+        if !skipped_dates.contains(&date) {
+            dates.push(date);
+        }
         from = next.succ_opt();
     }
     Ok(dates)
@@ -416,13 +433,21 @@ pub fn update_schedule(
         input.repeat.unwrap_or(existing.repeat),
         final_date.as_deref(),
     )?;
+    // Skipping only makes sense while there are other dates.
+    let repeats = final_day.is_some() || repeat.is_some();
+    let skipped_dates = if repeats {
+        existing.skipped_dates
+    } else {
+        Vec::new()
+    };
 
     let now = now_utc_rfc3339();
     conn.execute(
         "UPDATE schedule
          SET roadmap_id = ?2, title = ?3, kind = ?4, day_of_week = ?5, date = ?6,
              start_time = ?7, end_time = ?8, color = ?9, updated_at = ?10,
-             repeat_unit = ?11, repeat_every = ?12, repeat_until = ?13
+             repeat_unit = ?11, repeat_every = ?12, repeat_until = ?13,
+             skipped_dates = ?14
          WHERE id = ?1",
         params![
             schedule_id,
@@ -438,10 +463,58 @@ pub fn update_schedule(
             repeat.as_ref().map(|r| &r.unit),
             repeat.as_ref().map(|r| r.every),
             repeat.as_ref().and_then(|r| r.until.as_ref()),
+            skipped_dates_to_column(&skipped_dates),
         ],
     )?;
 
     get_schedule_by_id(conn, schedule_id)
+}
+
+/// Skips one date of a repeating routine, or puts it back.
+pub fn set_schedule_skipped(
+    conn: &Connection,
+    schedule_id: &str,
+    date: &str,
+    skipped: bool,
+) -> Result<ScheduleRecord, DbError> {
+    let schedule = get_schedule_by_id(conn, schedule_id)?;
+    let date = validate_date(date)?;
+    let mut dates = schedule.skipped_dates.clone();
+    dates.retain(|d| *d != date);
+    if skipped {
+        if schedule.date.is_some() && schedule.repeat.is_none() {
+            return Err(DbError::Validation(
+                "only a repeating routine can skip a date".into(),
+            ));
+        }
+        let day = NaiveDate::parse_from_str(&date, "%Y-%m-%d").unwrap_or_default();
+        if !falls_on(&schedule, day) {
+            return Err(DbError::Validation(format!(
+                "the routine does not fall on {date}"
+            )));
+        }
+        dates.push(date);
+        dates.sort();
+    }
+    conn.execute(
+        "UPDATE schedule SET skipped_dates = ?2, updated_at = ?3 WHERE id = ?1",
+        params![
+            schedule_id,
+            skipped_dates_to_column(&dates),
+            now_utc_rfc3339()
+        ],
+    )?;
+    get_schedule_by_id(conn, schedule_id)
+}
+
+/// Reads the `skipped_dates` column.
+pub(super) fn skipped_dates_from_column(raw: &str) -> Vec<String> {
+    serde_json::from_str(raw).unwrap_or_default()
+}
+
+/// The value of the `skipped_dates` column.
+pub(super) fn skipped_dates_to_column(dates: &[String]) -> String {
+    serde_json::json!(dates).to_string()
 }
 
 /// Deletes a manual schedule entry (and cascades its completion rows).
@@ -871,13 +944,12 @@ pub fn get_timetable_week(
         let mut entries: Vec<TimetableDayEntry> = Vec::new();
 
         for sc in &schedules {
-            if occurs_on(sc, day) {
+            if falls_on(sc, day) {
                 let done = completions.contains(&(sc.id.clone(), date_str.clone()));
-                entries.push(TimetableDayEntry::Schedule(schedule_item(
-                    sc,
-                    date_str.clone(),
-                    done,
-                )));
+                entries.push(TimetableDayEntry::Schedule(NextUpScheduleItem {
+                    skipped: is_skipped(sc, day),
+                    ..schedule_item(sc, date_str.clone(), done)
+                }));
             }
         }
 
@@ -973,7 +1045,8 @@ fn get_schedule_by_id(conn: &Connection, id: &str) -> Result<ScheduleRecord, DbE
     conn.query_row(
         "SELECT sc.id, sc.roadmap_id, r.name, sc.title, sc.kind, sc.day_of_week,
                 sc.date, sc.start_time, sc.end_time, COALESCE(sc.color, r.color),
-                sc.created_at, sc.updated_at, sc.repeat_unit, sc.repeat_every, sc.repeat_until
+                sc.created_at, sc.updated_at, sc.repeat_unit, sc.repeat_every, sc.repeat_until,
+                sc.skipped_dates
          FROM schedule sc
          LEFT JOIN roadmap r ON r.id = sc.roadmap_id
          WHERE sc.id = ?1",
@@ -1009,6 +1082,7 @@ fn map_schedule_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ScheduleRecord>
         day_of_week: row.get(5)?,
         date: row.get(6)?,
         repeat: ScheduleRepeat::from_columns(row.get(12)?, row.get(13)?, row.get(14)?),
+        skipped_dates: skipped_dates_from_column(&row.get::<_, String>(15)?),
         start_time: row.get(7)?,
         end_time: row.get(8)?,
         color: row.get(9)?,

@@ -20,6 +20,7 @@ use super::models::{
 };
 use super::roadmap_repo::{get_roadmap, list_roadmaps};
 use super::settings_repo::{get_settings, list_streak_policy_records};
+use super::timetable_repo::{skipped_dates_from_column, skipped_dates_to_column};
 use super::{
     from_sqlite_bool, new_id, normalize_curated_color, now_utc_rfc3339, to_sqlite_bool,
     validate_timer_style, DbError, CURATED_ROADMAP_COLORS, DEFAULT_ROADMAP_COLOR,
@@ -107,6 +108,9 @@ struct BackupSchedule {
     /// Always written, so that a missing key means the app that wrote it cannot store a repeat.
     #[serde(default, deserialize_with = "deserialize_double_option")]
     repeat: Option<Option<ScheduleRepeat>>,
+    /// Always written too, for the same reason.
+    #[serde(default)]
+    skipped_dates: Option<Vec<String>>,
     start_time: String,
     end_time: String,
     color: Option<String>,
@@ -226,7 +230,8 @@ pub fn export_backup_json_with_themes(
 
     let mut sc_stmt = conn.prepare(
         "SELECT id, roadmap_id, title, kind, day_of_week, date, start_time, end_time,
-                color, created_at, updated_at, repeat_unit, repeat_every, repeat_until
+                color, created_at, updated_at, repeat_unit, repeat_every, repeat_until,
+                skipped_dates
          FROM schedule
          ORDER BY created_at ASC",
     )?;
@@ -244,6 +249,7 @@ pub fn export_backup_json_with_themes(
                     r.get(12)?,
                     r.get(13)?,
                 )),
+                skipped_dates: Some(skipped_dates_from_column(&r.get::<_, String>(14)?)),
                 start_time: r.get(6)?,
                 end_time: r.get(7)?,
                 color: r.get(8)?,
@@ -586,6 +592,18 @@ fn local_repeat(
         .flatten())
 }
 
+/// The dates the local copy of routine `id` skips.
+fn local_skipped_dates(tx: &Connection, id: &str) -> Result<Vec<String>, DbError> {
+    let raw: Option<String> = tx
+        .query_row(
+            "SELECT skipped_dates FROM schedule WHERE id = ?1",
+            params![id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(raw.map_or_else(Vec::new, |raw| skipped_dates_from_column(&raw)))
+}
+
 /// Compares RFC 3339 instants, since devices may write the same time as `Z` or `+00:00`.
 fn is_later(incoming: &str, local: &str) -> bool {
     match (
@@ -904,6 +922,10 @@ fn import_desktop_backup(
             Some(repeat) => repeat.clone(),
             None => local_repeat(&tx, sc)?,
         };
+        let skipped_dates = match &sc.skipped_dates {
+            Some(dates) => dates.clone(),
+            None => local_skipped_dates(&tx, &sc.id)?,
+        };
         // A repeat this version cannot read leaves the routine on its first date.
         let start = sc.date.as_deref().and_then(|d| d.parse().ok());
         let repeat = repeat.filter(|r| start.is_some_and(|start| r.rule(start).is_some()));
@@ -925,6 +947,7 @@ fn import_desktop_backup(
                 "repeat_unit",
                 "repeat_every",
                 "repeat_until",
+                "skipped_dates",
             ],
             params![
                 sc.id,
@@ -941,6 +964,7 @@ fn import_desktop_backup(
                 repeat.as_ref().map(|r| &r.unit),
                 repeat.as_ref().map(|r| r.every),
                 repeat.as_ref().and_then(|r| r.until.as_ref()),
+                skipped_dates_to_column(&skipped_dates),
             ],
             &sc.updated_at,
         )?

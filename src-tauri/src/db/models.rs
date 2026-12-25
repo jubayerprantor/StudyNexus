@@ -518,6 +518,8 @@ pub struct NextUpScheduleItem {
     pub date: String,
     /// Whether it stays on Today after its day until it is done.
     pub stays_due: bool,
+    /// Whether this date is skipped. Only the timetable lists skipped dates.
+    pub skipped: bool,
     pub start_time: String,
     pub end_time: String,
     pub roadmap_id: Option<String>,
@@ -641,6 +643,8 @@ pub struct ScheduleRecord {
     pub day_of_week: Option<i64>,
     pub date: Option<String>,
     pub repeat: Option<ScheduleRepeat>,
+    /// Dates (`YYYY-MM-DD`) on which the routine does not take place.
+    pub skipped_dates: Vec<String>,
     pub start_time: String,
     pub end_time: String,
     pub color: Option<String>,

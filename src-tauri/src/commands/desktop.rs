@@ -79,7 +79,11 @@ pub fn update_desktop_prefs<R: Runtime>(
     }
 
     if let Some(shortcut) = input.widget_shortcut {
-        desktop::apply_global_shortcut(&app, &shortcut).map_err(err_internal)?;
+        if let Err(err) = desktop::apply_global_shortcut(&app, &shortcut) {
+            // Another app may own the new shortcut. Keep the old one working.
+            let _ = desktop::apply_global_shortcut(&app, &stored.widget_shortcut);
+            return Err(err_internal(err));
+        }
         stored.widget_shortcut = shortcut.trim().to_string();
     }
 

@@ -6,6 +6,40 @@ export function formatDuration(minutes: number): string {
   return hrs === 0 ? `${mins}m` : `${hrs}h ${mins}m`;
 }
 
+/** Minutes as hours for totals, e.g. "1.5h". */
+export function formatHours(minutes: number): string {
+  return `${(minutes / 60).toFixed(1)}h`;
+}
+
+/** A date and time in the user's time format, e.g. "25 Dec, 14:30". */
+export function formatTimestamp(date: Date, timeFormat: "12h" | "24h"): string {
+  return date.toLocaleString("en-GB", {
+    day: "numeric",
+    month: "short",
+    hour: timeFormat === "12h" ? "numeric" : "2-digit",
+    minute: "2-digit",
+    hour12: timeFormat === "12h",
+  });
+}
+
+/** Splits "a, b, c" as typed into the topic fields. */
+export function splitCommaList(raw: string): string[] {
+  return raw
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+/** A file name made from a roadmap name. Letters of any alphabet are kept. */
+export function fileSlug(name: string): string {
+  return (
+    name
+      .toLowerCase()
+      .replace(/[^\p{L}\p{M}\p{N}]+/gu, "-")
+      .replace(/^-|-$/g, "") || "roadmap"
+  );
+}
+
 export function formatClock(totalSeconds: number): string {
   const clamped = Math.max(0, Math.floor(totalSeconds));
   const hrs = Math.floor(clamped / 3600);
@@ -109,10 +143,6 @@ export function getCurrentHhMmInTz(timezone: string): string {
   }
 }
 
-export function isTauriRuntime(): boolean {
-  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-}
-
 export function formatError(err: unknown): string {
   if (typeof err === "object" && err !== null && "message" in err) {
     return String((err as CommandError).message);
@@ -120,16 +150,23 @@ export function formatError(err: unknown): string {
   return String(err);
 }
 
-export function groupTopicsByRoadmap(
-  topics: NextUpTopicItem[],
-): [string, NextUpTopicItem[]][] {
-  const groups = new Map<string, NextUpTopicItem[]>();
+export interface TopicGroup {
+  roadmapId: string;
+  roadmapName: string;
+  color: string;
+  topics: NextUpTopicItem[];
+}
+
+/** Two roadmaps can have the same name, so they are told apart by id. */
+export function groupTopicsByRoadmap(topics: NextUpTopicItem[]): TopicGroup[] {
+  const groups = new Map<string, TopicGroup>();
   for (const topic of topics) {
-    const list = groups.get(topic.roadmapName) ?? [];
-    list.push(topic);
-    groups.set(topic.roadmapName, list);
+    const { roadmapId, roadmapName, color } = topic;
+    const group = groups.get(roadmapId) ?? { roadmapId, roadmapName, color, topics: [] };
+    group.topics.push(topic);
+    groups.set(roadmapId, group);
   }
-  return Array.from(groups.entries());
+  return [...groups.values()];
 }
 
 /** Describes an import, e.g. "2 roadmaps and 1 session, 3 existing items updated". */

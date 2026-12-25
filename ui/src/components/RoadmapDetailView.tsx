@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { api } from "../api";
 import {
-  CURATED_SWATCHES,
   type NextUpTopicItem,
   type RoadmapDetail,
-  type TimerMode,
   type TopicRecord,
+  type CommandError,
 } from "../types";
 import type { PendingDeletes } from "../utils/delayedDelete";
-import { formatDuration, formatError } from "../utils/format";
+import { fileSlug, formatDuration, formatError, splitCommaList } from "../utils/format";
 import { roadmapActions } from "../utils/roadmapActions";
+import { openExternalLink } from "../utils/runtime";
 import { saveMarkdown } from "../utils/saveMarkdown";
+import { CheckButton } from "./CheckButton";
+import { ColorSwatches } from "./ColorSwatches";
+import { ConfirmButton } from "./ConfirmButton";
 import { MarkdownMath } from "./MarkdownMath";
 import { RoadmapMenu } from "./RoadmapMenu";
 import { TopicDrawer } from "./TopicDrawer";
@@ -101,6 +104,18 @@ function ResourceTypeBadge({ type }: { type: string }) {
   );
 }
 
+interface MilestoneDraft {
+  /** `null` while adding a new milestone. */
+  id: string | null;
+  title: string;
+  objective: string;
+  days: number;
+  /** Only used when adding. */
+  topics: string;
+}
+
+const NEW_MILESTONE: MilestoneDraft = { id: null, title: "", objective: "", days: 7, topics: "" };
+
 export function RoadmapDetailView({
   pendingDeletes,
   roadmapId,
@@ -114,8 +129,6 @@ export function RoadmapDetailView({
 }: RoadmapDetailViewProps) {
   const [detail, setDetail] = useState<RoadmapDetail | null>(null);
   const [loading, setLoading] = useState(true);
-  const [confirmDeleteMsId, setConfirmDeleteMsId] = useState<string | null>(null);
-  const [confirmDeleteTopicId, setConfirmDeleteTopicId] = useState<string | null>(null);
   const [expandedTopicMenuId, setExpandedTopicMenuId] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<"list" | "notes" | "study-sheet">("list");
   const [scratchpadMode, setScratchpadMode] = useState<"write" | "preview">("write");
@@ -131,14 +144,9 @@ export function RoadmapDetailView({
   const [descDraft, setDescDraft] = useState("");
   const [statusDraft, setStatusDraft] = useState("active");
   const [targetDaysDraft, setTargetDaysDraft] = useState(90);
-  const [timerStyleDraft, setTimerStyleDraft] = useState<TimerMode>("focus");
 
-  // Add milestone
-  const [showAddMilestone, setShowAddMilestone] = useState(false);
-  const [msTitle, setMsTitle] = useState("");
-  const [msObjective, setMsObjective] = useState("");
-  const [msDuration, setMsDuration] = useState(7);
-  const [msTopics, setMsTopics] = useState("");
+  // Add or edit a milestone, one form at a time
+  const [msForm, setMsForm] = useState<MilestoneDraft | null>(null);
 
   // Add / rename topic
   const [addingTopicForMs, setAddingTopicForMs] = useState<string | null>(null);
@@ -181,7 +189,6 @@ export function RoadmapDetailView({
   const editDescId = useId();
   const editStatusId = useId();
   const editDaysId = useId();
-  const editTimerId = useId();
 
   const loadSeqRef = useRef(0);
   const scratchpadRef = useRef(scratchpad);
@@ -195,11 +202,6 @@ export function RoadmapDetailView({
       const next = await api.getRoadmap(roadmapId);
       if (seq !== loadSeqRef.current) return;
       setDetail(next);
-      setNameDraft(next.roadmap.name);
-      setDescDraft(next.roadmap.description ?? "");
-      setStatusDraft(next.roadmap.status);
-      setTargetDaysDraft(next.roadmap.targetDays);
-      setTimerStyleDraft(next.roadmap.defaultTimerStyle);
       if (!scratchpadDirtyRef.current) {
         setScratchpad(next.roadmap.scratchpad ?? "");
         setScratchpadStatus("Saved");
@@ -207,8 +209,10 @@ export function RoadmapDetailView({
       setLoading(false);
     } catch (err) {
       if (seq !== loadSeqRef.current) return;
-      onError(formatError(err));
       setLoading(false);
+      // Deleted while its page was open. The page says so itself.
+      if ((err as CommandError)?.code === "not_found") setDetail(null);
+      else onError(formatError(err));
     }
   }, [onError, roadmapId]);
 
@@ -273,7 +277,7 @@ export function RoadmapDetailView({
   };
 
   if (loading && !detail) {
-    return <p className="text-sm text-[var(--muted)]">Loading roadmap...</p>;
+    return <p className="text-sm text-[var(--muted)]">Loading roadmap…</p>;
   }
 
   if (!detail) {
@@ -287,7 +291,9 @@ export function RoadmapDetailView({
     );
   }
 
-  const { roadmap, milestones, resources } = detail;
+  const { roadmap, milestones } = detail;
+  const addingMilestone = msForm?.id === null;
+  const resources = detail.resources.filter((r) => !hiddenKeys.has(`resource:${r.id}`));
 
   let activeDrawerTopic: TopicRecord | null = null;
   if (drawerState) {
@@ -309,16 +315,17 @@ export function RoadmapDetailView({
     0,
   );
 
-  const handleOpenExternal = (url: string) => {
-    if (!/^https?:\/\//i.test(url.trim())) {
-      onError("Only http:// and https:// links are allowed.");
-      return;
+  const handleOpenExternal = (url: string) =>
+    openExternalLink(url, (err) => onError(formatError(err)));
+
+  const toggleEditDetails = () => {
+    if (!editingDetails) {
+      setNameDraft(roadmap.name);
+      setDescDraft(roadmap.description ?? "");
+      setStatusDraft(roadmap.status);
+      setTargetDaysDraft(roadmap.targetDays);
     }
-    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
-      void api.openExternalUrl(url).catch((err) => onError(formatError(err)));
-    } else {
-      window.open(url, "_blank", "noopener,noreferrer");
-    }
+    setEditingDetails(!editingDetails);
   };
 
   const actions = roadmapActions({ onDataChanged, onNotify, onError });
@@ -330,7 +337,7 @@ export function RoadmapDetailView({
       if (roadmap.description?.trim()) {
         lines.push("", roadmap.description.trim());
       }
-      const padText = scratchpad.trim() || roadmap.scratchpad?.trim() || "";
+      const padText = scratchpad.trim();
       if (padText) {
         lines.push("", "## Scratchpad", "", padText);
       }
@@ -360,7 +367,7 @@ export function RoadmapDetailView({
         }
       }
       const md = `${lines.join("\n")}\n`;
-      const fileName = `${roadmap.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "roadmap"}-study-sheet.md`;
+      const fileName = `${fileSlug(roadmap.name)}-study-sheet.md`;
       const message = await saveMarkdown(fileName, md, `"${roadmap.name}" Study Sheet`);
       if (message) onNotify(message);
     } catch (err) {
@@ -387,7 +394,6 @@ export function RoadmapDetailView({
         description: descDraft.trim() || null,
         status: statusDraft,
         targetDays: Math.max(1, targetDaysDraft || 90),
-        defaultTimerStyle: timerStyleDraft,
       });
       setEditingDetails(false);
       await Promise.all([loadDetail(), onDataChanged()]);
@@ -397,33 +403,117 @@ export function RoadmapDetailView({
     }
   };
 
-  const handleAddMilestone = async (e: FormEvent) => {
+  const handleSaveMilestone = async (e: FormEvent) => {
     e.preventDefault();
-    const title = msTitle.trim();
-    if (!title) return;
+    const title = msForm?.title.trim();
+    if (!msForm || !title) return;
+    const objective = msForm.objective.trim() || null;
+    const durationDays = Math.max(1, Math.round(msForm.days) || 7);
     try {
-      const topics = msTopics
-        .split(",")
-        .map((t) => t.trim())
-        .filter(Boolean)
-        .map((t) => ({ title: t }));
-      await api.addMilestone(roadmap.id, {
-        title,
-        objective: msObjective.trim() || null,
-        durationDays: Math.max(1, msDuration || 7),
-        topics,
-      });
-      setMsTitle("");
-      setMsObjective("");
-      setMsDuration(7);
-      setMsTopics("");
-      setShowAddMilestone(false);
+      if (msForm.id === null) {
+        const topics = splitCommaList(msForm.topics).map((title) => ({ title }));
+        await api.addMilestone(roadmap.id, { title, objective, durationDays, topics });
+      } else {
+        // Sending the duration recalculates the roadmap's target days, so only send a new one.
+        const old = milestones.find((m) => m.id === msForm.id);
+        await api.updateMilestone(msForm.id, {
+          title,
+          objective,
+          ...(old?.durationDays === durationDays ? {} : { durationDays }),
+        });
+      }
+      setMsForm(null);
       await Promise.all([loadDetail(), onDataChanged()]);
-      onNotify(`Added milestone "${title}"`);
+      onNotify(`${msForm.id === null ? "Added" : "Updated"} milestone "${title}"`);
     } catch (err) {
       onError(formatError(err));
     }
   };
+
+  const milestoneForm = msForm && (
+    <form
+      aria-labelledby={msFormId}
+      onSubmit={(e) => void handleSaveMilestone(e)}
+      className="mb-6 space-y-3 border border-[var(--border)] p-4"
+    >
+      <h3 id={msFormId} className="section-lbl">
+        {msForm.id === null ? "New milestone" : "Edit milestone"}
+      </h3>
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_140px]">
+        <div>
+          <label htmlFor={msTitleId} className="section-lbl mb-1 block">
+            Title
+          </label>
+          <input
+            autoComplete="off"
+            id={msTitleId}
+            type="text"
+            className="sn-input"
+            value={msForm.title}
+            onChange={(e) => setMsForm({ ...msForm, title: e.target.value })}
+            required
+          />
+        </div>
+        <div>
+          <label htmlFor={msDaysId} className="section-lbl mb-1 block">
+            Duration (days)
+          </label>
+          <input
+            autoComplete="off"
+            id={msDaysId}
+            type="number"
+            min={1}
+            max={365}
+            className="sn-input tabular"
+            value={msForm.days}
+            onChange={(e) => setMsForm({ ...msForm, days: Number(e.target.value) })}
+          />
+        </div>
+      </div>
+
+      <div>
+        <label htmlFor={msObjId} className="section-lbl mb-1 block">
+          Objective (optional)
+        </label>
+        <input
+          autoComplete="off"
+          id={msObjId}
+          type="text"
+          className="sn-input"
+          value={msForm.objective}
+          onChange={(e) => setMsForm({ ...msForm, objective: e.target.value })}
+        />
+      </div>
+
+      {msForm.id === null && (
+        <div>
+          <label htmlFor={msTopicsId} className="section-lbl mb-1 block">
+            Initial topics (optional, comma-separated)
+          </label>
+          <input
+            autoComplete="off"
+            id={msTopicsId}
+            type="text"
+            className="sn-input"
+            placeholder="Topic 1, Topic 2"
+            value={msForm.topics}
+            onChange={(e) => setMsForm({ ...msForm, topics: e.target.value })}
+          />
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-2">
+        <button type="submit" className="sn-btn sn-btn-primary">
+          {msForm.id === null ? "Add milestone" : "Save milestone"}
+        </button>
+        {msForm.id !== null && (
+          <button type="button" className="sn-btn" onClick={() => setMsForm(null)}>
+            Cancel
+          </button>
+        )}
+      </div>
+    </form>
+  );
 
   const handleMoveMilestone = async (index: number, delta: -1 | 1) => {
     const target = index + delta;
@@ -515,10 +605,11 @@ export function RoadmapDetailView({
     }
   };
 
-  const handleDeleteTopic = async (topicId: string) => {
+  const handleDeleteTopic = async (topicId: string, title: string) => {
     try {
       await api.deleteTopic(topicId);
       await Promise.all([loadDetail(), onDataChanged()]);
+      onNotify(`Removed topic "${title}"`);
     } catch (err) {
       onError(formatError(err));
     }
@@ -625,7 +716,7 @@ export function RoadmapDetailView({
             <button
               type="button"
               className="sn-btn"
-              onClick={() => setEditingDetails((v) => !v)}
+              onClick={toggleEditDetails}
             >
               {editingDetails ? "Close edit" : "Edit details"}
             </button>
@@ -633,168 +724,6 @@ export function RoadmapDetailView({
           <RoadmapMenu roadmap={roadmap} actions={actions} showPin onGone={onBack} />
         </div>
       </header>
-
-      <div role="tablist" aria-label="Roadmap view mode" className="sn-mode-bar mb-6">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={detailTab === "list"}
-          className="sn-mode-tab"
-          onClick={() => setDetailTab("list")}
-        >
-          List
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={detailTab === "notes"}
-          className="sn-mode-tab"
-          onClick={() => setDetailTab("notes")}
-        >
-          Notes &amp; Resources
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={detailTab === "study-sheet"}
-          className="sn-mode-tab"
-          onClick={() => setDetailTab("study-sheet")}
-        >
-          Study Sheet
-        </button>
-      </div>
-
-      {detailTab === "study-sheet" && (
-        <div className="space-y-8 pb-8">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
-            <p className="font-mono text-xs text-[var(--muted)] tabular-nums">
-              {milestones.length} milestones · {topicsWithNotesCount} topic note
-              {topicsWithNotesCount === 1 ? "" : "s"} · {topicResourcesCount} topic link
-              {topicResourcesCount === 1 ? "" : "s"}
-            </p>
-            <button
-              type="button"
-              className="sn-btn sn-btn-primary"
-              onClick={() => void handleExportStudySheet()}
-            >
-              Export Study Sheet (.md)
-            </button>
-          </div>
-
-          {(scratchpad.trim() || roadmap.scratchpad?.trim()) && (
-            <section aria-label="Scratchpad notes" className="border-b border-[var(--border)] pb-6">
-              <h2 className="sn-settings-heading">Scratchpad</h2>
-              <MarkdownMath content={scratchpad.trim() || roadmap.scratchpad?.trim() || ""} />
-            </section>
-          )}
-
-          {resources.filter((r) => !hiddenKeys.has(`resource:${r.id}`)).length > 0 && (
-            <section aria-label="Roadmap resources" className="border-b border-[var(--border)] pb-6">
-              <h2 className="sn-settings-heading">Roadmap Resources</h2>
-              <ul className="mt-2 space-y-1.5">
-                {resources
-                  .filter((r) => !hiddenKeys.has(`resource:${r.id}`))
-                  .map((r) => (
-                    <li key={`sheet-res-${r.id}`} className="flex flex-wrap items-center gap-2 text-sm">
-                      <ResourceTypeBadge type={r.type} />
-                      <button
-                        type="button"
-                        className="text-[var(--accent)] hover:underline cursor-pointer text-left"
-                        title={r.url}
-                        onClick={() => handleOpenExternal(r.url)}
-                      >
-                        ↗ {r.title}
-                      </button>
-                    </li>
-                  ))}
-              </ul>
-            </section>
-          )}
-
-          {milestones.length === 0 ? (
-            <p className="text-sm text-[var(--muted)]">
-              No milestones or topic notes yet. Switch to List to add milestones and open topic drawers.
-            </p>
-          ) : (
-            milestones.map((ms, msIdx) => (
-              <section
-                key={`sheet-${ms.id}`}
-                className="border-b border-[var(--border)] pb-6 last:border-b-0"
-              >
-                <div className="mb-3">
-                  <span className="font-mono text-[0.6875rem] uppercase tracking-[0.06em] text-[var(--muted)]">
-                    Milestone {msIdx + 1}
-                  </span>
-                  <h2 className="text-base font-semibold tracking-tight text-[var(--text-primary)]">
-                    {ms.title}
-                  </h2>
-                  {ms.objective && (
-                    <p className="mt-0.5 text-sm text-[var(--text-secondary)]">{ms.objective}</p>
-                  )}
-                </div>
-
-                <div className="space-y-4">
-                  {ms.topics.map((topic) => (
-                    <article
-                      key={`sheet-topic-${topic.id}`}
-                      className="border-l-2 border-[var(--border-strong)] pl-4"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="text-[0.9375rem] font-medium text-[var(--text-primary)]">
-                          <span className="mr-2 font-mono text-xs text-[var(--muted)]">
-                            {topic.done ? "✓" : "○"}
-                          </span>
-                          {topic.title}
-                        </h3>
-                        <button
-                          type="button"
-                          className="sn-btn-quiet"
-                          onClick={() =>
-                            setDrawerState({
-                              topicId: topic.id,
-                              milestoneTitle: `Day ${ms.dayNumber} · ${ms.title}`,
-                              focus: "notes",
-                            })
-                          }
-                        >
-                          Edit
-                        </button>
-                      </div>
-
-                      {topic.notesMarkdown?.trim() ? (
-                        <div className="mt-2">
-                          <MarkdownMath content={topic.notesMarkdown} />
-                        </div>
-                      ) : (
-                        <p className="mt-1 text-xs text-[var(--muted)]">No notes recorded.</p>
-                      )}
-
-                      {topic.resources.length > 0 && (
-                        <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
-                          {topic.resources.map((res, idx) => (
-                            <li key={`${res.url}-${idx}`}>
-                              <button
-                                type="button"
-                                className="text-xs text-[var(--accent)] hover:underline cursor-pointer"
-                                title={res.url}
-                                onClick={() => handleOpenExternal(res.url)}
-                              >
-                                ↗ {res.title}
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </article>
-                  ))}
-                </div>
-              </section>
-            ))
-          )}
-        </div>
-      )}
-
-      {detailTab === "list" && (<>
 
       {editingDetails && (
         <form
@@ -868,48 +797,12 @@ export function RoadmapDetailView({
                 Auto-recalculates from milestone durations when milestones change.
               </p>
             </div>
-
-            <div>
-              <label htmlFor={editTimerId} className="section-lbl mb-1.5 block">
-                Default timer style
-              </label>
-              <select
-                id={editTimerId}
-                className="sn-input"
-                value={timerStyleDraft}
-                onChange={(e) => setTimerStyleDraft(e.target.value as TimerMode)}
-              >
-                <option value="focus">Focus</option>
-                <option value="pomodoro">Pomodoro</option>
-                <option value="continuous">Continuous</option>
-              </select>
-            </div>
           </div>
 
           <div className="border-t border-[var(--border)] pt-4">
             <fieldset className="border-0 p-0">
               <legend className="section-lbl mb-2.5">Roadmap color</legend>
-              <div className="flex flex-wrap gap-2">
-                {CURATED_SWATCHES.map((sw) => {
-                  const selected = roadmap.color.toUpperCase() === sw.hex;
-                  return (
-                    <button
-                      key={sw.hex}
-                      type="button"
-                      className="sn-btn"
-                      aria-pressed={selected}
-                      onClick={() => void handlePickSwatch(sw.hex)}
-                    >
-                      <span
-                        className="sn-swatch-dot"
-                        style={{ backgroundColor: sw.hex }}
-                        aria-hidden="true"
-                      />
-                      <span>{sw.name}</span>
-                    </button>
-                  );
-                })}
-              </div>
+              <ColorSwatches value={roadmap.color.toUpperCase()} onChange={(hex) => void handlePickSwatch(hex)} />
             </fieldset>
           </div>
 
@@ -928,94 +821,179 @@ export function RoadmapDetailView({
         </form>
       )}
 
+      <div role="tablist" aria-label="Roadmap view mode" className="sn-mode-bar mb-6">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={detailTab === "list"}
+          className="sn-mode-tab"
+          onClick={() => setDetailTab("list")}
+        >
+          List
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={detailTab === "notes"}
+          className="sn-mode-tab"
+          onClick={() => setDetailTab("notes")}
+        >
+          Notes &amp; Resources
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={detailTab === "study-sheet"}
+          className="sn-mode-tab"
+          onClick={() => setDetailTab("study-sheet")}
+        >
+          Study Sheet
+        </button>
+      </div>
+
+      {detailTab === "study-sheet" && (
+        <div className="space-y-8 pb-8">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
+            <p className="font-mono text-xs text-[var(--muted)] tabular-nums">
+              {milestones.length} milestones · {topicsWithNotesCount} topic note
+              {topicsWithNotesCount === 1 ? "" : "s"} · {topicResourcesCount} topic link
+              {topicResourcesCount === 1 ? "" : "s"}
+            </p>
+            <button
+              type="button"
+              className="sn-btn sn-btn-primary"
+              onClick={() => void handleExportStudySheet()}
+            >
+              Export Study Sheet (.md)
+            </button>
+          </div>
+
+          {scratchpad.trim() && (
+            <section aria-label="Scratchpad notes" className="border-b border-[var(--border)] pb-6">
+              <h2 className="sn-settings-heading">Scratchpad</h2>
+              <MarkdownMath content={scratchpad.trim()} />
+            </section>
+          )}
+
+          {resources.length > 0 && (
+            <section aria-label="Roadmap resources" className="border-b border-[var(--border)] pb-6">
+              <h2 className="sn-settings-heading">Roadmap Resources</h2>
+              <ul className="mt-2 space-y-1.5">
+                {resources.map((r) => (
+                    <li key={`sheet-res-${r.id}`} className="flex flex-wrap items-center gap-2 text-sm">
+                      <ResourceTypeBadge type={r.type} />
+                      <button
+                        type="button"
+                        className="text-[var(--accent)] hover:underline cursor-pointer text-left"
+                        title={r.url}
+                        onClick={() => handleOpenExternal(r.url)}
+                      >
+                        ↗ {r.title}
+                      </button>
+                    </li>
+                  ))}
+              </ul>
+            </section>
+          )}
+
+          {milestones.length === 0 ? (
+            <p className="text-sm text-[var(--muted)]">
+              No milestones or topic notes yet. Switch to List to add milestones and open topic drawers.
+            </p>
+          ) : (
+            milestones.map((ms, msIdx) => (
+              <section
+                key={`sheet-${ms.id}`}
+                className="border-b border-[var(--border)] pb-6 last:border-b-0"
+              >
+                <div className="mb-3">
+                  <span className="font-mono text-[0.6875rem] uppercase tracking-[0.06em] text-[var(--muted)]">
+                    Milestone {msIdx + 1}
+                  </span>
+                  <h2 className="text-base font-semibold tracking-tight text-[var(--text-primary)]">
+                    {ms.title}
+                  </h2>
+                  {ms.objective && (
+                    <p className="mt-0.5 text-sm text-[var(--text-secondary)]">{ms.objective}</p>
+                  )}
+                </div>
+
+                <div className="space-y-4">
+                  {ms.topics.map((topic) => (
+                    <article
+                      key={`sheet-topic-${topic.id}`}
+                      className="border-l-2 border-[var(--border-strong)] pl-4"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-[0.9375rem] font-medium text-[var(--text-primary)]">
+                          <span className="mr-2 font-mono text-xs text-[var(--muted)]">
+                            {topic.done ? "✓" : "○"}
+                          </span>
+                          {topic.title}
+                        </h3>
+                        <button
+                          type="button"
+                          className="sn-btn-quiet"
+                          onClick={() =>
+                            setDrawerState({
+                              topicId: topic.id,
+                              milestoneTitle: `Milestone ${msIdx + 1} · ${ms.title}`,
+                              focus: "notes",
+                            })
+                          }
+                        >
+                          Edit
+                        </button>
+                      </div>
+
+                      {topic.notesMarkdown?.trim() ? (
+                        <div className="mt-2">
+                          <MarkdownMath content={topic.notesMarkdown} />
+                        </div>
+                      ) : (
+                        <p className="mt-1 text-xs text-[var(--muted)]">No notes recorded.</p>
+                      )}
+
+                      {topic.resources.length > 0 && (
+                        <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+                          {topic.resources.map((res, idx) => (
+                            <li key={`${res.url}-${idx}`}>
+                              <button
+                                type="button"
+                                className="text-xs text-[var(--accent)] hover:underline cursor-pointer"
+                                title={res.url}
+                                onClick={() => handleOpenExternal(res.url)}
+                              >
+                                ↗ {res.title}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </article>
+                  ))}
+                </div>
+              </section>
+            ))
+          )}
+        </div>
+      )}
+
       {/* MILESTONES & TOPICS */}
+      {detailTab === "list" && (
       <div className="mb-6 border-b border-[var(--border)] pb-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <h2 className="section-lbl">Milestones &amp; Topics</h2>
           <button
             type="button"
             className="sn-btn"
-            onClick={() => setShowAddMilestone((v) => !v)}
+            onClick={() => setMsForm(addingMilestone ? null : NEW_MILESTONE)}
           >
-            {showAddMilestone ? "Cancel" : "+ Add milestone"}
+            {addingMilestone ? "Cancel" : "+ Add milestone"}
           </button>
         </div>
 
-        {showAddMilestone && (
-          <form
-            aria-labelledby={msFormId}
-            onSubmit={(e) => void handleAddMilestone(e)}
-            className="mb-6 space-y-3 border border-[var(--border)] p-4"
-          >
-            <h3 id={msFormId} className="section-lbl">
-              New milestone
-            </h3>
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_140px]">
-              <div>
-                <label htmlFor={msTitleId} className="section-lbl mb-1 block">
-                  Title
-                </label>
-                <input
-                  autoComplete="off"
-                  id={msTitleId}
-                  type="text"
-                  className="sn-input"
-                  value={msTitle}
-                  onChange={(e) => setMsTitle(e.target.value)}
-                  required
-                />
-              </div>
-              <div>
-                <label htmlFor={msDaysId} className="section-lbl mb-1 block">
-                  Duration (days)
-                </label>
-                <input
-                  autoComplete="off"
-                  id={msDaysId}
-                  type="number"
-                  min={1}
-                  max={365}
-                  className="sn-input tabular"
-                  value={msDuration}
-                  onChange={(e) => setMsDuration(Number(e.target.value))}
-                />
-              </div>
-            </div>
-
-            <div>
-              <label htmlFor={msObjId} className="section-lbl mb-1 block">
-                Objective (optional)
-              </label>
-              <input
-                autoComplete="off"
-                id={msObjId}
-                type="text"
-                className="sn-input"
-                value={msObjective}
-                onChange={(e) => setMsObjective(e.target.value)}
-              />
-            </div>
-
-            <div>
-              <label htmlFor={msTopicsId} className="section-lbl mb-1 block">
-                Initial topics (optional, comma-separated)
-              </label>
-              <input
-                autoComplete="off"
-                id={msTopicsId}
-                type="text"
-                className="sn-input"
-                placeholder="Topic 1, Topic 2"
-                value={msTopics}
-                onChange={(e) => setMsTopics(e.target.value)}
-              />
-            </div>
-
-            <button type="submit" className="sn-btn sn-btn-primary">
-              Add milestone
-            </button>
-          </form>
-        )}
+        {addingMilestone && milestoneForm}
 
         {milestones.length === 0 ? (
           <p className="py-3 text-sm text-[var(--muted)]">
@@ -1031,6 +1009,7 @@ export function RoadmapDetailView({
                   key={ms.id}
                   className="border-t border-[var(--border)] pt-4"
                 >
+                  {msForm?.id === ms.id ? milestoneForm : (
                   <div className="mb-2 flex flex-wrap items-baseline justify-between gap-3">
                     <div>
                       <div className="flex flex-wrap items-baseline gap-2.5">
@@ -1050,6 +1029,21 @@ export function RoadmapDetailView({
                       <button
                         type="button"
                         className="sn-btn-quiet"
+                        onClick={() =>
+                          setMsForm({
+                            id: ms.id,
+                            title: ms.title,
+                            objective: ms.objective ?? "",
+                            days: ms.durationDays,
+                            topics: "",
+                          })
+                        }
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="sn-btn-quiet"
                         disabled={msIdx === 0}
                         onClick={() => void handleMoveMilestone(msIdx, -1)}
                       >
@@ -1063,37 +1057,19 @@ export function RoadmapDetailView({
                       >
                         Move down
                       </button>
-                      {confirmDeleteMsId === ms.id ? (
-                        <>
-                          <button
-                            type="button"
-                            className="sn-btn-quiet sn-btn-quiet-danger"
-                            onClick={() => {
-                              setConfirmDeleteMsId(null);
-                              void handleDeleteMilestone(ms.id, ms.title);
-                            }}
-                          >
-                            Confirm delete
-                          </button>
-                          <button
-                            type="button"
-                            className="sn-btn-quiet"
-                            onClick={() => setConfirmDeleteMsId(null)}
-                          >
-                            Cancel
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          className="sn-btn-quiet sn-btn-quiet-danger"
-                          onClick={() => setConfirmDeleteMsId(ms.id)}
-                        >
-                          Delete Milestone
-                        </button>
-                      )}
+                      <ConfirmButton
+                        quiet
+                        label="Delete milestone"
+                        confirmLabel={
+                          ms.topics.length > 0
+                            ? `Delete with ${ms.topics.length} topic${ms.topics.length === 1 ? "" : "s"}?`
+                            : "Confirm delete"
+                        }
+                        onConfirm={() => void handleDeleteMilestone(ms.id, ms.title)}
+                      />
                     </div>
                   </div>
+                  )}
 
                   {ms.topics.length === 0 ? (
                     <p className="py-2 text-xs text-[var(--muted)]">No topics in this milestone.</p>
@@ -1101,17 +1077,11 @@ export function RoadmapDetailView({
                     <ul>
                       {ms.topics.map((topic, tIdx) => (
                         <li key={topic.id} className="sn-nextup-row">
-                          <button
-                            type="button"
-                            className="sn-chk-btn"
-                            aria-label={`Mark ${topic.title} done`}
-                            aria-pressed={topic.done}
-                            onClick={() =>
-                              void handleToggleTopic(topic.id, !topic.done, topic.title)
-                            }
-                          >
-                            <span className="sn-chk-box" />
-                          </button>
+                          <CheckButton
+                            title={topic.title}
+                            checked={topic.done}
+                            onToggle={(done) => void handleToggleTopic(topic.id, done, topic.title)}
+                          />
 
                           <div className="min-w-0 flex-1">
                             {renamingTopicId === topic.id ? (
@@ -1318,35 +1288,12 @@ export function RoadmapDetailView({
                                     )}
                                   </div>
                                 )}
-                                {confirmDeleteTopicId === topic.id ? (
-                                  <>
-                                    <button
-                                      type="button"
-                                      className="sn-btn-quiet sn-btn-quiet-danger"
-                                      onClick={() => {
-                                        setConfirmDeleteTopicId(null);
-                                        void handleDeleteTopic(topic.id);
-                                      }}
-                                    >
-                                      Confirm
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="sn-btn-quiet"
-                                      onClick={() => setConfirmDeleteTopicId(null)}
-                                    >
-                                      Cancel
-                                    </button>
-                                  </>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    className="sn-btn-quiet sn-btn-quiet-danger"
-                                    onClick={() => setConfirmDeleteTopicId(topic.id)}
-                                  >
-                                    Remove
-                                  </button>
-                                )}
+                                <ConfirmButton
+                                  quiet
+                                  label="Remove"
+                                  confirmLabel="Confirm remove"
+                                  onConfirm={() => void handleDeleteTopic(topic.id, topic.title)}
+                                />
                               </>
                             )}
                             <button
@@ -1354,7 +1301,6 @@ export function RoadmapDetailView({
                               className="sn-btn-quiet"
                               aria-expanded={expandedTopicMenuId === topic.id}
                               onClick={() => {
-                                setConfirmDeleteTopicId(null);
                                 setExpandedTopicMenuId((prev) =>
                                   prev === topic.id ? null : topic.id,
                                 );
@@ -1418,7 +1364,7 @@ export function RoadmapDetailView({
           </div>
         )}
       </div>
-      </>)}
+      )}
 
       {detailTab === "notes" && (
       <div className="space-y-6 pb-8">
@@ -1483,13 +1429,11 @@ export function RoadmapDetailView({
       {/* ROADMAP RESOURCES */}
       <div>
         <h2 className="section-lbl mb-3">Roadmap Resources</h2>
-        {resources.filter((r) => !hiddenKeys.has(`resource:${r.id}`)).length === 0 ? (
+        {resources.length === 0 ? (
           <p className="py-2 text-sm text-[var(--muted)]">No roadmap resources added yet.</p>
         ) : (
           <ul>
-            {resources
-              .filter((r) => !hiddenKeys.has(`resource:${r.id}`))
-              .map((r) => (
+            {resources.map((r) => (
                 <li key={r.id} className="sn-nextup-row items-center gap-3">
                   {editingResId === r.id ? (
                     <form

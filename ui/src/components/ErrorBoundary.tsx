@@ -1,6 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { api } from "../api";
-import { isTauriRuntime } from "../utils/updater";
+import { isTauriRuntime } from "../utils/runtime";
 
 interface ErrorBoundaryProps {
   children: ReactNode;

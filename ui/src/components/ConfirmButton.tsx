@@ -5,7 +5,10 @@ interface ConfirmButtonProps {
   label: string;
   /** Says what the second click does, e.g. "Discard 12m?". */
   confirmLabel: string;
-  disabled: boolean;
+  disabled?: boolean;
+  /** A borderless button for use inside a row. */
+  quiet?: boolean;
+  className?: string;
   /** Leave out to keep asking until the user clicks elsewhere. */
   disarmAfterMs?: number;
   onArmedChange?: (armed: boolean) => void;
@@ -16,7 +19,9 @@ interface ConfirmButtonProps {
 export function ConfirmButton({
   label,
   confirmLabel,
-  disabled,
+  disabled = false,
+  quiet = false,
+  className = "",
   disarmAfterMs,
   onArmedChange,
   onConfirm,
@@ -36,7 +41,9 @@ export function ConfirmButton({
     <>
       <button
         type="button"
-        className={`sn-btn sn-btn-danger ${armed && !disabled ? "sn-btn-armed" : ""}`}
+        className={`${quiet ? "sn-btn-quiet sn-btn-quiet-danger" : "sn-btn sn-btn-danger"} ${
+          armed && !disabled ? "sn-btn-armed" : ""
+        } ${className}`}
         disabled={disabled}
         onClick={onClick}
         onBlur={disarm}

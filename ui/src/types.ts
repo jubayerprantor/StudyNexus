@@ -153,6 +153,8 @@ export interface NextUpScheduleItem {
   date: string;
   /** Whether it stays on Today after its day until it is done. */
   staysDue: boolean;
+  /** Whether this date is skipped. Only the timetable lists skipped dates. */
+  skipped: boolean;
   startTime: string;
   endTime: string;
   roadmapId: string | null;
@@ -288,6 +290,8 @@ export interface ScheduleRecord {
   dayOfWeek: number | null;
   date: string | null;
   repeat: ScheduleRepeat | null;
+  /** Dates on which the routine does not take place. */
+  skippedDates: string[];
   startTime: string;
   endTime: string;
   color: string | null;

@@ -24,7 +24,9 @@ import {
 } from "../types";
 import type { PendingDeletes } from "../utils/delayedDelete";
 import { formatClockTime, formatError } from "../utils/format";
-import { describeRepeat } from "../utils/repeat";
+import { describeRepeat, formatDay } from "../utils/repeat";
+import { ColorSwatches } from "../components/ColorSwatches";
+import { ConfirmButton } from "../components/ConfirmButton";
 import { RepeatFields } from "../components/RepeatFields";
 import { SmartTimeInput } from "../components/SmartTimeInput";
 
@@ -55,6 +57,14 @@ const KIND_LABELS: Record<ScheduleKind, string> = {
   event: "Event",
   work: "Work",
 };
+
+function KindOptions() {
+  return Object.entries(KIND_LABELS).map(([kind, label]) => (
+    <option key={kind} value={kind}>
+      {label}
+    </option>
+  ));
+}
 
 interface SelectedTimetableItem {
   entry: TimetableDayEntry;
@@ -96,7 +106,7 @@ export function TimetableScreen({
   // Bulk select mode
   const [selectMode, setSelectMode] = useState(false);
   const [selectedBulkKeys, setSelectedBulkKeys] = useState<Set<string>>(() => new Set());
-  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [bulkDeleteArmed, setBulkDeleteArmed] = useState(false);
 
   const { hiddenKeys, scheduleDelete } = pendingDeletes;
 
@@ -177,6 +187,25 @@ export function TimetableScreen({
     [onError, onNotify, reloadAll],
   );
 
+  const handleSkip = async (item: NextUpScheduleItem, date: string, skipped: boolean) => {
+    try {
+      await api.setScheduleSkipped(item.id, date, skipped);
+      setEditingSelected(false);
+      await reloadAll();
+      const what = `"${item.title}" on ${formatDay(date)}`;
+      if (skipped) {
+        onNotify(`Skipped ${what}`, async () => {
+          await api.setScheduleSkipped(item.id, date, false);
+          await reloadAll();
+        });
+      } else {
+        onNotify(`Restored ${what}`);
+      }
+    } catch (err) {
+      onError(formatError(err));
+    }
+  };
+
   const startEditSelected = useCallback(() => {
     if (!selectedItem) return;
     if (selectedItem.entry.itemType === "schedule") {
@@ -247,7 +276,10 @@ export function TimetableScreen({
       setSelectedItem(null);
       setEditingSelected(false);
       await reloadAll();
-      onNotify(`Moved "${item.title}" to tomorrow`);
+      onNotify(`Moved "${item.title}" to tomorrow`, async () => {
+        await api.updateOneOffTask(item.id, { date: item.date });
+        await reloadAll();
+      });
     } catch (err) {
       onError(formatError(err));
     }
@@ -266,7 +298,6 @@ export function TimetableScreen({
       const count = await api.bulkDeleteTimetableItems(scheduleIds, oneOffIds);
       setSelectedBulkKeys(new Set());
       setSelectMode(false);
-      setConfirmBulkDelete(false);
       setSelectedItem(null);
       await reloadAll();
       onNotify(`Deleted ${count} timetable item${count === 1 ? "" : "s"}.`);
@@ -285,12 +316,16 @@ export function TimetableScreen({
   const selectedRepeat =
     selectedItem && repeatOf(`${selectedItem.entry.itemType}:${selectedItem.entry.id}`);
 
+  const selectedSkipped =
+    selectedItem?.entry.itemType === "schedule" && selectedItem.entry.skipped;
+
   const headingId = useId();
   const editWhenId = useId();
   const editWeekdayId = useId();
   const visibleDays =
     weekView?.days.filter((col) => {
-      if (dayRange === "7") return true;
+      // In many countries Sunday is a school day, so a day with something on it always shows.
+      if (dayRange === "7" || col.entries.length > 0) return true;
       const dow = new Date(`${col.date}T12:00:00Z`).getUTCDay();
       return dow !== 0 && dow !== 6;
     }) ?? [];
@@ -337,6 +372,7 @@ export function TimetableScreen({
                     ? "bg-[var(--surface-active)] text-[var(--text-main)]"
                     : "text-[var(--muted)] hover:text-[var(--text-main)]"
                 }`}
+                title="Hides Saturday and Sunday when they are empty"
                 onClick={() => setDayRange("5")}
               >
                 5-Day
@@ -372,7 +408,6 @@ export function TimetableScreen({
               onClick={() => {
                 setSelectMode((v) => !v);
                 setSelectedBulkKeys(new Set());
-                setConfirmBulkDelete(false);
               }}
             >
               {selectMode ? "Done selecting" : "Select"}
@@ -484,6 +519,7 @@ export function TimetableScreen({
                             : entry.itemType === "schedule" && entry.color
                               ? entry.color
                               : undefined;
+                        const isSkipped = entry.itemType === "schedule" && entry.skipped;
                         const isDone = entry.itemType !== "ics" && entry.done;
                         const timeLabel =
                           entry.itemType === "ics"
@@ -498,18 +534,20 @@ export function TimetableScreen({
                         const metaTag =
                           entry.itemType === "ics"
                             ? null
-                            : entry.itemType === "schedule"
-                              ? entry.roadmapName ??
-                                KIND_LABELS[(entry.kind as ScheduleKind) ?? "class"] ??
-                                entry.kind
-                              : "One-off";
+                            : entry.itemType === "oneOff"
+                              ? "One-off"
+                              : entry.skipped
+                                ? "Skipped"
+                                : entry.roadmapName ??
+                                  KIND_LABELS[(entry.kind as ScheduleKind) ?? "class"] ??
+                                  entry.kind;
 
                         return (
                           <button
                             key={`${entry.itemType}:${entry.id}:${col.date}`}
                             type="button"
                             className="sn-tt-entry"
-                            data-done={isDone}
+                            data-done={isDone || isSkipped}
                             data-selected={selectMode ? isBulkSelected : isSelected}
                             style={
                               entryColor
@@ -556,38 +594,18 @@ export function TimetableScreen({
             {selectedBulkKeys.size} item{selectedBulkKeys.size === 1 ? "" : "s"} selected (click blocks to toggle; .ics events are read-only)
           </span>
           <div className="flex items-center gap-2">
-            {confirmBulkDelete ? (
-              <>
-                <span className="text-xs text-[var(--danger)]">
-                  Delete {selectedBulkKeys.size} selected?
-                  {[...selectedBulkKeys].some((key) => repeatOf(key)) &&
-                    " Repeating blocks are removed from every date."}
-                </span>
-                <button
-                  type="button"
-                  className="sn-btn sn-btn-danger"
-                  onClick={() => void handleBulkDeleteSelected()}
-                >
-                  Confirm delete
-                </button>
-                <button
-                  type="button"
-                  className="sn-btn"
-                  onClick={() => setConfirmBulkDelete(false)}
-                >
-                  Cancel
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="sn-btn sn-btn-danger"
-                disabled={selectedBulkKeys.size === 0}
-                onClick={() => setConfirmBulkDelete(true)}
-              >
-                Delete selected ({selectedBulkKeys.size})
-              </button>
+            {bulkDeleteArmed && [...selectedBulkKeys].some((key) => repeatOf(key)) && (
+              <span className="text-xs text-[var(--danger)]">
+                Repeating blocks are removed from every date.
+              </span>
             )}
+            <ConfirmButton
+              label={`Delete selected (${selectedBulkKeys.size})`}
+              confirmLabel={`Delete ${selectedBulkKeys.size} selected?`}
+              disabled={selectedBulkKeys.size === 0}
+              onArmedChange={setBulkDeleteArmed}
+              onConfirm={() => void handleBulkDeleteSelected()}
+            />
           </div>
         </div>
       )}
@@ -613,7 +631,7 @@ export function TimetableScreen({
                 }}
                 aria-hidden="true"
               />
-              <span>{selectedItem.date}</span>
+              <span>{formatDay(selectedItem.date)}</span>
               <span>&middot;</span>
               <span className="tabular-nums">
                 {selectedItem.entry.itemType === "ics"
@@ -639,6 +657,7 @@ export function TimetableScreen({
             {selectedRepeat && (
               <div className="text-xs text-[var(--muted)]">
                 Repeats {selectedRepeat}. Editing or deleting it changes all dates.
+                {selectedSkipped && " This date is skipped."}
               </div>
             )}
           </div>
@@ -646,26 +665,28 @@ export function TimetableScreen({
           <div className="flex flex-wrap items-center gap-2">
             {selectedItem.entry.itemType !== "ics" && (
               <>
-                <button
-                  type="button"
-                  className="sn-btn sn-btn-primary"
-                  onClick={() => {
-                    if (selectedItem.entry.itemType === "schedule") {
-                      void handleToggleSchedule(
-                        selectedItem.entry,
-                        selectedItem.date,
-                        !selectedItem.entry.done,
-                      );
-                    } else if (selectedItem.entry.itemType === "oneOff") {
-                      void handleToggleOneOff(
-                        selectedItem.entry,
-                        !selectedItem.entry.done,
-                      );
-                    }
-                  }}
-                >
-                  {selectedItem.entry.done ? "Mark incomplete" : "Mark complete"}
-                </button>
+                {!selectedSkipped && (
+                  <button
+                    type="button"
+                    className="sn-btn sn-btn-primary"
+                    onClick={() => {
+                      if (selectedItem.entry.itemType === "schedule") {
+                        void handleToggleSchedule(
+                          selectedItem.entry,
+                          selectedItem.date,
+                          !selectedItem.entry.done,
+                        );
+                      } else if (selectedItem.entry.itemType === "oneOff") {
+                        void handleToggleOneOff(
+                          selectedItem.entry,
+                          !selectedItem.entry.done,
+                        );
+                      }
+                    }}
+                  >
+                    {selectedItem.entry.done ? "Mark incomplete" : "Mark complete"}
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -674,6 +695,22 @@ export function TimetableScreen({
                 >
                   Edit
                 </button>
+
+                {selectedRepeat && selectedItem.entry.itemType === "schedule" && (
+                  <button
+                    type="button"
+                    className={`sn-btn ${selectedSkipped ? "sn-btn-primary" : ""}`}
+                    onClick={() =>
+                      void handleSkip(
+                        selectedItem.entry as NextUpScheduleItem,
+                        selectedItem.date,
+                        !selectedSkipped,
+                      )
+                    }
+                  >
+                    {selectedSkipped ? "Restore this date" : "Skip this date"}
+                  </button>
+                )}
 
                 {selectedItem.entry.itemType === "oneOff" && (
                   <button
@@ -735,11 +772,7 @@ export function TimetableScreen({
                   value={editKind}
                   onChange={(e) => setEditKind(e.target.value as ScheduleKind)}
                 >
-                  <option value="class">Class</option>
-                  <option value="study">Study</option>
-                  <option value="task">Task</option>
-                  <option value="event">Event</option>
-                  <option value="work">Work</option>
+                  <KindOptions />
                 </select>
               </div>
               <div className="sm:col-span-2">
@@ -815,6 +848,9 @@ export function TimetableScreen({
                   <RepeatFields
                     date={editSchedDate}
                     repeat={editRepeat}
+                    skippedDates={
+                      schedules.find((s) => s.id === selectedItem.entry.id)?.skippedDates
+                    }
                     onDateChange={setEditSchedDate}
                     onRepeatChange={setEditRepeat}
                   />
@@ -827,7 +863,7 @@ export function TimetableScreen({
                   value={editRoadmapId}
                   onChange={(e) => setEditRoadmapId(e.target.value)}
                 >
-                  <option value="">Personal study (unlinked)</option>
+                  <option value="">None</option>
                   {roadmaps
                     .filter((r) => !r.archivedAt)
                     .map((r) => (
@@ -1103,11 +1139,7 @@ function AddRoutinePanel({
                 value={kind}
                 onChange={(e) => setKind(e.target.value as ScheduleKind)}
               >
-                <option value="class">Class</option>
-                <option value="study">Study</option>
-                <option value="task">Task</option>
-                <option value="event">Event</option>
-                <option value="work">Work</option>
+                <KindOptions />
               </select>
               <p className="mt-1 text-[11px] text-[var(--muted)]">
                 {kind === "class" || kind === "event"
@@ -1242,25 +1274,7 @@ function AddRoutinePanel({
           {!roadmapId && (
             <div>
               <span className="block text-[0.75rem] text-[var(--muted)] mb-1.5">Accent color</span>
-              <div className="flex flex-wrap gap-2">
-                {CURATED_SWATCHES.map((swatch) => (
-                  <button
-                    key={swatch.hex}
-                    type="button"
-                    className="sn-btn px-2.5 gap-2"
-                    aria-label={swatch.name}
-                    aria-pressed={color === swatch.hex}
-                    onClick={() => setColor(swatch.hex)}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="sn-swatch-dot"
-                      style={{ backgroundColor: swatch.hex }}
-                    />
-                    <span className="text-[0.75rem]">{swatch.name}</span>
-                  </button>
-                ))}
-              </div>
+              <ColorSwatches value={color} onChange={setColor} />
             </div>
           )}
 
@@ -1443,7 +1457,6 @@ function CalendarSourcesPanel({
   const [fileColor, setFileColor] = useState<string>(CURATED_SWATCHES[1].hex);
   const [importingFile, setImportingFile] = useState(false);
   const [busySourceId, setBusySourceId] = useState<string | null>(null);
-  const [confirmDeleteSourceId, setConfirmDeleteSourceId] = useState<string | null>(null);
   const [editingSourceId, setEditingSourceId] = useState<string | null>(null);
   const [editSourceName, setEditSourceName] = useState("");
   const [editSourceUrl, setEditSourceUrl] = useState("");
@@ -1642,38 +1655,12 @@ function CalendarSourcesPanel({
                         </button>
                       )}
 
-                      {confirmDeleteSourceId === src.id ? (
-                        <>
-                          <button
-                            type="button"
-                            className="sn-btn sn-btn-danger"
-                            disabled={isBusy}
-                            onClick={() => {
-                              setConfirmDeleteSourceId(null);
-                              void handleDelete(src);
-                            }}
-                          >
-                            Confirm remove
-                          </button>
-                          <button
-                            type="button"
-                            className="sn-btn"
-                            disabled={isBusy}
-                            onClick={() => setConfirmDeleteSourceId(null)}
-                          >
-                            Cancel
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          className="sn-btn sn-btn-danger"
-                          disabled={isBusy}
-                          onClick={() => setConfirmDeleteSourceId(src.id)}
-                        >
-                          Remove
-                        </button>
-                      )}
+                      <ConfirmButton
+                        label="Remove"
+                        confirmLabel="Confirm remove"
+                        disabled={isBusy}
+                        onConfirm={() => void handleDelete(src)}
+                      />
                     </div>
                     {editingSourceId === src.id && (
                       <form
@@ -1820,24 +1807,7 @@ function CalendarSourcesPanel({
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {CURATED_SWATCHES.map((sw) => (
-                      <button
-                        key={sw.hex}
-                        type="button"
-                        className="sn-btn px-2.5 gap-2"
-                        aria-pressed={urlColor === sw.hex}
-                        onClick={() => setUrlColor(sw.hex)}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className="sn-swatch-dot"
-                          style={{ backgroundColor: sw.hex }}
-                        />
-                        <span className="text-[0.75rem]">{sw.name}</span>
-                      </button>
-                    ))}
-                  </div>
+                  <ColorSwatches value={urlColor} onChange={setUrlColor} />
 
                   <button type="submit" className="sn-btn sn-btn-primary" disabled={subscribing}>
                     {subscribing ? "Fetching…" : "Subscribe"}
@@ -1884,24 +1854,7 @@ function CalendarSourcesPanel({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  {CURATED_SWATCHES.map((sw) => (
-                    <button
-                      key={sw.hex}
-                      type="button"
-                      className="sn-btn px-2.5 gap-2"
-                      aria-pressed={fileColor === sw.hex}
-                      onClick={() => setFileColor(sw.hex)}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="sn-swatch-dot"
-                        style={{ backgroundColor: sw.hex }}
-                      />
-                      <span className="text-[0.75rem]">{sw.name}</span>
-                    </button>
-                  ))}
-                </div>
+                <ColorSwatches value={fileColor} onChange={setFileColor} />
               </div>
             )}
           </div>

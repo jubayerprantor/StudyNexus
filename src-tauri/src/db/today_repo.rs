@@ -493,16 +493,6 @@ pub fn toggle_schedule_completion(
     Ok(done)
 }
 
-/// Deletes all completed one-off tasks (`completed_at IS NOT NULL`) and returns the deleted count.
-/// Strictly scoped to `one_off_task`; never touches Roadmap topics or Timetable schedules.
-pub fn clear_completed_one_off_tasks(conn: &Connection) -> Result<usize, DbError> {
-    let deleted = conn.execute(
-        "DELETE FROM one_off_task WHERE completed_at IS NOT NULL",
-        [],
-    )?;
-    Ok(deleted)
-}
-
 /// Returns today's calendar date in the user's configured timezone.
 pub fn current_local_date(conn: &Connection, now_utc: DateTime<Utc>) -> Result<NaiveDate, DbError> {
     let settings = get_settings(conn)?;

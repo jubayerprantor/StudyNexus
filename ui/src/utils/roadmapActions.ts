@@ -1,6 +1,6 @@
 import { api } from "../api";
 import type { RoadmapSummary } from "../types";
-import { formatError } from "./format";
+import { fileSlug, formatError } from "./format";
 import { saveMarkdown } from "./saveMarkdown";
 
 interface RoadmapActionsOptions {
@@ -99,8 +99,11 @@ export function roadmapActions({ onDataChanged, onNotify, onError }: RoadmapActi
     exportMarkdown: async (roadmap: RoadmapSummary) => {
       try {
         const markdown = await api.exportRoadmapMarkdown(roadmap.id);
-        const slug = roadmap.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "roadmap";
-        const message = await saveMarkdown(`${slug}.md`, markdown, `${nameOf([roadmap])} Markdown`);
+        const message = await saveMarkdown(
+          `${fileSlug(roadmap.name)}.md`,
+          markdown,
+          `${nameOf([roadmap])} Markdown`,
+        );
         if (message) onNotify(message);
       } catch (err) {
         onError(formatError(err));

@@ -123,6 +123,10 @@ export const api = {
       topics?: { title: string; done?: boolean }[];
     },
   ) => invoke<MilestoneWithTopics>("add_milestone", { roadmapId, input }),
+  updateMilestone: (
+    milestoneId: string,
+    input: { title?: string; objective?: string | null; durationDays?: number },
+  ) => invoke<void>("update_milestone", { milestoneId, input }),
   deleteMilestone: (milestoneId: string) =>
     invoke<void>("delete_milestone", { milestoneId }),
   reorderMilestones: (roadmapId: string, orderedIds: string[]) =>
@@ -218,16 +222,14 @@ export const api = {
     invoke<NextUpOneOffItem>("toggle_one_off_task", { taskId, done }),
   deleteOneOffTask: (taskId: string) =>
     invoke<void>("delete_one_off_task", { taskId }),
-  clearCompletedOneOffTasks: () =>
-    invoke<number>("clear_completed_one_off_tasks"),
   toggleScheduleCompletion: (scheduleId: string, date: string, done: boolean) =>
     invoke<boolean>("toggle_schedule_completion", { scheduleId, date, done }),
 
   getTimetableWeek: (weekOffset = 0) =>
     invoke<TimetableWeekView>("get_timetable_week", { weekOffset }),
   listSchedules: () => invoke<ScheduleRecord[]>("list_schedules"),
-  previewRepeatDates: (date: string, repeat: ScheduleRepeat) =>
-    invoke<string[]>("preview_repeat_dates", { date, repeat }),
+  previewRepeatDates: (date: string, repeat: ScheduleRepeat, skippedDates: string[]) =>
+    invoke<string[]>("preview_repeat_dates", { date, repeat, skippedDates }),
   createSchedule: (input: {
     title: string;
     kind: ScheduleKind;
@@ -253,6 +255,8 @@ export const api = {
       color?: string | null;
     },
   ) => invoke<ScheduleRecord>("update_schedule", { scheduleId, input }),
+  setScheduleSkipped: (scheduleId: string, date: string, skipped: boolean) =>
+    invoke<ScheduleRecord>("set_schedule_skipped", { scheduleId, date, skipped }),
   deleteSchedule: (scheduleId: string) =>
     invoke<void>("delete_schedule", { scheduleId }),
   bulkDeleteTimetableItems: (scheduleIds: string[], oneOffIds: string[]) =>

@@ -1,7 +1,7 @@
 //! Tauri commands for study sessions and derived stats.
 
 use chrono::Utc;
-use tauri::State;
+use tauri::{AppHandle, Runtime, State};
 
 use crate::db::models::{
     AnalyticsOverview, LogSessionInput, OverallStats, SessionFilter, SessionRecord,
@@ -10,15 +10,20 @@ use crate::db::models::{
 use crate::db::session_repo;
 use crate::state::AppState;
 
-use super::CommandError;
+use super::{notify_data_changed, CommandError};
 
 #[tauri::command]
-pub fn log_session(
+pub fn log_session<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     input: LogSessionInput,
 ) -> Result<SessionRecord, CommandError> {
-    let mut db = state.lock_db()?;
-    Ok(session_repo::log_session(db.conn_mut(), input)?)
+    let result = {
+        let mut db = state.lock_db()?;
+        session_repo::log_session(db.conn_mut(), input)?
+    };
+    notify_data_changed(&app);
+    Ok(result)
 }
 
 #[tauri::command]
@@ -34,35 +39,46 @@ pub fn list_sessions(
 }
 
 #[tauri::command]
-pub fn update_session(
+pub fn update_session<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     session_id: String,
     input: UpdateSessionInput,
 ) -> Result<SessionRecord, CommandError> {
-    let mut db = state.lock_db()?;
-    Ok(session_repo::update_session(
-        db.conn_mut(),
-        &session_id,
-        input,
-    )?)
+    let result = {
+        let mut db = state.lock_db()?;
+        session_repo::update_session(db.conn_mut(), &session_id, input)?
+    };
+    notify_data_changed(&app);
+    Ok(result)
 }
 
 #[tauri::command]
-pub fn delete_session(state: State<'_, AppState>, session_id: String) -> Result<(), CommandError> {
-    let mut db = state.lock_db()?;
-    Ok(session_repo::delete_session(db.conn_mut(), &session_id)?)
+pub fn delete_session<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<(), CommandError> {
+    {
+        let mut db = state.lock_db()?;
+        session_repo::delete_session(db.conn_mut(), &session_id)?;
+    }
+    notify_data_changed(&app);
+    Ok(())
 }
 
 #[tauri::command]
-pub fn bulk_delete_sessions(
+pub fn bulk_delete_sessions<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     session_ids: Vec<String>,
 ) -> Result<usize, CommandError> {
-    let mut db = state.lock_db()?;
-    Ok(session_repo::bulk_delete_sessions(
-        db.conn_mut(),
-        &session_ids,
-    )?)
+    let result = {
+        let mut db = state.lock_db()?;
+        session_repo::bulk_delete_sessions(db.conn_mut(), &session_ids)?
+    };
+    notify_data_changed(&app);
+    Ok(result)
 }
 
 #[tauri::command]

@@ -3,7 +3,8 @@ import type { MouseEvent } from "react";
 import type { AppScreen } from "../types";
 import { BrandMark } from "./BrandMark";
 import { ContrastThemeIcon, SnowflakeFreezeIcon } from "./Icons";
-import { formatClock, isTauriRuntime } from "../utils/format";
+import { formatClock } from "../utils/format";
+import { isTauriRuntime } from "../utils/runtime";
 
 interface TitlebarProps {
   activeScreen: AppScreen;
@@ -64,6 +65,8 @@ export function Titlebar({
     void getCurrentWindow().close().catch(() => {});
   };
 
+  const freezeText = `${freezesRemaining} freeze${freezesRemaining === 1 ? "" : "s"} available`;
+
   return (
     <header className="sn-topbar">
       {/* Top-Left Concave Tab — seamlessly merges into sidebar */}
@@ -108,17 +111,17 @@ export function Titlebar({
             className="sn-streak-pill"
             title={
               showStreakPill && showFreezes
-                ? `${displayStreak} day streak · ${freezesRemaining} freezes available`
+                ? `${displayStreak} day streak · ${freezeText}`
                 : showStreakPill
                   ? `${displayStreak} day streak`
-                  : `${freezesRemaining} freezes available`
+                  : `${freezeText}`
             }
             aria-label={
               showStreakPill && showFreezes
-                ? `${displayStreak} day streak, ${freezesRemaining} freezes available`
+                ? `${displayStreak} day streak, ${freezeText}`
                 : showStreakPill
                   ? `${displayStreak} day streak`
-                  : `${freezesRemaining} freezes available`
+                  : `${freezeText}`
             }
             onClick={onOpenAnalytics}
           >

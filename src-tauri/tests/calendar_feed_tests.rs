@@ -109,6 +109,41 @@ fn reminders_fire_only_on_the_day_an_event_starts() {
 }
 
 #[test]
+fn a_class_just_after_midnight_is_reminded_the_evening_before() {
+    let feed = MULTI_DAY.replace("SUMMARY:Trip", "SUMMARY:Night lab");
+    let (db, id) = database_with_feed();
+    timetable_repo::update_ics_source_raw(db.conn(), &id, &feed, at("2026-12-01T09:00:00Z"))
+        .unwrap();
+    db.conn()
+        .execute_batch(
+            "INSERT INTO schedule (id, title, kind, day_of_week, start_time, end_time, created_at, updated_at)
+             VALUES ('late', 'Night class', 'class', 5, '00:05', '01:00', '2026', '2026');",
+        )
+        .unwrap();
+    let prefs = StoredDesktopPrefs {
+        class_reminder_minutes: 10,
+        ..Default::default()
+    };
+    // Friday 11 December 2026 starts five minutes later.
+    let now = at("2026-12-10T23:55:30Z");
+    let tomorrow =
+        today_repo::get_today_overview(db.conn(), now + chrono::Duration::minutes(10)).unwrap();
+    let today = today_repo::get_today_overview(db.conn(), now).unwrap();
+    let mut fired = Default::default();
+    let mut titles = Vec::new();
+    for _ in 0..2 {
+        for day in [&today, &tomorrow] {
+            titles.extend(
+                evaluate_due_reminders(now, chrono_tz::UTC, day, true, 0, &prefs, &mut fired)
+                    .into_iter()
+                    .map(|r| r.title),
+            );
+        }
+    }
+    assert_eq!(titles, ["Night class in 10 min"]);
+}
+
+#[test]
 fn an_exported_roadmap_imports_unchanged() {
     let db = Database::open_in_memory().unwrap();
     db.conn()
@@ -141,4 +176,54 @@ fn an_exported_roadmap_imports_unchanged() {
         ("Vec<T>", "x < y")
     );
     assert!(rows[1].topics.is_empty());
+}
+
+#[test]
+fn repeating_tasks_and_study_blocks_are_reminded_at_their_start() {
+    let (db, _) = database_with_feed();
+    // Thursday 10 December 2026.
+    db.conn()
+        .execute_batch(
+            "INSERT INTO schedule (id, title, kind, day_of_week, date, start_time, end_time, created_at, updated_at) VALUES
+             ('rev', 'Revision', 'study', 4, NULL, '18:00', '19:00', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+             ('lec', 'Lecture', 'class', 4, NULL, '18:00', '19:00', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+             ('rent', 'Pay rent', 'task', NULL, '2026-12-09', '18:00', '18:15', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+             ('bins', 'Bins out', 'task', NULL, '2026-12-10', '18:00', '18:15', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');",
+        )
+        .unwrap();
+    let titles = |now: &str, enabled: bool, done: bool| {
+        let now = at(now);
+        if done {
+            today_repo::toggle_schedule_completion(db.conn(), "bins", "2026-12-10", true).unwrap();
+        }
+        let day = today_repo::get_today_overview(db.conn(), now).unwrap();
+        let prefs = StoredDesktopPrefs {
+            task_reminders_enabled: enabled,
+            ..Default::default()
+        };
+        let mut found: Vec<String> = Vec::new();
+        let mut fired = Default::default();
+        for _ in 0..2 {
+            found.extend(
+                evaluate_due_reminders(now, chrono_tz::UTC, &day, true, 0, &prefs, &mut fired)
+                    .into_iter()
+                    .map(|r| r.title),
+            );
+        }
+        found.sort();
+        found
+    };
+    // The overdue rent is still on Today, but it was reminded yesterday.
+    assert_eq!(
+        titles("2026-12-10T18:00:30Z", true, false),
+        ["Task reminder: Bins out", "Time to study: Revision"]
+    );
+    assert!(titles("2026-12-10T18:00:30Z", false, false).is_empty());
+    assert!(titles("2026-12-10T17:50:30Z", true, false)
+        .iter()
+        .all(|t| t == "Lecture in 10 min"));
+    assert_eq!(
+        titles("2026-12-10T18:00:30Z", true, true),
+        ["Time to study: Revision"]
+    );
 }

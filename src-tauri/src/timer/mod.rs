@@ -4,8 +4,11 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use chrono::{DateTime, Utc};
+use chrono_tz::Tz;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
+use studynexus_core::streak::{local_date_in_tz, parse_timezone};
 use studynexus_core::timer::{TimerConfig, TimerEvent, TimerMode, TimerPhase, TimerState};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
@@ -814,6 +817,8 @@ impl TimerService {
     }
 
     /// Updates session title, linked roadmap, or linked topic (clearing nonexistent IDs).
+    /// Moving an active session from one topic to another first logs the time spent on the old
+    /// one. Time without a topic goes to the first topic picked, since that is late linking.
     pub fn configure_session(
         &self,
         db: &Arc<Mutex<Database>>,
@@ -857,11 +862,20 @@ impl TimerService {
 
         let now_ms = self.now_ms();
         let point = self.rollback_point()?;
-        let (state_snapshot, payload) = {
+        let (events, state_snapshot, payload) = {
             let mut rt = self
                 .inner
                 .lock()
                 .map_err(|_| DbError::Validation("timer mutex poisoned".into()))?;
+            let leaves_topic = rt.state.topic_id.is_some()
+                && validated_topic
+                    .as_ref()
+                    .is_some_and(|next| *next != rt.state.topic_id);
+            let events = if leaves_topic {
+                rt.state.split_session(now_ms)
+            } else {
+                Vec::new()
+            };
             if let Some(title) = input.title {
                 let trimmed = title.trim();
                 rt.state.title = if trimmed.is_empty() {
@@ -877,17 +891,25 @@ impl TimerService {
                 rt.state.topic_id = topic_id;
             }
             let payload = payload_from_runtime(&rt, now_ms);
-            (rt.state.clone(), payload)
+            self.notify.notify_all();
+            (events, rt.state.clone(), payload)
         };
 
-        if state_snapshot.phase != TimerPhase::Idle {
-            self.or_roll_back(point, "configure_session", save_state(db, &state_snapshot))?;
-        }
+        let (logged_session, discarded_short_secs) =
+            if state_snapshot.phase != TimerPhase::Idle || !events.is_empty() {
+                self.or_roll_back(
+                    point,
+                    "configure_session",
+                    apply_events_and_checkpoint(db, &state_snapshot, &events),
+                )?
+            } else {
+                (None, None)
+            };
 
         Ok(TimerActionResult {
             timer: payload,
-            logged_session: None,
-            discarded_short_secs: None,
+            logged_session,
+            discarded_short_secs,
         })
     }
 
@@ -1105,6 +1127,17 @@ fn payload_from_runtime(rt: &TimerRuntime, now_ms: u64) -> TimerSyncPayload {
     }
 }
 
+/// When to say a session that just ended took place. One that ran past midnight belongs to the day
+/// that holds most of it, not to the day it ended.
+fn occurred_at(now: DateTime<Utc>, duration_minutes: u32, tz: Tz) -> DateTime<Utc> {
+    let start = now - chrono::Duration::minutes(i64::from(duration_minutes));
+    if local_date_in_tz(start, tz) == local_date_in_tz(now, tz) {
+        now
+    } else {
+        now - chrono::Duration::minutes(i64::from(duration_minutes)) / 2
+    }
+}
+
 fn apply_events_and_checkpoint(
     db: &Arc<Mutex<Database>>,
     state_snapshot: &TimerState,
@@ -1137,6 +1170,7 @@ fn apply_events_and_checkpoint(
                         .ok()
                 });
 
+                let tz = parse_timezone(&settings_repo::get_settings(guard.conn())?.timezone)?;
                 let session = session_repo::log_session(
                     guard.conn_mut(),
                     LogSessionInput {
@@ -1148,7 +1182,7 @@ fn apply_events_and_checkpoint(
                         duration_minutes: i64::from(completed.duration_minutes),
                         interruptions: i64::from(completed.interruptions),
                         notes: None,
-                        occurred_at: None,
+                        occurred_at: Some(occurred_at(Utc::now(), completed.duration_minutes, tz)),
                     },
                 )?;
                 logged = Some(session);
@@ -1235,4 +1269,21 @@ pub fn trigger_daily_auto_backup_if_due<R: Runtime>(
         }
         let _ = app_handle.emit("backup-sync:changed", ());
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_session_past_midnight_belongs_to_the_day_with_most_of_it() {
+        let tz: Tz = "Asia/Dhaka".parse().unwrap();
+        let local_day = |now: &str, minutes| {
+            let now = DateTime::parse_from_rfc3339(now).unwrap().to_utc();
+            local_date_in_tz(occurred_at(now, minutes, tz), tz).to_string()
+        };
+        assert_eq!(local_day("2026-12-25T00:30:00+06:00", 90), "2026-12-24");
+        assert_eq!(local_day("2026-12-25T00:50:00+06:00", 60), "2026-12-25");
+        assert_eq!(local_day("2026-12-25T10:00:00+06:00", 60), "2026-12-25");
+    }
 }

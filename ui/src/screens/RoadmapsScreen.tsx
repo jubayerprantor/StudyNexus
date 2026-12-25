@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { api } from "../api";
+import { ColorSwatches } from "../components/ColorSwatches";
 import { ConfirmButton } from "../components/ConfirmButton";
 import { RoadmapDetailView } from "../components/RoadmapDetailView";
 import { RoadmapMenu } from "../components/RoadmapMenu";
@@ -8,10 +9,9 @@ import {
   type NextUpTopicItem,
   type ParsedMilestone,
   type RoadmapSummary,
-  type TimerMode,
 } from "../types";
 import type { PendingDeletes } from "../utils/delayedDelete";
-import { formatDuration, formatError } from "../utils/format";
+import { formatDuration, formatError, splitCommaList } from "../utils/format";
 import { describeDeletion, roadmapActions } from "../utils/roadmapActions";
 
 interface RoadmapsScreenProps {
@@ -68,7 +68,6 @@ export function RoadmapsScreen({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [targetDays, setTargetDays] = useState(45);
-  const [timerStyle, setTimerStyle] = useState<TimerMode>("focus");
   const [color, setColor] = useState<string>(CURATED_SWATCHES[0].hex);
   const [isPinned, setIsPinned] = useState(true);
   const [initialTopics, setInitialTopics] = useState("");
@@ -81,7 +80,6 @@ export function RoadmapsScreen({
   const nameId = useId();
   const descId = useId();
   const daysId = useId();
-  const timerId = useId();
   const pinId = useId();
   const topicsId = useId();
   const mdId = useId();
@@ -146,6 +144,7 @@ export function RoadmapsScreen({
     e.preventDefault();
     const trimmedName = name.trim();
     if (!trimmedName) return;
+    const topics = splitCommaList(initialTopics).map((title) => ({ title }));
 
     try {
       const created =
@@ -155,7 +154,6 @@ export function RoadmapsScreen({
               description: description.trim() || null,
               color,
               targetDays: Math.max(1, targetDays || 45),
-              defaultTimerStyle: timerStyle,
               isPinned,
               markdown,
             })
@@ -164,24 +162,9 @@ export function RoadmapsScreen({
               description: description.trim() || null,
               color,
               targetDays: Math.max(1, targetDays || 45),
-              defaultTimerStyle: timerStyle,
               isPinned,
-              milestones: initialTopics
-                .split(",")
-                .map((t) => t.trim())
-                .filter(Boolean)
-                .length > 0
-                ? [
-                    {
-                      title: "Milestone 1",
-                      topics: initialTopics
-                        .split(",")
-                        .map((t) => t.trim())
-                        .filter(Boolean)
-                        .map((title) => ({ title })),
-                    },
-                  ]
-                : [],
+              milestones:
+                topics.length > 0 ? [{ title: "Milestone 1", topics }] : [],
             });
 
       setName("");
@@ -397,38 +380,6 @@ export function RoadmapsScreen({
                   )}
                 </div>
 
-                <div>
-                  <span id={timerId} className="section-lbl mb-1.5 block">
-                    Default timer
-                  </span>
-                  <div className="grid grid-cols-3 gap-2" role="group" aria-labelledby={timerId}>
-                    {(
-                      [
-                        { id: "focus", label: "Focus" },
-                        { id: "pomodoro", label: "Pomodoro" },
-                        { id: "continuous", label: "Continuous" },
-                      ] as const
-                    ).map((opt) => {
-                      const active = timerStyle === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          aria-pressed={active}
-                          className={`sn-btn justify-center ${
-                            active
-                              ? "bg-[var(--surface-active)] border-[var(--accent)] text-[var(--ink)]"
-                              : ""
-                          }`}
-                          onClick={() => setTimerStyle(opt.id)}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
                 {createMode === "quick" ? (
                   <div>
                     <label htmlFor={descId} className="section-lbl mb-1.5 block">
@@ -556,31 +507,7 @@ export function RoadmapsScreen({
 
                 <fieldset className="border-0 p-0">
                   <legend className="section-lbl mb-2">Color swatch</legend>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    {CURATED_SWATCHES.map((sw) => {
-                      const selected = color === sw.hex;
-                      return (
-                        <button
-                          key={sw.hex}
-                          type="button"
-                          className="sn-btn"
-                          aria-pressed={selected}
-                          style={{
-                            borderColor: selected ? "var(--ink)" : "var(--border)",
-                            backgroundColor: selected ? "var(--bg-active)" : "var(--bg)",
-                          }}
-                          onClick={() => setColor(sw.hex)}
-                        >
-                          <span
-                            className="sn-swatch-dot"
-                            style={{ backgroundColor: sw.hex }}
-                            aria-hidden="true"
-                          />
-                          <span>{sw.name}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <ColorSwatches value={color} onChange={setColor} />
                 </fieldset>
 
                 <label htmlFor={pinId} className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 text-sm">
@@ -615,7 +542,7 @@ export function RoadmapsScreen({
       ) : (
         <div className="sn-screen-scroll-pane">
           {loading ? (
-            <p className="text-sm text-[var(--muted)]">Loading roadmaps...</p>
+            <p className="text-sm text-[var(--muted)]">Loading roadmaps…</p>
           ) : roadmaps.length === 0 ? (
             <div className="sn-empty-block">
               <h2 className="mb-1.5 text-base font-semibold">

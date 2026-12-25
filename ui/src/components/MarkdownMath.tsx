@@ -1,19 +1,10 @@
 import katex from "katex";
 import { Fragment, memo, type ReactNode, useMemo } from "react";
-import { api } from "../api";
+import { openExternalLink } from "../utils/runtime";
 
 interface MarkdownMathProps {
   content: string;
   className?: string;
-}
-
-function openLink(url: string) {
-  if (!/^https?:\/\//i.test(url.trim())) return;
-  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
-    void api.openExternalUrl(url).catch(() => {});
-  } else {
-    window.open(url, "_blank", "noopener,noreferrer");
-  }
 }
 
 function escapeHtml(raw: string): string {
@@ -255,7 +246,7 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
             className="sn-md-link"
             onClick={(e) => {
               e.preventDefault();
-              openLink(href);
+              openExternalLink(href);
             }}
           >
             {label}
@@ -276,7 +267,7 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
           className="sn-md-link"
           onClick={(e) => {
             e.preventDefault();
-            openLink(token);
+            openExternalLink(token);
           }}
         >
           {token}

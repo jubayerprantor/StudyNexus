@@ -138,3 +138,18 @@ it("deletes what is pending when the app closes", async () => {
   });
   expect(commit).toHaveBeenCalledTimes(1);
 });
+
+it("deletes several items together and undoes them together", async () => {
+  const { result } = setup();
+  const commit = vi.fn(async () => {});
+  const keys = ["oneOff:1", "oneOff:2"] as const;
+  act(() => result.current.scheduleDelete([...keys], "2 completed tasks", commit));
+  expect(result.current.toasts[0].message).toBe("Deleted 2 completed tasks");
+  expect([...result.current.hiddenKeys]).toEqual(keys);
+  await act(() => result.current.undoToast(result.current.toasts[0].id));
+  expect(result.current.hiddenKeys.size).toBe(0);
+
+  act(() => result.current.scheduleDelete([...keys], "2 completed tasks", commit));
+  await wait(8000);
+  expect(commit).toHaveBeenCalledTimes(1);
+});

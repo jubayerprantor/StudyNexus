@@ -1,4 +1,5 @@
 import { api } from "../api";
+import { isTauriRuntime } from "./runtime";
 
 /** Saves Markdown to a file. Resolves to the message to show, or null if the user cancelled. */
 export async function saveMarkdown(
@@ -6,7 +7,7 @@ export async function saveMarkdown(
   markdown: string,
   label: string,
 ): Promise<string | null> {
-  if ("__TAURI_INTERNALS__" in window) {
+  if (isTauriRuntime()) {
     const savedPath = await api.saveMarkdownFile(fileName, markdown);
     return savedPath ? `Saved ${label} to ${savedPath}` : null;
   }

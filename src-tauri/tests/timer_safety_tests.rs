@@ -207,3 +207,48 @@ fn paused_session_survives_a_replace_followed_by_a_crash() {
     // No shutdown checkpoint here: a crash leaves only what is already saved.
     assert_eq!(checkpoint_links(&db), (None, None));
 }
+
+#[test]
+fn moving_a_session_to_another_topic_keeps_earlier_time_on_the_old_one() {
+    let db = seeded();
+    db.lock()
+        .unwrap()
+        .conn()
+        .execute_batch(&format!(
+            "INSERT INTO topic (id, milestone_id, title, created_at, updated_at)
+                VALUES ('t2', 'm', 'DFS', '{NOW}', '{NOW}');"
+        ))
+        .unwrap();
+    let timer = linked_session(&db);
+    timer.force_checkpoint(&db).unwrap();
+    // Pretend that 20 minutes have passed, then reopen the app.
+    db.lock()
+        .unwrap()
+        .conn()
+        .execute("UPDATE timer_checkpoint SET phase_elapsed_ms = 1200000", [])
+        .unwrap();
+    let timer_after = TimerService::initialize(&db).unwrap();
+    drop(timer);
+    let moved = timer_after
+        .configure_session(
+            &db,
+            ConfigureTimerSessionInput {
+                title: Some("DFS".into()),
+                roadmap_id: Some(Some("r".into())),
+                topic_id: Some(Some("t2".into())),
+            },
+        )
+        .unwrap();
+    let logged = moved.logged_session.expect("the BFS time must be logged");
+    assert_eq!(
+        (
+            logged.title.as_str(),
+            logged.topic_id.as_deref(),
+            logged.duration_minutes
+        ),
+        ("BFS", Some("t"), 20)
+    );
+    assert_eq!(moved.timer.topic_id.as_deref(), Some("t2"));
+    assert_eq!(moved.timer.phase_target_secs, 5 * 60);
+    assert_eq!(checkpoint_links(&db).1.as_deref(), Some("t2"));
+}

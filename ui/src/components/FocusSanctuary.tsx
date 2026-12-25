@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { RoadmapSummary, SettingsRecord, TimerSyncPayload } from "../types";
 import { formatClock } from "../utils/format";
+import { PERSONAL_SESSION_TITLE } from "../utils/sessions";
 import { ContrastThemeIcon } from "./Icons";
 
 interface FocusSanctuaryProps {
@@ -248,7 +249,7 @@ export function FocusSanctuary({
         )}
 
         <h2 className="text-xl font-semibold tracking-tight text-[var(--ink)]">
-          {timer?.title || "Personal study session"}
+          {timer?.title || PERSONAL_SESSION_TITLE}
         </h2>
 
         <div
@@ -289,7 +290,7 @@ export function FocusSanctuary({
             </button>
           )}
 
-          {timer?.mode !== "continuous" && timer?.phase !== "break" && (
+          {timer?.mode !== "continuous" && (
             <button
               type="button"
               className="sn-btn tabular"

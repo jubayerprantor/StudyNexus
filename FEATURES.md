@@ -57,7 +57,7 @@ StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full work
 
 ### Creating & Organizing Roadmaps
 - Switch between **Active**, **Archived**, and **Create** sub-tabs on the **Roadmaps** screen.
-- **Create → Manual:** Set roadmap name, target days, default timer duration, description, first milestone topics, `8px × 8px` accent swatch, and sidebar pinning in a 2-column layout.
+- **Create → Manual:** Set roadmap name, target days, description, first milestone topics, `8px × 8px` accent swatch, and sidebar pinning in a 2-column layout.
 - **Create → Markdown:** Copy the built-in 5-column prompt (`Start Day | Milestone | Objective | Topics | Duration`), paste a Markdown table on the left, and inspect the live **Parsed Milestones Preview** on the right before creating (`Target days` auto-calculates from the milestone `Duration` column).
 - Pin key roadmaps to the sidebar for 1-click access and live progress tracking.
 - **`⋯` menu:** The list and the roadmap page share one menu: **Export as Markdown** and **Archive** for active roadmaps, **Export as Markdown** and **Delete permanently** for archived ones.
@@ -73,7 +73,7 @@ StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full work
 
 ### Roadmap `Notes & Resources` & `Study Sheet`
 - Toggle between **List**, **Notes & Resources**, and **Study Sheet** at the top of any Roadmap detail view.
-- **List:** Reorder milestones (`Move up` / `Move down`) and topics (`Rename | Up | Down | Move to Milestone… | Remove`), with logged-time badges on topics and milestones.
+- **List:** Edit a milestone's title, objective and duration (`Edit`), reorder milestones (`Move up` / `Move down`) and topics (`Rename | Up | Down | Move to Milestone… | Remove`), with logged-time badges on topics and milestones.
 - **Notes & Resources:** Edit the **Roadmap Scratchpad** (`Write | Preview` with Markdown & KaTeX) and manage **Roadmap Resources** (icons for `Link`, `Video`, `YouTube`, `Book`, `Doc`, or inline `Custom…` labels, inline **Edit**, external browser open, and 5-second **Undo** delete).
 - **Study Sheet:** Automatically compiles the roadmap scratchpad, roadmap resources, every topic's Markdown/KaTeX notes, and all attached resource links in milestone order into one clean, readable document.
 - Click **Export Study Sheet (.md)** (or **Export Markdown**) to open the native **Save As** dialog and write the `.md` file to your chosen folder (the saved path is shown in the confirmation toast).
@@ -87,12 +87,13 @@ StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full work
 - **Add:** Create routines (`Class`, `Study`, `Task`, `Event`, `Work`) or dated one-off tasks with live helper descriptions.
   - **Weekly repeat:** the same weekdays every week.
   - **By date:** a single date, or one that repeats every 2 weeks, every month, every 2 months, or a custom number of days, weeks, or months, with an optional end date. The form previews the next dates. A monthly routine on the 29th–31st uses the last day of shorter months.
+  - **Skip this date:** Select a repeating block to skip only that date, for a holiday or a cancelled class. It leaves Today and sends no reminder. The timetable keeps it, crossed out and marked `Skipped`, so you can restore it.
   - A `Task` added by date stays on **Today** as `Overdue` until you tick it or its next date arrives. Other routines are only shown on their day.
 - **Feeds (.ics):** Subscribe to remote `.ics` calendar URLs or import local `.ics` files. StudyNexus expands `RRULE` recurrences locally in Rust (`studynexus-core`), shows moved or cancelled dates and multi-day events on the right days, understands Outlook time zone names, skips events it cannot read (and says how many), lets you edit feed names/colors/URLs or toggle visibility anytime, and automatically refreshes active URL feeds ~15s after startup and every **60 minutes** (keeping cached events untouched offline).
 
 ### Notifications & Reminders (**Settings → Focus**, **Streaks**, & **System**)
 - **Class & `.ics` event pre-reminders:** `Off | 5 min | 10 min | 15 min` (default `10 min` before start).
-- **Timed one-off task reminders:** Optional native notification at the task's scheduled time.
+- **Task and study block reminders:** Optional native notification at the scheduled time of one-off tasks and of repeating tasks and study blocks.
 - **Daily streak reminder:** Optional native notification at a chosen time (default `20:00`, off by default) if you haven't met your daily streak minimum yet.
 - Built-in 30-second ticker with `(local_date, item_id, kind, trigger_time)` deduplication and a `[0..=2 min]` wake-from-sleep guard so waking a device never blasts stale reminders.
 

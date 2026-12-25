@@ -19,6 +19,14 @@ export function ContrastThemeIcon({ size = 15, className }: { size?: number; cla
   );
 }
 
+export function CloseIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} {...BASE_SVG_PROPS} strokeWidth={1.8}>
+      <path d="M6 6l12 12M18 6L6 18" />
+    </svg>
+  );
+}
+
 export function SnowflakeFreezeIcon({
   size = 14,
   className,

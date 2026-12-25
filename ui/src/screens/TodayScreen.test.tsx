@@ -2,6 +2,8 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { expect, it, vi } from "vitest";
+import { mockApi } from "../test/mockApi";
+import { formatDay } from "../utils/repeat";
 import { TodayScreen } from "./TodayScreen";
 
 type Props = ComponentProps<typeof TodayScreen>;
@@ -48,6 +50,7 @@ it("discards a recovered session without logging it", async () => {
 
   // The recovery banner comes first; the timer card has its own discard control.
   await userEvent.click(screen.getAllByRole("button", { name: /^discard/i })[0]);
+  await new Promise((resolve) => setTimeout(resolve, 550)); // Sooner would be a double-click.
   await userEvent.click(screen.getByRole("button", { name: /confirm discard/i }));
   expect(onDiscardTimer).toHaveBeenCalledTimes(1);
   expect(onResetTimer).not.toHaveBeenCalled();
@@ -72,7 +75,7 @@ it("labels unfinished tasks from earlier days as overdue", () => {
     },
   });
   expect(screen.getByText("Submit lab").closest("li")).toHaveTextContent("Overdue");
-  expect(screen.getByText("Overdue").parentElement).toHaveTextContent("2026-12-22 · Overdue");
+  expect(screen.getByText("Overdue").parentElement).toHaveTextContent(`${formatDay("2026-12-22")} · Overdue`);
   expect(screen.getByText("Read paper").closest("li")).not.toHaveTextContent("Overdue");
 });
 
@@ -138,4 +141,57 @@ it("links the session to a topic from the list", async () => {
   });
   await userEvent.click(screen.getByRole("option", { name: /Loops/ }));
   expect(onConfigureSession).toHaveBeenCalledWith({ roadmapId: "r", topicId: "t", title: "Loops" });
+});
+
+const plan = (nextUp: unknown[]) => ({ todayDate: "2026-12-24", nextUp, availableTopics: [] }) as never;
+const oneOff = { itemType: "oneOff", time: null, done: false };
+
+it("puts tasks moved to tomorrow back on their own days", async () => {
+  const updateOneOffTask = vi.fn(async () => ({}));
+  mockApi({
+    moveUnfinishedTasksToTomorrow: async () => 2,
+    updateOneOffTask: updateOneOffTask as never,
+  });
+  const onNotify = vi.fn();
+  renderToday({
+    onNotify,
+    onDataChanged: async () => {},
+    overview: plan([
+      { ...oneOff, id: "1", title: "Submit lab", date: "2026-12-22" },
+      { ...oneOff, id: "2", title: "Read paper", date: "2026-12-24" },
+    ]),
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Move unfinished to tomorrow" }));
+  const undo = onNotify.mock.calls[0][1];
+  await undo();
+  expect(updateOneOffTask.mock.calls).toEqual([
+    ["1", { date: "2026-12-22" }],
+    ["2", { date: "2026-12-24" }],
+  ]);
+});
+
+it("clears completed tasks with a single undo", async () => {
+  const scheduleDelete = vi.fn();
+  renderToday({
+    pendingDeletes: { hiddenKeys: new Set(), scheduleDelete },
+    overview: plan([
+      { ...oneOff, id: "1", title: "Submit lab", date: "2026-12-24", done: true },
+      { ...oneOff, id: "2", title: "Read paper", date: "2026-12-24", done: true },
+      { ...oneOff, id: "3", title: "Revise", date: "2026-12-24" },
+    ]),
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Clear" }));
+  expect(scheduleDelete).toHaveBeenCalledWith(
+    ["oneOff:1", "oneOff:2"],
+    "2 completed tasks",
+    expect.any(Function),
+  );
+});
+
+it("keeps a typed task when adding it fails", async () => {
+  renderToday({ onCreateOneOff: async () => false, overview: plan([]) });
+  await userEvent.click(screen.getByRole("button", { name: "+ Add a task" }));
+  await userEvent.type(screen.getByLabelText("New one-off task"), "Call the lab");
+  await userEvent.click(screen.getByRole("button", { name: "Add" }));
+  expect(screen.getByLabelText("New one-off task")).toHaveValue("Call the lab");
 });

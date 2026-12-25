@@ -83,6 +83,7 @@ it("uses the chosen time format and shows errors in the companion widget", async
         title: "OS lab",
         date: "2026-12-24",
         staysDue: false,
+        skipped: false,
         kind: "study",
         startTime: "14:00",
         endTime: "15:30",

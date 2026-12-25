@@ -208,7 +208,7 @@ fn bad_repeats_are_rejected() {
 fn preview_lists_the_next_dates_from_today() {
     let db = db();
     let preview = |date: &str, repeat, now: &str| {
-        timetable_repo::preview_repeat_dates(db.conn(), date, repeat, utc(now)).unwrap()
+        timetable_repo::preview_repeat_dates(db.conn(), date, repeat, &[], utc(now)).unwrap()
     };
     // 19:00 UTC on the 30th is already the 31st in Dhaka.
     assert_eq!(
@@ -345,4 +345,126 @@ fn upgrading_keeps_existing_routines_and_ticks() {
         .execute("UPDATE settings SET timezone = 'UTC'", [])
         .unwrap();
     assert_eq!(plan(&db, noon("2027-01-05")), on("2027-01-05", true));
+}
+
+/// `(date, skipped)` of the routines in the week from `date`.
+fn timetable(db: &Database, date: &str) -> Vec<(String, bool)> {
+    timetable_repo::get_timetable_week(db.conn(), noon(date), 0)
+        .unwrap()
+        .days
+        .into_iter()
+        .flat_map(|day| day.entries)
+        .filter_map(|entry| match entry {
+            TimetableDayEntry::Schedule(s) => Some((s.date, s.skipped)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_skipped_class_leaves_only_that_date() {
+    let db = db();
+    let lab = add(&db, "class", "2027-01-04", every("day", 7, None));
+    let skip = |date: &str, skipped: bool| {
+        timetable_repo::set_schedule_skipped(db.conn(), &lab.id, date, skipped)
+    };
+    skip("2027-01-18", true).unwrap();
+    // Skipping twice changes nothing.
+    assert_eq!(skip("2027-01-18", true).unwrap().skipped_dates.len(), 1);
+
+    assert_eq!(plan(&db, noon("2027-01-11")), on("2027-01-11", false));
+    assert_eq!(plan(&db, noon("2027-01-18")), []);
+    assert_eq!(plan(&db, noon("2027-01-25")), on("2027-01-25", false));
+    // The timetable still lists it, so that it can be put back.
+    assert_eq!(timetable(&db, "2027-01-18"), on("2027-01-18", true));
+    let planned = |date: &str| {
+        session_repo::get_analytics_overview(db.conn(), noon(date))
+            .unwrap()
+            .planned_week_minutes
+    };
+    assert_eq!((planned("2027-01-11"), planned("2027-01-18")), (60, 0));
+    let preview = timetable_repo::preview_repeat_dates(
+        db.conn(),
+        "2027-01-04",
+        every("day", 7, Some("2027-01-25")),
+        &only(&db).skipped_dates,
+        noon("2027-01-05"),
+    );
+    assert_eq!(preview.unwrap(), ["2027-01-11", "2027-01-25"]);
+
+    // Renaming keeps the skip.
+    let rename = UpdateScheduleInput {
+        title: Some("Lab".into()),
+        ..Default::default()
+    };
+    timetable_repo::update_schedule(db.conn(), &lab.id, rename).unwrap();
+    assert_eq!(only(&db).skipped_dates, ["2027-01-18"]);
+
+    skip("2027-01-18", false).unwrap();
+    assert_eq!(plan(&db, noon("2027-01-18")), on("2027-01-18", false));
+}
+
+#[test]
+fn only_real_dates_of_repeating_routines_can_be_skipped() {
+    let db = db();
+    let skip = |id: &str, date: &str| {
+        timetable_repo::set_schedule_skipped(db.conn(), id, date, true).is_ok()
+    };
+    let once = add(&db, "class", "2027-01-05", None);
+    assert!(!skip(&once.id, "2027-01-05"));
+    let mut weekly = input("class", "2027-01-05", None);
+    weekly.date = None;
+    weekly.days_of_week = vec![1];
+    let weekly = timetable_repo::create_schedule(db.conn(), weekly)
+        .unwrap()
+        .remove(0);
+    assert!(skip(&weekly.id, "2027-01-04"));
+    assert!(!skip(&weekly.id, "2027-01-05"));
+    assert!(!skip(&weekly.id, "soon"));
+}
+
+#[test]
+fn a_skipped_task_is_not_overdue() {
+    let db = db();
+    let rent = add(&db, "task", "2027-01-31", every("month", 1, None));
+    timetable_repo::set_schedule_skipped(db.conn(), &rent.id, "2027-02-28", true).unwrap();
+    assert_eq!(plan(&db, noon("2027-02-27")), on("2027-01-31", false));
+    assert_eq!(plan(&db, noon("2027-02-28")), []);
+    assert_eq!(plan(&db, noon("2027-03-10")), []);
+    assert_eq!(plan(&db, noon("2027-03-31")), on("2027-03-31", false));
+
+    // Without other dates there is nothing to skip, so the task shows again.
+    let once = UpdateScheduleInput {
+        date: Some(Some("2027-02-28".into())),
+        repeat: Some(None),
+        ..Default::default()
+    };
+    timetable_repo::update_schedule(db.conn(), &rent.id, once).unwrap();
+    assert_eq!(plan(&db, noon("2027-02-28")), on("2027-02-28", false));
+}
+
+#[test]
+fn backups_keep_skipped_dates() {
+    let mut db = db();
+    let lab = add(&db, "class", "2027-01-04", every("day", 7, None));
+    timetable_repo::set_schedule_skipped(db.conn(), &lab.id, "2027-01-18", true).unwrap();
+    let mut backup = exported(&db);
+    assert_eq!(
+        backup["schedules"][0]["skippedDates"],
+        json!(["2027-01-18"])
+    );
+    for mode in [ImportMode::Merge, ImportMode::Replace] {
+        let mut target = self::db();
+        import(&mut target, &backup, mode);
+        assert_eq!(only(&target).skipped_dates, ["2027-01-18"]);
+    }
+
+    // An older app leaves the key out, and must not remove the skip with its edit.
+    let row = &mut backup["schedules"][0];
+    row["title"] = json!("Renamed");
+    row["updatedAt"] = json!("2099-01-01T00:00:00Z");
+    row.as_object_mut().unwrap().remove("skippedDates");
+    import(&mut db, &backup, ImportMode::Merge);
+    assert_eq!(only(&db).title, "Renamed");
+    assert_eq!(only(&db).skipped_dates, ["2027-01-18"]);
 }

@@ -12,7 +12,7 @@ use crate::desktop;
 use crate::state::AppState;
 
 use super::timer::unlink_deleted;
-use super::CommandError;
+use super::{notify_data_changed, CommandError};
 
 fn err_internal(msg: impl ToString) -> CommandError {
     CommandError {
@@ -105,7 +105,7 @@ pub fn import_backup_json<R: Runtime>(
     let summary = import_backup(&app, &state, &raw_json, mode)?;
     maybe_restore_themes_and_emit(&app, &raw_json, mode == ImportMode::Replace);
     let _ = app.emit("backup-sync:changed", ());
-    let _ = app.emit("data:changed", ());
+    notify_data_changed(&app);
     Ok(summary)
 }
 
@@ -371,7 +371,7 @@ pub fn restore_latest_local_backup<R: Runtime>(
     let summary = import_backup(&app, &state, &raw_json, mode)?;
     maybe_restore_themes_and_emit(&app, &raw_json, mode == ImportMode::Replace);
     let _ = app.emit("backup-sync:changed", ());
-    let _ = app.emit("data:changed", ());
+    notify_data_changed(&app);
     Ok(summary)
 }
 
@@ -490,7 +490,7 @@ pub async fn restore_gdrive_snapshot<R: Runtime>(
     let summary = import_backup(&app, &state, &raw_json, mode)?;
     maybe_restore_themes_and_emit(&app, &raw_json, mode == ImportMode::Replace);
     let _ = app.emit("backup-sync:changed", ());
-    let _ = app.emit("data:changed", ());
+    notify_data_changed(&app);
     Ok(summary)
 }
 
@@ -517,7 +517,7 @@ pub fn undo_last_replace<R: Runtime>(
     unlink_deleted(&app, &state);
     maybe_restore_themes_and_emit(&app, &raw_json, true);
     let _ = app.emit("backup-sync:changed", ());
-    let _ = app.emit("data:changed", ());
+    notify_data_changed(&app);
     Ok(summary)
 }
 
@@ -552,7 +552,7 @@ pub fn clear_all_local_data<R: Runtime>(
     // 4. Clear Google Drive credentials and sync metadata.
     backup_sync::clear_gdrive_auth_state(&app_data_dir);
     let _ = app.emit("timer:state", &state.timer.get_state(&db_arc)?);
-    let _ = app.emit("data:changed", ());
+    notify_data_changed(&app);
     let _ = app.emit("backup-sync:changed", ());
     Ok(())
 }

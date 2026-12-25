@@ -1,7 +1,7 @@
 //! Tauri commands for the Rust timer service.
 
 use studynexus_core::timer::TimerMode;
-use tauri::{AppHandle, Emitter, Runtime, State};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use crate::state::AppState;
 use crate::timer::{ConfigureTimerSessionInput, TimerActionResult, TimerSyncPayload};
@@ -150,6 +150,13 @@ pub fn timer_record_interruption<R: Runtime>(
     state: State<'_, AppState>,
 ) -> Result<TimerActionResult, CommandError> {
     let db = state.db_arc();
+    // The companion widget is part of the session, so using it is no interruption.
+    let widget_has_focus = app
+        .get_webview_window("float")
+        .is_some_and(|w| w.is_focused().unwrap_or(false));
+    if widget_has_focus {
+        return Ok(state.timer.get_state_with_events(&db)?);
+    }
     let res = state.timer.record_interruption(&db)?;
     emit_timer_events(&app, &db, &res);
     Ok(res)
@@ -167,21 +174,7 @@ pub fn timer_skip_break<R: Runtime>(
 }
 
 #[tauri::command]
-pub async fn open_float_window<R: Runtime>(app: AppHandle<R>) -> Result<(), CommandError> {
-    crate::desktop::open_float_window(&app).map_err(|e| CommandError {
-        code: "internal",
-        message: e.to_string(),
-    })
-}
-
-#[tauri::command]
 pub async fn close_float_window<R: Runtime>(app: AppHandle<R>) -> Result<(), CommandError> {
     crate::desktop::close_float_window(&app);
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn focus_main_window<R: Runtime>(app: AppHandle<R>) -> Result<(), CommandError> {
-    crate::desktop::show_main_window(&app);
     Ok(())
 }

@@ -73,3 +73,81 @@ it("does not reload a roadmap it has just deleted", async () => {
   expect(onNotify).toHaveBeenCalledWith('Deleted "Algorithms" permanently');
   expect(onError).not.toHaveBeenCalled();
 });
+
+it("keeps unsaved detail edits when the roadmap reloads, on every tab", async () => {
+  mockApi({ getRoadmap: async () => ({ ...detail, roadmap: { ...detail.roadmap, archivedAt: null } }) });
+  const view = (signal: number) => (
+    <RoadmapDetailView
+      pendingDeletes={{ hiddenKeys: new Set(), scheduleDelete: vi.fn() }}
+      roadmapId="r1"
+      refreshSignal={signal}
+      onBack={vi.fn()}
+      onDataChanged={async () => {}}
+      onFocusTopic={vi.fn()}
+      onNotify={vi.fn()}
+      onError={vi.fn()}
+    />
+  );
+  const { rerender } = render(view(1));
+  await userEvent.click(await screen.findByRole("tab", { name: "Study Sheet" }));
+  await userEvent.click(screen.getByRole("button", { name: "Edit details" }));
+  await userEvent.type(screen.getByLabelText("Name"), " II");
+  rerender(view(2));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(screen.getByLabelText("Name")).toHaveValue("Algorithms II");
+});
+
+it("edits a milestone, and sends the duration only when it changes", async () => {
+  const updateMilestone = vi.fn(async (_id: string, _input: object) => {});
+  mockApi({
+    getRoadmap: async () => ({
+      ...detail,
+      milestones: [
+        {
+          id: "m1",
+          roadmapId: "r1",
+          dayNumber: 1,
+          title: "Graphs",
+          objective: "Know BFS",
+          status: "pending",
+          completedAt: null,
+          durationDays: 5,
+          loggedMinutes: 0,
+          createdAt: "",
+          updatedAt: "",
+          topics: [],
+        },
+      ],
+    }),
+    updateMilestone: updateMilestone as never,
+  });
+  render(
+    <RoadmapDetailView
+      pendingDeletes={{ hiddenKeys: new Set(), scheduleDelete: vi.fn() }}
+      roadmapId="r1"
+      onBack={vi.fn()}
+      onDataChanged={async () => {}}
+      onFocusTopic={vi.fn()}
+      onNotify={vi.fn()}
+      onError={vi.fn()}
+    />,
+  );
+  await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  await userEvent.type(screen.getByLabelText("Title"), " and trees");
+  await userEvent.clear(screen.getByLabelText("Objective (optional)"));
+  await userEvent.click(screen.getByRole("button", { name: "Save milestone" }));
+  expect(updateMilestone).toHaveBeenLastCalledWith("m1", {
+    title: "Graphs and trees",
+    objective: null,
+  });
+
+  await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  await userEvent.clear(screen.getByLabelText("Duration (days)"));
+  await userEvent.type(screen.getByLabelText("Duration (days)"), "9");
+  await userEvent.click(screen.getByRole("button", { name: "Save milestone" }));
+  expect(updateMilestone).toHaveBeenLastCalledWith("m1", {
+    title: "Graphs",
+    objective: "Know BFS",
+    durationDays: 9,
+  });
+});

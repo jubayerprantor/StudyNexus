@@ -6,7 +6,7 @@ export interface PaletteAction {
   group: "Quick add" | "Screens" | "Timer" | "Roadmaps" | "Topics";
   label: string;
   hint: string;
-  run: () => void | Promise<void>;
+  run: () => unknown;
 }
 
 interface CommandPaletteProps {
@@ -15,7 +15,10 @@ interface CommandPaletteProps {
   onSelectScreen: (screen: AppScreen) => void;
   onOpenRoadmap: (roadmapId: string) => void;
   roadmaps: RoadmapSummary[];
+  /** The topics to list before anything is typed. */
   availableTopics: NextUpTopicItem[];
+  /** The topics to search. */
+  allTopics: NextUpTopicItem[];
   timer: TimerSyncPayload | null;
   onStartOrPauseTimer: () => void;
   onStopTimer: () => void;
@@ -23,7 +26,7 @@ interface CommandPaletteProps {
   theme?: "light" | "dark";
   onToggleTheme?: () => void;
   onFocusTopic: (topic: NextUpTopicItem) => void;
-  onAddQuickTask: (title: string) => Promise<void>;
+  onAddQuickTask: (title: string) => Promise<unknown>;
 }
 
 export function CommandPalette({
@@ -33,6 +36,7 @@ export function CommandPalette({
   onOpenRoadmap,
   roadmaps,
   availableTopics,
+  allTopics,
   timer,
   onStartOrPauseTimer,
   onStopTimer,
@@ -169,7 +173,7 @@ export function CommandPalette({
       });
     }
 
-    for (const topic of availableTopics) {
+    for (const topic of lower ? allTopics : availableTopics) {
       staticActions.push({
         id: `focus-${topic.topicId}`,
         group: "Topics",
@@ -191,6 +195,7 @@ export function CommandPalette({
 
     return list;
   }, [
+    allTopics,
     availableTopics,
     onAddQuickTask,
     onFocusTopic,

@@ -22,16 +22,20 @@ import {
   parseClockMinutes,
 } from "../utils/format";
 import { blockLateLabel, isTaskOverdue, useNowHhMm } from "../utils/lateness";
+import { formatDay } from "../utils/repeat";
+import {
+  isChecklistRoutine,
+  PERSONAL_SESSION_TITLE,
+  TIMER_MODES,
+  timerStatusText,
+} from "../utils/sessions";
 import { useDurationStepper } from "../utils/useDurationStepper";
+import { CheckButton } from "../components/CheckButton";
+import { ColorSwatches } from "../components/ColorSwatches";
 import { ConfirmButton } from "../components/ConfirmButton";
+import { CloseIcon } from "../components/Icons";
 import { SmartTimeInput } from "../components/SmartTimeInput";
 import { TopicPicker } from "../components/TopicPicker";
-
-const MODE_OPTIONS: { id: TimerMode; label: string }[] = [
-  { id: "focus", label: "Focus" },
-  { id: "pomodoro", label: "Pomodoro" },
-  { id: "continuous", label: "Continuous" },
-];
 
 interface TodayScreenProps {
   pendingDeletes: PendingDeletes;
@@ -62,14 +66,14 @@ interface TodayScreenProps {
   onToggleTopic: (topicId: string, done: boolean, label: string) => void;
   onToggleOneOff: (taskId: string, done: boolean, label: string) => void;
   onToggleSchedule: (scheduleId: string, date: string, done: boolean, label: string) => void;
-  onCreateOneOff: (title: string, time?: string | null) => Promise<void>;
-  onClearCompletedOneOffs: () => void;
+  /** These two resolve to false if the item could not be created. */
+  onCreateOneOff: (title: string, time?: string | null) => Promise<boolean>;
   onCreateFirstRoadmap: (input: {
     name: string;
     color: string;
     targetDays: number;
     topicsText: string;
-  }) => Promise<void>;
+  }) => Promise<boolean>;
   onDataChanged: () => Promise<void>;
   onNotify: (message: string, undo?: () => void | Promise<void>) => void;
   onError: (message: string) => void;
@@ -101,7 +105,6 @@ export function TodayScreen({
   onToggleOneOff,
   onToggleSchedule,
   onCreateOneOff,
-  onClearCompletedOneOffs,
   onCreateFirstRoadmap,
   onDataChanged,
   onNotify,
@@ -115,7 +118,6 @@ export function TodayScreen({
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
   const [titleError, setTitleError] = useState<string | null>(null);
-  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [showAddTask, setShowAddTask] = useState(false);
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newTaskTime, setNewTaskTime] = useState("");
@@ -172,6 +174,10 @@ export function TodayScreen({
     });
   };
 
+  const saveDurations = (focus: number, rest: number) => {
+    void onUpdateDurations?.(focus, rest).catch((err) => onError(formatError(err)));
+  };
+
   const commitInlineClock = () => {
     if (clockCancelRef.current) {
       clockCancelRef.current = false;
@@ -182,21 +188,9 @@ export function TodayScreen({
     const currentFocus = settings?.focusDurationMins ?? 25;
     const parsed = parseClockMinutes(clockDraft) ?? currentFocus;
     if (parsed !== currentFocus && onUpdateDurations) {
-      void onUpdateDurations(parsed, settings?.breakDurationMins ?? 5);
+      saveDurations(parsed, settings?.breakDurationMins ?? 5);
     }
   };
-
-  const statusText = !timer
-    ? "Loading"
-    : timer.recovered
-      ? "Recovered (paused)"
-      : timer.phase === "idle"
-        ? "Ready"
-        : timer.isRunning
-          ? timer.phase === "break"
-            ? "Break running"
-            : "Focusing"
-          : `${timer.phase === "break" ? "Break" : "Focus"} paused`;
 
   const elapsedFocusSecs = !timer
     ? 0
@@ -213,7 +207,7 @@ export function TodayScreen({
       onConfigureSession({
         roadmapId: null,
         topicId: null,
-        title: "Personal study session",
+        title: PERSONAL_SESSION_TITLE,
       });
       return;
     }
@@ -231,12 +225,13 @@ export function TodayScreen({
     e.preventDefault();
     const trimmed = newRmName.trim();
     if (!trimmed) return;
-    await onCreateFirstRoadmap({
+    const created = await onCreateFirstRoadmap({
       name: trimmed,
       color: newRmColor,
-      targetDays: Math.max(7, newRmDays || 45),
+      targetDays: Math.max(1, newRmDays || 45),
       topicsText: newRmTopics,
     });
+    if (!created) return;
     setNewRmName("");
     setNewRmTopics("");
     setShowCreateRm(false);
@@ -246,7 +241,7 @@ export function TodayScreen({
     e.preventDefault();
     const trimmed = newTaskTitle.trim();
     if (!trimmed) return;
-    await onCreateOneOff(trimmed, newTaskTime.trim() || null);
+    if (!(await onCreateOneOff(trimmed, newTaskTime.trim() || null))) return;
     setNewTaskTitle("");
     setNewTaskTime("");
     setShowAddTask(false);
@@ -277,11 +272,17 @@ export function TodayScreen({
     }
   };
 
-  const handleMoveTaskTomorrow = async (taskId: string, label: string) => {
+  /** Undo for "tomorrow": puts tasks back on the days they came from. */
+  const moveBack = (tasks: NextUpOneOffItem[]) => async () => {
+    for (const task of tasks) await api.updateOneOffTask(task.id, { date: task.date });
+    await onDataChanged();
+  };
+
+  const handleMoveTaskTomorrow = async (task: NextUpOneOffItem) => {
     try {
-      await api.moveOneOffTaskToTomorrow(taskId);
+      await api.moveOneOffTaskToTomorrow(task.id);
       await onDataChanged();
-      onNotify(`Moved "${label}" to tomorrow`);
+      onNotify(`Moved "${task.title}" to tomorrow`, moveBack([task]));
     } catch (err) {
       onError(formatError(err));
     }
@@ -292,7 +293,10 @@ export function TodayScreen({
       const moved = await api.moveUnfinishedTasksToTomorrow();
       await onDataChanged();
       if (moved > 0) {
-        onNotify(`Moved ${moved} unfinished task${moved === 1 ? "" : "s"} to tomorrow`);
+        onNotify(
+          `Moved ${moved} unfinished task${moved === 1 ? "" : "s"} to tomorrow`,
+          moveBack(activeTasks),
+        );
       }
     } catch (err) {
       onError(formatError(err));
@@ -311,10 +315,7 @@ export function TodayScreen({
   const taskScheduleItems = useMemo(
     () =>
       (overview?.nextUp ?? []).filter(
-        (e): e is NextUpScheduleItem =>
-          e.itemType === "schedule" &&
-          (e.kind === "task" || e.kind === "work" || e.kind === "study"),
-      ),
+        isChecklistRoutine),
     [overview?.nextUp],
   );
   const oneOffItems = useMemo(
@@ -331,6 +332,15 @@ export function TodayScreen({
     () => (overview?.nextUp ?? []).filter((e) => e.itemType === "topic"),
     [overview?.nextUp],
   );
+
+  const handleClearCompleted = () => {
+    const ids = completedTasks.map((task) => task.id);
+    scheduleDelete(
+      ids.map((id) => `oneOff:${id}` as const),
+      `${ids.length} completed task${ids.length === 1 ? "" : "s"}`,
+      () => api.bulkDeleteTimetableItems([], ids),
+    );
+  };
 
   return (
     <section className="sn-today-shell" aria-labelledby={headingId}>
@@ -407,30 +417,7 @@ export function TodayScreen({
 
               <div>
                 <div className="section-lbl mb-2">Color swatch</div>
-                <div className="flex flex-wrap gap-2">
-                  {CURATED_SWATCHES.map((sw) => (
-                    <button
-                      key={sw.hex}
-                      type="button"
-                      className="sn-btn"
-                      aria-pressed={newRmColor === sw.hex}
-                      style={{
-                        borderColor:
-                          newRmColor === sw.hex ? "var(--ink)" : "var(--border)",
-                        backgroundColor:
-                          newRmColor === sw.hex ? "var(--bg-active)" : "var(--bg)",
-                      }}
-                      onClick={() => setNewRmColor(sw.hex)}
-                    >
-                      <span
-                        className="sn-swatch-dot"
-                        style={{ backgroundColor: sw.hex }}
-                        aria-hidden="true"
-                      />
-                      <span>{sw.name}</span>
-                    </button>
-                  ))}
-                </div>
+                <ColorSwatches value={newRmColor} onChange={setNewRmColor} />
               </div>
 
               <div className="flex flex-wrap gap-2">
@@ -470,35 +457,12 @@ export function TodayScreen({
               {formatClock(displaySecs)}
             </span>
           </div>
-          {confirmDiscard ? (
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                className="sn-btn sn-btn-danger"
-                onClick={() => {
-                  setConfirmDiscard(false);
-                  onDiscardTimer();
-                }}
-              >
-                Confirm discard
-              </button>
-              <button
-                type="button"
-                className="sn-btn"
-                onClick={() => setConfirmDiscard(false)}
-              >
-                Cancel
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              className="sn-btn-quiet sn-btn-quiet-danger"
-              onClick={() => setConfirmDiscard(true)}
-            >
-              Discard
-            </button>
-          )}
+          <ConfirmButton
+            quiet
+            label="Discard"
+            confirmLabel="Confirm discard"
+            onConfirm={onDiscardTimer}
+          />
         </div>
       )}
 
@@ -539,7 +503,7 @@ export function TodayScreen({
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] mb-4">
             <div role="tablist" aria-label="Timer mode" className="sn-mode-bar border-b-0">
-              {MODE_OPTIONS.map((opt) => {
+              {TIMER_MODES.map((opt) => {
                 const selected = timer?.mode === opt.id;
                 const locked = Boolean(timer && timer.phase !== "idle");
                 return (
@@ -572,7 +536,7 @@ export function TodayScreen({
                           const cycle = [5, 10, 15];
                           const idx = cycle.indexOf(cur);
                           const next = cycle[(idx + 1) % cycle.length];
-                          afterDurationSave(() => void onUpdateDurations(focusMins, next));
+                          afterDurationSave(() => saveDurations(focusMins, next));
                         }}
                       >
                         {settings?.breakDurationMins ?? 5}m break
@@ -586,7 +550,7 @@ export function TodayScreen({
               )}
               <span className="inline-flex items-center gap-1.5">
                 {timer?.isRunning && <span className="sn-live-dot" aria-hidden="true" />}
-                <span>{statusText}</span>
+                <span>{timerStatusText(timer)}</span>
               </span>
             </div>
           </div>
@@ -602,13 +566,13 @@ export function TodayScreen({
               )}
               <span className="truncate" dir="auto">
                 {activeRoadmap ? `${activeRoadmap.name} · ` : ""}
-                {timer?.title || "Personal study session"}
+                {timer?.title || PERSONAL_SESSION_TITLE}
               </span>
               <button
                 type="button"
                 className="sn-btn-quiet"
                 onClick={() => {
-                  setTitleDraft(timer?.title ?? "Personal study session");
+                  setTitleDraft(timer?.title ?? PERSONAL_SESSION_TITLE);
                   setTitleError(null);
                   setEditingTitle(true);
                 }}
@@ -650,7 +614,7 @@ export function TodayScreen({
                   }}
                   onKeyDown={(e) => {
                     if (e.key === "Escape") {
-                      setTitleDraft(timer?.title ?? "Personal study session");
+                      setTitleDraft(timer?.title ?? PERSONAL_SESSION_TITLE);
                       setTitleError(null);
                       setEditingTitle(false);
                     }
@@ -663,7 +627,7 @@ export function TodayScreen({
                   type="button"
                   className="sn-btn shrink-0"
                   onClick={() => {
-                    setTitleDraft(timer?.title ?? "Personal study session");
+                    setTitleDraft(timer?.title ?? PERSONAL_SESSION_TITLE);
                     setTitleError(null);
                     setEditingTitle(false);
                   }}
@@ -938,22 +902,15 @@ export function TodayScreen({
                 {taskScheduleItems.length > 0 && (
                   <ul className="space-y-1.5 mb-2">
                     {taskScheduleItems.map((entry) => {
-                      if (entry.itemType !== "schedule") return null;
                       const lateLabel = blockLateLabel(entry, todayDate, nowHhMm);
                       return (
                         <li key={`sched-task-${entry.id}`} className="sn-plan-row items-start">
-                          <button
-                            type="button"
-                            role="checkbox"
+                          <CheckButton
                             className="sn-chk-btn -mt-1.5"
-                            aria-label={`Mark ${entry.title} done`}
-                            aria-checked={entry.done}
-                            onClick={() =>
-                              onToggleSchedule(entry.id, entry.date, !entry.done, entry.title)
-                            }
-                          >
-                            <span className="sn-chk-box" />
-                          </button>
+                            title={entry.title}
+                            checked={entry.done}
+                            onToggle={(done) => onToggleSchedule(entry.id, entry.date, done, entry.title)}
+                          />
                           <div className="min-w-0 flex-1">
                             <div
                               className={`text-[13px] font-medium leading-snug ${
@@ -963,7 +920,7 @@ export function TodayScreen({
                               {entry.title}
                             </div>
                             <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
-                              {entry.date !== todayDate && `${entry.date} · `}
+                              {entry.date !== todayDate && `${formatDay(entry.date)} · `}
                               {formatClockTime(entry.startTime, timeFormat)}–
                               {formatClockTime(entry.endTime, timeFormat)}
                               {entry.roadmapName ? ` · ${entry.roadmapName}` : ""}
@@ -1033,16 +990,11 @@ export function TodayScreen({
                           </form>
                         ) : (
                           <>
-                            <button
-                              type="button"
-                              role="checkbox"
-                              className="sn-chk-btn"
-                              aria-label={`Mark ${entry.title} done`}
-                              aria-checked={entry.done}
-                              onClick={() => onToggleOneOff(entry.id, !entry.done, entry.title)}
-                            >
-                              <span className="sn-chk-box" />
-                            </button>
+                            <CheckButton
+                            title={entry.title}
+                            checked={entry.done}
+                            onToggle={(done) => onToggleOneOff(entry.id, done, entry.title)}
+                          />
                             <div className="min-w-0 flex-1">
                               <div className="text-[13px] text-[var(--ink)] leading-snug">
                                 {entry.title}
@@ -1050,7 +1002,7 @@ export function TodayScreen({
                               {(entry.time || entry.date < todayDate) && (
                                 <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
                                   {[
-                                    entry.date < todayDate && entry.date,
+                                    entry.date < todayDate && formatDay(entry.date),
                                     entry.time && formatClockTime(entry.time, timeFormat),
                                   ]
                                     .filter(Boolean)
@@ -1081,7 +1033,7 @@ export function TodayScreen({
                                 type="button"
                                 className="sn-btn-quiet text-[11px] px-1.5"
                                 title="Move to tomorrow"
-                                onClick={() => void handleMoveTaskTomorrow(entry.id, entry.title)}
+                                onClick={() => void handleMoveTaskTomorrow(entry)}
                               >
                                 Tomorrow
                               </button>
@@ -1096,10 +1048,7 @@ export function TodayScreen({
                                   )
                                 }
                               >
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-                                  <line x1="6" y1="6" x2="18" y2="18" />
-                                  <line x1="18" y1="6" x2="6" y2="18" />
-                                </svg>
+                                <CloseIcon />
                               </button>
                             </div>
                           </>
@@ -1172,7 +1121,7 @@ export function TodayScreen({
                         type="button"
                         className="text-[11px] font-mono text-[var(--muted)] hover:text-[var(--danger)] cursor-pointer px-1.5 py-0.5 rounded-[var(--radius-sm)] transition-colors"
                         title="Delete all completed one-off tasks"
-                        onClick={onClearCompletedOneOffs}
+                        onClick={handleClearCompleted}
                       >
                         Clear
                       </button>
@@ -1182,16 +1131,11 @@ export function TodayScreen({
                       <ul className="mt-1">
                         {completedTasks.map((entry) => (
                           <li key={`oneoff-done-${entry.id}`} className="sn-plan-row group opacity-70">
-                            <button
-                              type="button"
-                              role="checkbox"
-                              className="sn-chk-btn"
-                              aria-label={`Mark ${entry.title} incomplete`}
-                              aria-checked={entry.done}
-                              onClick={() => onToggleOneOff(entry.id, !entry.done, entry.title)}
-                            >
-                              <span className="sn-chk-box" />
-                            </button>
+                            <CheckButton
+                            title={entry.title}
+                            checked={entry.done}
+                            onToggle={(done) => onToggleOneOff(entry.id, done, entry.title)}
+                          />
                             <div className="min-w-0 flex-1">
                               <div className="text-[12.5px] line-through text-[var(--muted)] leading-snug">
                                 {entry.title}
@@ -1208,10 +1152,7 @@ export function TodayScreen({
                                   )
                               }
                             >
-                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-                                <line x1="6" y1="6" x2="18" y2="18" />
-                                <line x1="18" y1="6" x2="6" y2="18" />
-                              </svg>
+                              <CloseIcon />
                             </button>
                           </li>
                         ))}
@@ -1234,16 +1175,11 @@ export function TodayScreen({
                   <ul>
                     {topicGoalItems.map((entry) => (
                       <li key={`topic-${entry.topicId}`} className="sn-plan-row">
-                        <button
-                          type="button"
-                          role="checkbox"
-                          className="sn-chk-btn"
-                          aria-label={`Mark ${entry.title} done`}
-                          aria-checked={entry.done}
-                          onClick={() => onToggleTopic(entry.topicId, !entry.done, entry.title)}
-                        >
-                          <span className="sn-chk-box" />
-                        </button>
+                        <CheckButton
+                            title={entry.title}
+                            checked={entry.done}
+                            onToggle={(done) => onToggleTopic(entry.topicId, done, entry.title)}
+                          />
                         <div className="min-w-0 flex-1">
                           <div className="text-[13px] text-[var(--ink)] leading-snug">
                             {entry.title}

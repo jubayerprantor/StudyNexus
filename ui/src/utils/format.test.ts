@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { BackupImportSummary } from "../types";
-import { formatClock, formatClockTime, formatImportSummary, parseClockMinutes, parseSmartTime } from "./format";
+import {
+  fileSlug,
+  formatClock,
+  formatClockTime,
+  formatImportSummary,
+  formatTimestamp,
+  parseClockMinutes,
+  parseSmartTime,
+} from "./format";
 
 const summary: BackupImportSummary = {
   format: "studynexus-desktop-1.0",
@@ -71,4 +79,16 @@ describe("parseClockMinutes", () => {
     expect(parseClockMinutes("soon")).toBeNull();
     expect(parseClockMinutes("")).toBeNull();
   });
+});
+
+it("makes file names from roadmap names in any alphabet", () => {
+  expect(fileSlug("C++ & Rust!")).toBe("c-rust");
+  expect(fileSlug("গণিত ১")).toBe("গণিত-১");
+  expect(fileSlug("?!")).toBe("roadmap");
+});
+
+it("shows timestamps in the chosen time format", () => {
+  const date = new Date(2026, 11, 25, 14, 5);
+  expect(formatTimestamp(date, "24h")).toMatch(/25 Dec.*14:05/);
+  expect(formatTimestamp(date, "12h")).toMatch(/25 Dec.*2:05\s?pm/i);
 });

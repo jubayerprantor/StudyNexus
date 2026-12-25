@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { NextUpTopicItem } from "../types";
 import { groupTopicsByRoadmap } from "../utils/format";
+import { PERSONAL_LABEL } from "../utils/sessions";
 
 interface TopicPickerProps {
   topics: NextUpTopicItem[];
@@ -8,8 +9,6 @@ interface TopicPickerProps {
   selectedId: string;
   onSelect: (topicId: string) => void;
 }
-
-const PERSONAL_LABEL = "Personal study (unlinked)";
 
 /** A searchable list of every open topic, to choose what the next session is about. */
 export function TopicPicker({ topics, selectedId, onSelect }: TopicPickerProps) {
@@ -32,7 +31,7 @@ export function TopicPicker({ topics, selectedId, onSelect }: TopicPickerProps) 
   const ids = useMemo(
     () => [
       ...(showPersonal ? [""] : []),
-      ...groups.flatMap(([, items]) => items.map((t) => t.topicId)),
+      ...groups.flatMap((group) => group.topics.map((t) => t.topicId)),
     ],
     [groups, showPersonal],
   );
@@ -120,10 +119,10 @@ export function TopicPicker({ topics, selectedId, onSelect }: TopicPickerProps) 
         onKeyDown={handleKeyDown}
       >
         {showPersonal && renderOption("", PERSONAL_LABEL)}
-        {groups.map(([roadmapName, items]) => (
-          <div key={roadmapName} role="group" aria-label={roadmapName}>
+        {groups.map(({ roadmapId, roadmapName, color, topics: items }) => (
+          <div key={roadmapId} role="group" aria-label={roadmapName}>
             <div className="sn-topic-group" aria-hidden="true">
-              <span className="sn-swatch-dot" style={{ backgroundColor: items[0].color }} />
+              <span className="sn-swatch-dot" style={{ backgroundColor: color }} />
               <span className="truncate">{roadmapName}</span>
             </div>
             {items.map((t) => renderOption(t.topicId, t.title, t.milestoneTitle))}

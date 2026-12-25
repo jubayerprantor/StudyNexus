@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use chrono::Utc;
-use tauri::{AppHandle, Emitter, Runtime, State};
+use tauri::{AppHandle, Runtime, State};
 
 use crate::db::models::{
     AddIcsFileInput, AddIcsUrlInput, CalendarSourceRecord, CreateScheduleInput, ScheduleRecord,
@@ -12,7 +12,7 @@ use crate::db::models::{
 use crate::db::{timetable_repo, today_repo};
 use crate::state::AppState;
 
-use super::CommandError;
+use super::{notify_data_changed, CommandError};
 
 const MAX_ICS_BYTES: usize = 5 * 1024 * 1024;
 const ICS_HTTP_TIMEOUT_SECS: u64 = 8;
@@ -42,23 +42,30 @@ pub fn preview_repeat_dates(
     state: State<'_, AppState>,
     date: String,
     repeat: Option<ScheduleRepeat>,
+    skipped_dates: Option<Vec<String>>,
 ) -> Result<Vec<String>, CommandError> {
     let db = state.lock_db()?;
     Ok(timetable_repo::preview_repeat_dates(
         db.conn(),
         &date,
         repeat,
+        &skipped_dates.unwrap_or_default(),
         Utc::now(),
     )?)
 }
 
 #[tauri::command]
-pub fn create_schedule(
+pub fn create_schedule<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     input: CreateScheduleInput,
 ) -> Result<Vec<ScheduleRecord>, CommandError> {
-    let db = state.lock_db()?;
-    Ok(timetable_repo::create_schedule(db.conn(), input)?)
+    let result = {
+        let db = state.lock_db()?;
+        timetable_repo::create_schedule(db.conn(), input)?
+    };
+    notify_data_changed(&app);
+    Ok(result)
 }
 
 #[tauri::command]
@@ -72,17 +79,39 @@ pub fn update_schedule<R: Runtime>(
         let db = state.lock_db()?;
         timetable_repo::update_schedule(db.conn(), &schedule_id, input)?
     };
-    let _ = app.emit("data:changed", ());
+    notify_data_changed(&app);
+    Ok(updated)
+}
+
+/// Skips one date of a repeating routine, or puts it back.
+#[tauri::command]
+pub fn set_schedule_skipped<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    schedule_id: String,
+    date: String,
+    skipped: bool,
+) -> Result<ScheduleRecord, CommandError> {
+    let updated = {
+        let db = state.lock_db()?;
+        timetable_repo::set_schedule_skipped(db.conn(), &schedule_id, &date, skipped)?
+    };
+    notify_data_changed(&app);
     Ok(updated)
 }
 
 #[tauri::command]
-pub fn delete_schedule(
+pub fn delete_schedule<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     schedule_id: String,
 ) -> Result<(), CommandError> {
-    let db = state.lock_db()?;
-    Ok(timetable_repo::delete_schedule(db.conn(), &schedule_id)?)
+    {
+        let db = state.lock_db()?;
+        timetable_repo::delete_schedule(db.conn(), &schedule_id)?;
+    }
+    notify_data_changed(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -96,7 +125,7 @@ pub fn bulk_delete_timetable_items<R: Runtime>(
         let mut db = state.lock_db()?;
         timetable_repo::bulk_delete_timetable_items(db.conn_mut(), &schedule_ids, &one_off_ids)?
     };
-    let _ = app.emit("data:changed", ());
+    notify_data_changed(&app);
     Ok(deleted)
 }
 
@@ -110,20 +139,13 @@ pub fn delete_one_off_task<R: Runtime>(
         let db = state.lock_db()?;
         today_repo::delete_one_off_task(db.conn(), &task_id)?;
     }
-    let _ = app.emit("data:changed", ());
+    notify_data_changed(&app);
     Ok(())
 }
 
 #[tauri::command]
-pub fn list_calendar_sources(
-    state: State<'_, AppState>,
-) -> Result<Vec<CalendarSourceRecord>, CommandError> {
-    let db = state.lock_db()?;
-    Ok(timetable_repo::list_calendar_sources(db.conn())?)
-}
-
-#[tauri::command]
-pub fn add_ics_file_source(
+pub fn add_ics_file_source<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     input: AddIcsFileInput,
 ) -> Result<CalendarSourceRecord, CommandError> {
@@ -133,20 +155,25 @@ pub fn add_ics_file_source(
             message: "validation error: calendar file exceeds 5 MB limit".into(),
         });
     }
-    let db = state.lock_db()?;
-    Ok(timetable_repo::save_ics_source(
-        db.conn(),
-        &input.name,
-        "file",
-        None,
-        &input.raw_ics,
-        input.color.as_deref(),
-        Utc::now(),
-    )?)
+    let result = {
+        let db = state.lock_db()?;
+        timetable_repo::save_ics_source(
+            db.conn(),
+            &input.name,
+            "file",
+            None,
+            &input.raw_ics,
+            input.color.as_deref(),
+            Utc::now(),
+        )?
+    };
+    notify_data_changed(&app);
+    Ok(result)
 }
 
 #[tauri::command]
-pub async fn add_ics_url_source(
+pub async fn add_ics_url_source<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     input: AddIcsUrlInput,
 ) -> Result<CalendarSourceRecord, CommandError> {
@@ -161,20 +188,25 @@ pub async fn add_ics_url_source(
     let normalized_url = normalize_ics_url(&input.ical_url)?;
     let raw_ics = fetch_ics_over_http(&normalized_url).await?;
 
-    let db = state.lock_db()?;
-    Ok(timetable_repo::save_ics_source(
-        db.conn(),
-        &name,
-        "url",
-        Some(&normalized_url),
-        &raw_ics,
-        input.color.as_deref(),
-        Utc::now(),
-    )?)
+    let result = {
+        let db = state.lock_db()?;
+        timetable_repo::save_ics_source(
+            db.conn(),
+            &name,
+            "url",
+            Some(&normalized_url),
+            &raw_ics,
+            input.color.as_deref(),
+            Utc::now(),
+        )?
+    };
+    notify_data_changed(&app);
+    Ok(result)
 }
 
 #[tauri::command]
-pub async fn refresh_ics_source(
+pub async fn refresh_ics_source<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     source_id: String,
 ) -> Result<CalendarSourceRecord, CommandError> {
@@ -185,13 +217,12 @@ pub async fn refresh_ics_source(
     let normalized_url = normalize_ics_url(&raw_url)?;
     let raw_ics = fetch_ics_over_http(&normalized_url).await?;
 
-    let db = state.lock_db()?;
-    Ok(timetable_repo::update_ics_source_raw(
-        db.conn(),
-        &source_id,
-        &raw_ics,
-        Utc::now(),
-    )?)
+    let result = {
+        let db = state.lock_db()?;
+        timetable_repo::update_ics_source_raw(db.conn(), &source_id, &raw_ics, Utc::now())?
+    };
+    notify_data_changed(&app);
+    Ok(result)
 }
 
 #[tauri::command]
@@ -208,34 +239,37 @@ pub fn update_calendar_source<R: Runtime>(
         let db = state.lock_db()?;
         timetable_repo::update_calendar_source(db.conn(), &source_id, input)?
     };
-    let _ = app.emit("data:changed", ());
+    notify_data_changed(&app);
     Ok(updated)
 }
 
 #[tauri::command]
-pub fn toggle_calendar_source(
+pub fn toggle_calendar_source<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     source_id: String,
     active: bool,
 ) -> Result<CalendarSourceRecord, CommandError> {
-    let db = state.lock_db()?;
-    Ok(timetable_repo::toggle_calendar_source(
-        db.conn(),
-        &source_id,
-        active,
-    )?)
+    let result = {
+        let db = state.lock_db()?;
+        timetable_repo::toggle_calendar_source(db.conn(), &source_id, active)?
+    };
+    notify_data_changed(&app);
+    Ok(result)
 }
 
 #[tauri::command]
-pub fn delete_calendar_source(
+pub fn delete_calendar_source<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     source_id: String,
 ) -> Result<(), CommandError> {
-    let db = state.lock_db()?;
-    Ok(timetable_repo::delete_calendar_source(
-        db.conn(),
-        &source_id,
-    )?)
+    {
+        let db = state.lock_db()?;
+        timetable_repo::delete_calendar_source(db.conn(), &source_id)?;
+    }
+    notify_data_changed(&app);
+    Ok(())
 }
 
 fn is_forbidden_ip(ip: std::net::IpAddr) -> bool {
@@ -534,7 +568,7 @@ pub fn spawn_ics_auto_refresh<R: Runtime>(
                 }
 
                 if any_updated {
-                    let _ = app.emit("data:changed", ());
+                    notify_data_changed(&app);
                 }
 
                 let sleep_secs = if any_failed {

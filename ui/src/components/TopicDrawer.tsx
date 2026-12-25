@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { api } from "../api";
+import { CloseIcon } from "./Icons";
 import type { TopicRecord, TopicResource } from "../types";
-import { formatError, isTauriRuntime } from "../utils/format";
+import { formatError } from "../utils/format";
+import { openExternalLink } from "../utils/runtime";
 import { MarkdownMath } from "./MarkdownMath";
 
 interface TopicDrawerProps {
@@ -219,17 +221,8 @@ export function TopicDrawer({
     }
   };
 
-  const handleOpenResource = (url: string) => {
-    if (!/^https?:\/\//i.test(url.trim())) {
-      onError("Only http:// and https:// links are allowed.");
-      return;
-    }
-    if (isTauriRuntime()) {
-      void api.openExternalUrl(url).catch((err) => onError(formatError(err)));
-    } else {
-      window.open(url, "_blank", "noopener,noreferrer");
-    }
-  };
+  const handleOpenResource = (url: string) =>
+    openExternalLink(url, (err) => onError(formatError(err)));
 
   return (
     <div
@@ -259,19 +252,7 @@ export function TopicDrawer({
             title="Close (Esc)"
             onClick={() => void handleClose()}
           >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              aria-hidden="true"
-            >
-              <line x1="6" y1="6" x2="18" y2="18" />
-              <line x1="18" y1="6" x2="6" y2="18" />
-            </svg>
+            <CloseIcon size={16} />
           </button>
         </header>
 
@@ -373,19 +354,7 @@ export function TopicDrawer({
                       title="Remove resource"
                       onClick={() => void handleRemoveResource(idx)}
                     >
-                      <svg
-                        width="12"
-                        height="12"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.8"
-                        strokeLinecap="round"
-                        aria-hidden="true"
-                      >
-                        <line x1="6" y1="6" x2="18" y2="18" />
-                        <line x1="18" y1="6" x2="6" y2="18" />
-                      </svg>
+                      <CloseIcon />
                     </button>
                   </li>
                 ))}

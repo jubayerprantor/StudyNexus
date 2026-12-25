@@ -5,7 +5,7 @@ use tempfile::tempdir;
 #[test]
 fn in_memory_database_initializes_schema_and_default_settings() {
     let db = Database::open_in_memory().expect("in-memory init");
-    assert_eq!(db.schema_version().unwrap(), 8);
+    assert_eq!(db.schema_version().unwrap(), 9);
 
     let fk_enabled: i64 = db
         .conn()
@@ -68,7 +68,7 @@ fn fresh_file_install_creates_parents_enables_wal_and_is_idempotent() {
 
     {
         let db = Database::open_at(&db_path, &backup_dir).expect("fresh file install");
-        assert_eq!(db.schema_version().unwrap(), 8);
+        assert_eq!(db.schema_version().unwrap(), 9);
         let journal: String = db
             .conn()
             .query_row("PRAGMA journal_mode", [], |r| r.get(0))
@@ -78,7 +78,7 @@ fn fresh_file_install_creates_parents_enables_wal_and_is_idempotent() {
 
     // Reopening with no pending migrations should not create unnecessary backups.
     let db2 = Database::open_at(&db_path, &backup_dir).expect("reopen");
-    assert_eq!(db2.schema_version().unwrap(), 8);
+    assert_eq!(db2.schema_version().unwrap(), 9);
     assert!(!backup_dir.exists());
 }
 
@@ -98,7 +98,7 @@ fn upgrade_migration_backs_up_database_file_before_applying_sql() {
             .unwrap();
     }
 
-    let v1_to_v9 = [
+    let v1_to_v10 = [
         studynexus_desktop_lib::db::migrations::MIGRATIONS[0],
         studynexus_desktop_lib::db::migrations::MIGRATIONS[1],
         studynexus_desktop_lib::db::migrations::MIGRATIONS[2],
@@ -107,26 +107,27 @@ fn upgrade_migration_backs_up_database_file_before_applying_sql() {
         studynexus_desktop_lib::db::migrations::MIGRATIONS[5],
         studynexus_desktop_lib::db::migrations::MIGRATIONS[6],
         studynexus_desktop_lib::db::migrations::MIGRATIONS[7],
+        studynexus_desktop_lib::db::migrations::MIGRATIONS[8],
         Migration {
-            version: 9,
-            name: "0009_test_upgrade",
+            version: 10,
+            name: "0010_test_upgrade",
             sql: "ALTER TABLE subject ADD COLUMN notes TEXT;",
         },
     ];
 
     let (upgraded, backup_path) =
-        Database::open_at_with_migrations(&db_path, &backup_dir, &v1_to_v9).unwrap();
-    assert_eq!(upgraded.schema_version().unwrap(), 9);
+        Database::open_at_with_migrations(&db_path, &backup_dir, &v1_to_v10).unwrap();
+    assert_eq!(upgraded.schema_version().unwrap(), 10);
 
     let backup_path = backup_path.expect("pre-migration backup must be created");
     assert!(backup_path.exists());
 
-    // Backup holds the pre-migration v8 schema and data.
+    // Backup holds the pre-migration v9 schema and data.
     let backup_conn = rusqlite::Connection::open(&backup_path).unwrap();
     let backup_version: u32 = backup_conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(backup_version, 8);
+    assert_eq!(backup_version, 9);
     let subject_name: String = backup_conn
         .query_row("SELECT name FROM subject WHERE id='sub1'", [], |r| r.get(0))
         .unwrap();
@@ -279,16 +280,14 @@ fn completed_one_off_task_cleanup_respects_retention_and_scope() {
         1
     );
 
-    // Manual clear deletes remaining completed one-off task (o_today), leaving o_active.
-    assert_eq!(today_repo::clear_completed_one_off_tasks(conn).unwrap(), 1);
     let remaining: Vec<String> = conn
-        .prepare("SELECT id FROM one_off_task")
+        .prepare("SELECT id FROM one_off_task ORDER BY id DESC")
         .unwrap()
         .query_map([], |r| r.get(0))
         .unwrap()
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
-    assert_eq!(remaining, vec!["o_active"]);
+    assert_eq!(remaining, vec!["o_today", "o_active"]);
 
     // Topic & schedule remain untouched.
     let topics: i64 = conn

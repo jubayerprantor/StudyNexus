@@ -268,7 +268,7 @@
   display: flex;
   flex-direction: column;
   block-size: 100vh;
-  inline-size: 100vw;
+  inline-size: 100%;
   overflow: hidden;
   background-color: var(--canvas-bg);
 }
@@ -694,6 +694,8 @@
   flex: 1;
   min-inline-size: 0;
   min-block-size: 0;
+  /* Keeps hidden labels inside, or the whole window scrolls as well. */
+  position: relative;
   overflow-y: auto;
   container-type: inline-size;
   --page-pad-x: clamp(24px, 3.5cqi, 56px);
@@ -992,6 +994,13 @@
   background-color: var(--danger);
   border-color: var(--danger);
   color: var(--canvas-bg);
+}
+
+.sn-btn-quiet-danger.sn-btn-armed,
+.sn-btn-quiet-danger.sn-btn-armed:hover:not(:disabled) {
+  background-color: var(--danger-soft);
+  color: var(--danger);
+  font-weight: 600;
 }
 
 /* Menus are placed by script, next to the button that opens them. */
@@ -1412,14 +1421,12 @@ select.sn-input {
   border-color: var(--accent);
 }
 
-.sn-chk-btn[aria-pressed="true"] .sn-chk-box,
 .sn-chk-btn[aria-checked="true"] .sn-chk-box,
 .sn-chk input:checked + .sn-chk-box {
   background-color: var(--accent);
   border-color: var(--accent);
 }
 
-.sn-chk-btn[aria-pressed="true"] .sn-chk-box::after,
 .sn-chk-btn[aria-checked="true"] .sn-chk-box::after,
 .sn-chk input:checked + .sn-chk-box::after {
   content: "";
@@ -2182,12 +2189,12 @@ dialog.sn-cmd-dialog::backdrop {
   padding: 0;
 }
 
-.sn-widget-chk-btn[aria-pressed="true"] .sn-chk-box {
+.sn-widget-chk-btn[aria-checked="true"] .sn-chk-box {
   background-color: var(--accent);
   border-color: var(--accent);
 }
 
-.sn-widget-chk-btn[aria-pressed="true"] .sn-chk-box::after {
+.sn-widget-chk-btn[aria-checked="true"] .sn-chk-box::after {
   content: "";
   position: absolute;
   inset-inline-start: 4px;

@@ -28,6 +28,14 @@ This document summarizes every backend contract, security/reliability hardening 
   - Count each date from `date`, never from the previous one: monthly from 31 January gives 28 February, then 31 March. `until` is included.
   - A missing `repeat` key means the writing app does not know repeats. When such a row wins a merge and has the same `date`, keep the local repeat. An explicit `null` removes it. **Always write the key once Android supports repeats.** Until then, show the routine on `date` only.
   - Today shows a dated `task` until its `scheduleCompletions` row for that date exists or the next date arrives, but not for dates before the routine's `createdAt`. Complete it with its own date, not today's.
+- **Skipped Dates (Desktop `v0.1.1`; Android should match):**
+  - A `schedule` has `skippedDates: ["YYYY-MM-DD", ...]`: dates on which a weekly or repeating routine does not take place. Leave these out of Today, reminders and planned minutes. The timetable shows them as `Skipped`, with a way to restore them.
+  - A skipped date still replaces the one before it, so a dated `task` is not overdue after its latest date was skipped.
+  - Skipping or restoring changes the routine's `updatedAt`. A missing key means the writing app does not know skips, so keep the local dates when such a row wins a merge. **Always write the key once Android supports skips.**
+- **Reminders (Desktop `v0.1.1`; Android should match):**
+  - Dated and weekly schedule items that are not a `class` or `event` (tasks and study blocks) are reminded at their start time, under the same setting as timed one-off tasks. Classes and events keep their own reminder some minutes before.
+  - Skip items that are done, and overdue tasks from an earlier date. A class just after midnight is reminded the evening before.
+- **Milestone Editing (Desktop `v0.1.1`):** Title, objective and duration can be edited. Only write the duration, and so recalculate `target_days`, when it changed.
 - **Pre-Restore Diff Preview & Safety Net:**
   - Download/parse selected Drive snapshots (or local JSON files) in memory **before** mutating SQLite and show side-by-side counts (`roadmaps`, `topics`, `sessions`, `schedules`, `oneOffTasks`, `customThemes`) with a warning if the snapshot has fewer roadmaps or sessions than local data.
   - Before any `Replace all` restore (or `Clear all local data`), write a rotated local safety snapshot (`pre-restore-safety-YYYYMMDD-HHmmss.json.gz`, keeping latest 5) and expose **`Undo last replace`**. Write the safety snapshot only once the import has succeeded, just before committing, so failed imports do not rotate out good ones.

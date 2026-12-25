@@ -24,14 +24,16 @@ import type {
   StreakPolicyState,
   TimerMode,
 } from "../types";
-import { formatError, formatImportSummary } from "../utils/format";
+import { ConfirmButton } from "../components/ConfirmButton";
+import { formatError, formatImportSummary, formatTimestamp } from "../utils/format";
+import { isTauriRuntime } from "../utils/runtime";
+import { TIMER_MODES } from "../utils/sessions";
 import {
   APP_DISPLAY_VERSION,
   checkForAppUpdate,
   downloadAppUpdate,
   formatUpdateBytes,
   installAndRestartUpdate,
-  isTauriRuntime,
   type UpdateCheckState,
 } from "../utils/updater";
 
@@ -146,9 +148,6 @@ export function SettingsScreen({
   const [desktopPrefs, setDesktopPrefs] = useState<DesktopPrefs | null>(null);
   const [recordingShortcut, setRecordingShortcut] = useState(false);
   const [shortcutNotice, setShortcutNotice] = useState<string | null>(null);
-  const [confirmDeleteTheme, setConfirmDeleteTheme] = useState<string | null>(null);
-  const [confirmDisconnectDrive, setConfirmDisconnectDrive] = useState(false);
-  const [confirmUndoReplace, setConfirmUndoReplace] = useState(false);
   const [nudgeTimeDraft, setNudgeTimeDraft] = useState("20:00");
   const nudgeTimerRef = useRef<number | null>(null);
   const gdrivePreviewRef = useRef<HTMLDivElement | null>(null);
@@ -234,7 +233,7 @@ export function SettingsScreen({
       .catch(() => {
         // Ignore if running outside Tauri shell
       });
-    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+    if (isTauriRuntime()) {
       void api
         .onDesktopPrefsChanged((prefs) => {
           if (active) {
@@ -915,7 +914,7 @@ export function SettingsScreen({
 
                 {updateState.status === "up-to-date" && (
                   <p className="text-[0.8125rem] text-[var(--muted)] mt-2">
-                    You&apos;re up to date (checked {updateState.checkedAt}).
+                    You&apos;re up to date (checked {formatTimestamp(updateState.checkedAt, timeFormat)}).
                   </p>
                 )}
 
@@ -1245,49 +1244,14 @@ export function SettingsScreen({
                             <span className="inline-flex min-h-[44px] items-center font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--accent)]">
                               Active
                             </span>
-                          ) : confirmDeleteTheme === t.fileName ? (
-                            <span className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                className="sn-btn-quiet sn-btn-quiet-danger"
-                                disabled={busyDesktop}
-                                onClick={() => {
-                                  setConfirmDeleteTheme(null);
-                                  void (async () => {
-                                    try {
-                                      setBusyDesktop(true);
-                                      const updated = await api.deleteCustomTheme(t.fileName);
-                                      setDesktopPrefs(updated);
-                                      await onRefreshThemes();
-                                      onNotify(`Deleted theme "${t.name}".`);
-                                    } catch (err) {
-                                      onError(formatError(err));
-                                    } finally {
-                                      setBusyDesktop(false);
-                                    }
-                                  })();
-                                }}
-                              >
-                                Confirm
-                              </button>
-                              <button
-                                type="button"
-                                className="sn-btn-quiet"
-                                disabled={busyDesktop}
-                                onClick={() => setConfirmDeleteTheme(null)}
-                              >
-                                Cancel
-                              </button>
-                            </span>
                           ) : (
-                            <button
-                              type="button"
-                              className="sn-btn-quiet sn-btn-quiet-danger"
+                            <ConfirmButton
+                              quiet
+                              label="Delete"
+                              confirmLabel="Confirm delete"
                               disabled={busyDesktop}
-                              onClick={() => setConfirmDeleteTheme(t.fileName)}
-                            >
-                              Delete
-                            </button>
+                              onConfirm={() => void handleDeleteTheme(t)}
+                            />
                           )}
                         </li>
                       );
@@ -1320,9 +1284,11 @@ export function SettingsScreen({
                       value={defaultTimerStyle}
                       onChange={(e) => setDefaultTimerStyle(e.target.value as TimerMode)}
                     >
-                      <option value="focus">Focus</option>
-                      <option value="pomodoro">Pomodoro</option>
-                      <option value="continuous">Continuous</option>
+                      {TIMER_MODES.map((mode) => (
+                        <option key={mode.id} value={mode.id}>
+                          {mode.label}
+                        </option>
+                      ))}
                     </select>
                   </div>
 
@@ -1552,7 +1518,7 @@ export function SettingsScreen({
                     />
                     <span className="sn-chk-box" aria-hidden="true" />
                   </span>
-                  <span className="text-[0.875rem]">Timed one-off task reminders</span>
+                  <span className="text-[0.875rem]">Task and study block reminders</span>
                 </label>
 
                 <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
@@ -2229,7 +2195,7 @@ export function SettingsScreen({
                   </div>
                   <span className="font-mono text-[0.6875rem] text-[var(--muted)] tabular-nums">
                     {syncStatus?.lastLocalSyncedAt
-                      ? `Synced ${new Date(syncStatus.lastLocalSyncedAt).toLocaleString()}`
+                      ? `Synced ${formatTimestamp(new Date(syncStatus.lastLocalSyncedAt), timeFormat)}`
                       : "Never synced"}
                     {syncStatus?.localSyncDir ? ` · ${syncStatus.localSnapshotCount}/7` : ""}
                   </span>
@@ -2322,7 +2288,7 @@ export function SettingsScreen({
                   <span className="font-mono text-[0.6875rem] text-[var(--muted)] tabular-nums">
                     {syncStatus?.gdriveConnected
                       ? syncStatus.lastGdriveSyncedAt
-                        ? `Synced ${new Date(syncStatus.lastGdriveSyncedAt).toLocaleString()}`
+                        ? `Synced ${formatTimestamp(new Date(syncStatus.lastGdriveSyncedAt), timeFormat)}`
                         : "Connected · Not synced yet"
                       : syncStatus?.gdriveCredentialsConfigured
                         ? "Not connected"
@@ -2392,38 +2358,13 @@ export function SettingsScreen({
                             ? "Close history"
                             : "History"}
                       </button>
-                      {confirmDisconnectDrive ? (
-                        <>
-                          <button
-                            type="button"
-                            className="sn-btn sn-btn-danger px-2.5 text-[0.75rem]"
-                            disabled={busySync}
-                            onClick={() => {
-                              setConfirmDisconnectDrive(false);
-                              void handleDisconnectGoogleDrive();
-                            }}
-                          >
-                            Confirm disconnect
-                          </button>
-                          <button
-                            type="button"
-                            className="sn-btn px-2.5 text-[0.75rem]"
-                            disabled={busySync}
-                            onClick={() => setConfirmDisconnectDrive(false)}
-                          >
-                            Cancel
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          className="sn-btn sn-btn-danger px-2.5 text-[0.75rem]"
-                          disabled={busySync}
-                          onClick={() => setConfirmDisconnectDrive(true)}
-                        >
-                          Disconnect
-                        </button>
-                      )}
+                      <ConfirmButton
+                        className="px-2.5 text-[0.75rem]"
+                        label="Disconnect"
+                        confirmLabel="Confirm disconnect"
+                        disabled={busySync}
+                        onConfirm={() => void handleDisconnectGoogleDrive()}
+                      />
                     </>
                   )}
                 </div>
@@ -2554,38 +2495,12 @@ export function SettingsScreen({
                   <span className="text-[0.75rem] text-[var(--muted)]">
                     Local safety snapshot saved before last Replace all.
                   </span>
-                  {confirmUndoReplace ? (
-                    <span className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        className="sn-btn sn-btn-danger"
-                        disabled={busySync}
-                        onClick={() => {
-                          setConfirmUndoReplace(false);
-                          void handleUndoLastReplace();
-                        }}
-                      >
-                        Confirm undo
-                      </button>
-                      <button
-                        type="button"
-                        className="sn-btn"
-                        disabled={busySync}
-                        onClick={() => setConfirmUndoReplace(false)}
-                      >
-                        Cancel
-                      </button>
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      className="sn-btn"
-                      disabled={busySync}
-                      onClick={() => setConfirmUndoReplace(true)}
-                    >
-                      Undo last replace
-                    </button>
-                  )}
+                  <ConfirmButton
+                    label="Undo last replace"
+                    confirmLabel="Confirm undo"
+                    disabled={busySync}
+                    onConfirm={() => void handleUndoLastReplace()}
+                  />
                 </div>
               )}
 
@@ -2980,6 +2895,19 @@ export function SettingsScreen({
     }
   }
 
+  async function handleDeleteTheme(theme: InstalledTheme) {
+    try {
+      setBusyDesktop(true);
+      setDesktopPrefs(await api.deleteCustomTheme(theme.fileName));
+      await onRefreshThemes();
+      onNotify(`Deleted theme "${theme.name}".`);
+    } catch (err) {
+      onError(formatError(err));
+    } finally {
+      setBusyDesktop(false);
+    }
+  }
+
   async function handleDisconnectGoogleDrive() {
     try {
       setBusySync(true);
@@ -3046,11 +2974,7 @@ export function SettingsScreen({
       }
       const update = await checkForAppUpdate(10000);
       if (!update) {
-        const now = new Date().toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-        });
-        setUpdateState({ status: "up-to-date", checkedAt: now });
+        setUpdateState({ status: "up-to-date", checkedAt: new Date() });
         return;
       }
       pendingUpdateRef.current = update;

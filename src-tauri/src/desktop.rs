@@ -1591,14 +1591,6 @@ pub struct PendingReminder {
     pub body: String,
 }
 
-/// Evaluates due Windows/OS reminders for today's classes, `.ics` events, timed one-off tasks,
-/// and the optional evening streak nudge.
-///
-/// Guardrails:
-/// - Deduplicates in memory by `(local_date, item_id, kind, trigger_time)` so editing an item
-///   to a later time today still fires at the new time.
-/// - Only fires when `now_local` is within `[0..=2 min]` past the trigger time so waking a
-///   device from sleep never blasts stale reminders from earlier in the day.
 fn resolve_local_dst_safe(
     tz: chrono_tz::Tz,
     naive: chrono::NaiveDateTime,
@@ -1618,6 +1610,14 @@ fn resolve_local_dst_safe(
     None
 }
 
+/// Evaluates due Windows/OS reminders for the classes of the day in `overview`, `.ics` events, timed tasks, study blocks,
+/// and the optional evening streak nudge.
+///
+/// Guardrails:
+/// - Deduplicates in memory by `(local_date, item_id, kind, trigger_time)` so editing an item
+///   to a later time today still fires at the new time.
+/// - Only fires when `now_local` is within `[0..=2 min]` past the trigger time so waking a
+///   device from sleep never blasts stale reminders from earlier in the day.
 pub fn evaluate_due_reminders(
     now_utc: chrono::DateTime<chrono::Utc>,
     tz: chrono_tz::Tz,
@@ -1633,8 +1633,9 @@ pub fn evaluate_due_reminders(
         return Vec::new();
     };
 
-    // Keep memory bounded across midnight rollovers.
-    fired_keys.retain(|(d, _, _, _)| d == &today_str);
+    // Keep memory bounded across midnight rollovers. `overview` may be tomorrow's.
+    let current_date = now_local.format("%Y-%m-%d").to_string();
+    fired_keys.retain(|(d, _, _, _)| *d >= current_date);
 
     let mut out = Vec::new();
     let mut check_trigger_dt = |item_id: String,
@@ -1714,22 +1715,38 @@ pub fn evaluate_due_reminders(
 
     if prefs.task_reminders_enabled {
         for entry in &overview.next_up {
-            if let crate::db::models::NextUpEntry::OneOff(task) = entry {
-                // Overdue tasks are listed too, but their reminder time was on an earlier day.
-                if task.done || task.date != overview.today_date {
-                    continue;
+            let (id, date, done, hhmm, title) = match entry {
+                crate::db::models::NextUpEntry::OneOff(task) => {
+                    let Some(ref time) = task.time else { continue };
+                    let title = format!("Task reminder: {}", task.title);
+                    (&task.id, &task.date, task.done, time, title)
                 }
-                if let Some(ref hhmm) = task.time {
-                    if let Ok(t) = chrono::NaiveTime::parse_from_str(hhmm, "%H:%M") {
-                        check_trigger_dt(
-                            task.id.clone(),
-                            "task_due",
-                            today_naive.and_time(t),
-                            format!("Task reminder: {}", task.title),
-                            format!("Scheduled for {hhmm} today"),
-                        );
-                    }
+                // Classes and events have their own reminder, some minutes before they start.
+                crate::db::models::NextUpEntry::Schedule(item)
+                    if !matches!(item.kind.to_ascii_lowercase().as_str(), "class" | "event") =>
+                {
+                    let label = if item.kind.eq_ignore_ascii_case("task") {
+                        "Task reminder"
+                    } else {
+                        "Time to study"
+                    };
+                    let title = format!("{label}: {}", item.title);
+                    (&item.id, &item.date, item.done, &item.start_time, title)
                 }
+                _ => continue,
+            };
+            // Overdue tasks are listed too, but their reminder time was on an earlier day.
+            if done || *date != overview.today_date {
+                continue;
+            }
+            if let Ok(t) = chrono::NaiveTime::parse_from_str(hhmm, "%H:%M") {
+                check_trigger_dt(
+                    id.clone(),
+                    "task_due",
+                    today_naive.and_time(t),
+                    title,
+                    format!("Scheduled for {hhmm} today"),
+                );
             }
         }
     }
@@ -1833,6 +1850,15 @@ pub fn spawn_reminder_worker<R: Runtime>(
                             all_available_topics: Vec::new(),
                         }
                     };
+                    // A class just after midnight has its reminder on the day before.
+                    let soon = now_utc + chrono::Duration::minutes(pre_mins);
+                    let local_date =
+                        |t: chrono::DateTime<chrono::Utc>| t.with_timezone(&tz).date_naive();
+                    let tomorrow = if local_date(soon) != local_date(now_utc) {
+                        crate::db::today_repo::get_today_overview(conn, soon).ok()
+                    } else {
+                        None
+                    };
                     let (today_qualified, streak) = if prefs.streak_nudge_enabled {
                         match crate::db::session_repo::get_stats(conn, now_utc) {
                             Ok(st) => (st.today_qualified, st.display_streak),
@@ -1841,21 +1867,23 @@ pub fn spawn_reminder_worker<R: Runtime>(
                     } else {
                         (false, 0)
                     };
-                    Some((tz, overview, today_qualified, streak))
+                    Some((tz, overview, tomorrow, today_qualified, streak))
                 };
 
-                if let Some((tz, overview, today_qualified, streak)) = eval_result {
-                    let due = evaluate_due_reminders(
-                        now_utc,
-                        tz,
-                        &overview,
-                        today_qualified,
-                        streak,
-                        &prefs,
-                        &mut fired_keys,
-                    );
-                    for reminder in due {
-                        send_native_notification(&app, &reminder.title, &reminder.body);
+                if let Some((tz, overview, tomorrow, today_qualified, streak)) = eval_result {
+                    for day in std::iter::once(&overview).chain(&tomorrow) {
+                        let due = evaluate_due_reminders(
+                            now_utc,
+                            tz,
+                            day,
+                            today_qualified,
+                            streak,
+                            &prefs,
+                            &mut fired_keys,
+                        );
+                        for reminder in due {
+                            send_native_notification(&app, &reminder.title, &reminder.body);
+                        }
                     }
                 }
             }

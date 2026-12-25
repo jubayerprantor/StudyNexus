@@ -1,7 +1,7 @@
 //! Tauri commands for the Today overview and quick tasks.
 
 use chrono::Utc;
-use tauri::{AppHandle, Emitter, Runtime, State};
+use tauri::{AppHandle, Runtime, State};
 
 use crate::db::models::{
     CreateOneOffTaskInput, NextUpOneOffItem, TodayOverview, UpdateOneOffTaskInput,
@@ -9,7 +9,7 @@ use crate::db::models::{
 use crate::db::today_repo;
 use crate::state::AppState;
 
-use super::CommandError;
+use super::{notify_data_changed, CommandError};
 
 #[tauri::command]
 pub fn get_today_overview(state: State<'_, AppState>) -> Result<TodayOverview, CommandError> {
@@ -27,7 +27,7 @@ pub fn create_one_off_task<R: Runtime>(
         let db = state.lock_db()?;
         today_repo::create_one_off_task(db.conn(), input, Utc::now())?
     };
-    let _ = app.emit("data:changed", ());
+    notify_data_changed(&app);
     Ok(item)
 }
 
@@ -42,7 +42,7 @@ pub fn toggle_one_off_task<R: Runtime>(
         let db = state.lock_db()?;
         today_repo::toggle_one_off_task(db.conn(), &task_id, done)?
     };
-    let _ = app.emit("data:changed", ());
+    notify_data_changed(&app);
     Ok(item)
 }
 
@@ -58,7 +58,7 @@ pub fn toggle_schedule_completion<R: Runtime>(
         let db = state.lock_db()?;
         today_repo::toggle_schedule_completion(db.conn(), &schedule_id, &date, done)?
     };
-    let _ = app.emit("data:changed", ());
+    notify_data_changed(&app);
     Ok(res)
 }
 
@@ -73,7 +73,7 @@ pub fn update_one_off_task<R: Runtime>(
         let db = state.lock_db()?;
         today_repo::update_one_off_task(db.conn(), &task_id, input)?
     };
-    let _ = app.emit("data:changed", ());
+    notify_data_changed(&app);
     Ok(item)
 }
 
@@ -87,7 +87,7 @@ pub fn move_one_off_task_to_tomorrow<R: Runtime>(
         let db = state.lock_db()?;
         today_repo::move_one_off_task_to_tomorrow(db.conn(), &task_id, Utc::now())?
     };
-    let _ = app.emit("data:changed", ());
+    notify_data_changed(&app);
     Ok(item)
 }
 
@@ -100,19 +100,6 @@ pub fn move_unfinished_tasks_to_tomorrow<R: Runtime>(
         let db = state.lock_db()?;
         today_repo::move_unfinished_tasks_to_tomorrow(db.conn(), Utc::now())?
     };
-    let _ = app.emit("data:changed", ());
+    notify_data_changed(&app);
     Ok(moved)
-}
-
-#[tauri::command]
-pub fn clear_completed_one_off_tasks<R: Runtime>(
-    app: AppHandle<R>,
-    state: State<'_, AppState>,
-) -> Result<usize, CommandError> {
-    let deleted = {
-        let db = state.lock_db()?;
-        today_repo::clear_completed_one_off_tasks(db.conn())?
-    };
-    let _ = app.emit("data:changed", ());
-    Ok(deleted)
 }

@@ -23,12 +23,20 @@ const presetIndex = (repeat: ScheduleRepeat) =>
 interface RepeatFieldsProps {
   date: string;
   repeat: ScheduleRepeat | null;
+  /** Dates to leave out of the preview, when editing. */
+  skippedDates?: string[];
   onDateChange: (date: string) => void;
   onRepeatChange: (repeat: ScheduleRepeat | null) => void;
 }
 
 /** The date of a routine, and how it repeats from there. */
-export function RepeatFields({ date, repeat, onDateChange, onRepeatChange }: RepeatFieldsProps) {
+export function RepeatFields({
+  date,
+  repeat,
+  skippedDates = [],
+  onDateChange,
+  onRepeatChange,
+}: RepeatFieldsProps) {
   const [isCustom, setIsCustom] = useState(() => repeat !== null && presetIndex(repeat) < 0);
   const [customUnit, setCustomUnit] = useState<CustomUnit>(() => {
     if (repeat?.unit === "month") return "months";
@@ -42,12 +50,13 @@ export function RepeatFields({ date, repeat, onDateChange, onRepeatChange }: Rep
   const untilId = useId();
 
   const { unit, every, until } = repeat ?? { unit: null, every: 0, until: null };
+  const skipped = skippedDates.join();
   useEffect(() => {
     let isCurrent = true;
     setPreview(null);
     if (date && unit && every > 0 && (!until || until >= date)) {
       api
-        .previewRepeatDates(date, { unit, every, until })
+        .previewRepeatDates(date, { unit, every, until }, skipped ? skipped.split(",") : [])
         .then((dates) => isCurrent && setPreview(dates))
         // Saving reports what is wrong, so an unfinished date only hides the preview.
         .catch(() => {});
@@ -55,7 +64,7 @@ export function RepeatFields({ date, repeat, onDateChange, onRepeatChange }: Rep
     return () => {
       isCurrent = false;
     };
-  }, [date, unit, every, until]);
+  }, [date, unit, every, until, skipped]);
 
   const selectRepeat = (value: string) => {
     setIsCustom(value === "custom");

@@ -11,6 +11,7 @@ pub mod today;
 pub mod topics;
 
 use serde::Serialize;
+use tauri::Emitter;
 
 use crate::db::DbError;
 
@@ -48,6 +49,12 @@ impl From<String> for CommandError {
     }
 }
 
+/// Tells every window to reload its data. Each command that changes study data must call it once
+/// the database lock is released, or the companion widget keeps showing the old state.
+pub(crate) fn notify_data_changed<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    let _ = app.emit("data:changed", ());
+}
+
 /// Builds the Tauri invoke handler for both the desktop app and the IPC test harness.
 pub fn invoke_handler<R: tauri::Runtime>(
 ) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
@@ -57,7 +64,6 @@ pub fn invoke_handler<R: tauri::Runtime>(
         settings::get_quote,
         settings::get_streak_policy,
         settings::update_streak_policy,
-        roadmaps::create_subject,
         roadmaps::list_roadmaps,
         roadmaps::get_roadmap,
         roadmaps::parse_roadmap_markdown,
@@ -99,9 +105,7 @@ pub fn invoke_handler<R: tauri::Runtime>(
         timer::timer_configure_session,
         timer::timer_record_interruption,
         timer::timer_skip_break,
-        timer::open_float_window,
         timer::close_float_window,
-        timer::focus_main_window,
         desktop::get_desktop_prefs,
         desktop::update_desktop_prefs,
         desktop::list_custom_themes,
@@ -124,16 +128,15 @@ pub fn invoke_handler<R: tauri::Runtime>(
         today::move_unfinished_tasks_to_tomorrow,
         today::toggle_one_off_task,
         today::toggle_schedule_completion,
-        today::clear_completed_one_off_tasks,
         timetable::get_timetable_week,
         timetable::list_schedules,
         timetable::preview_repeat_dates,
         timetable::create_schedule,
         timetable::update_schedule,
+        timetable::set_schedule_skipped,
         timetable::delete_schedule,
         timetable::bulk_delete_timetable_items,
         timetable::delete_one_off_task,
-        timetable::list_calendar_sources,
         timetable::add_ics_file_source,
         timetable::add_ics_url_source,
         timetable::update_calendar_source,

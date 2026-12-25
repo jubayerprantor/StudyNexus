@@ -332,6 +332,35 @@ impl TimerState {
         events
     }
 
+    /// Completes the focus time so far as its own session and keeps the timer going, so that a
+    /// change of topic does not hand the earlier time to the new one. The countdown is unchanged.
+    /// Under [`MIN_LOGGABLE_SECS`] nothing happens and the time stays with the current session.
+    pub fn split_session(&mut self, now_ms: u64) -> Vec<TimerEvent> {
+        let mut events = self.advance_to(now_ms);
+        if self.phase == TimerPhase::Idle {
+            return events;
+        }
+        let phase_focus_ms = if self.phase == TimerPhase::Focus {
+            self.phase_elapsed_ms
+        } else {
+            0
+        };
+        let total_focus_ms = self.session_focus_ms.saturating_add(phase_focus_ms);
+        if total_focus_ms / 1000 < MIN_LOGGABLE_SECS {
+            return events;
+        }
+        events.push(self.build_completion_event(total_focus_ms));
+        self.session_focus_ms = 0;
+        self.interruptions = 0;
+        if self.phase == TimerPhase::Focus {
+            // Take off whole seconds, because the target has no smaller unit.
+            let elapsed_secs = self.phase_elapsed_ms / 1000;
+            self.phase_target_secs = self.phase_target_secs.saturating_sub(elapsed_secs).max(1);
+            self.phase_elapsed_ms %= 1000;
+        }
+        events
+    }
+
     /// Returns a display snapshot evaluated at `now_ms` without mutating `self`.
     pub fn snapshot_at(&self, now_ms: u64) -> TimerSnapshot {
         let mut preview = self.clone();
@@ -386,5 +415,52 @@ impl TimerState {
             }),
             None => TimerEvent::SessionDiscarded { elapsed_secs },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_session_logs_the_time_so_far_and_keeps_the_countdown() {
+        let mut timer = TimerState::new(TimerConfig::default());
+        timer.title = "BFS".into();
+        timer.start(0);
+        assert!(timer.split_session(59_000).is_empty());
+
+        let events = timer.split_session(10 * 60_000 + 400);
+        assert!(matches!(
+            events.as_slice(),
+            [TimerEvent::SessionCompleted(done)] if done.duration_minutes == 10 && done.title == "BFS"
+        ));
+        assert!(timer.is_running);
+        assert_eq!(timer.snapshot_at(10 * 60_000 + 400).display_secs, 15 * 60);
+
+        let events = timer.stop(25 * 60_000);
+        assert!(matches!(
+            events.as_slice(),
+            [TimerEvent::SessionCompleted(done)] if done.duration_minutes == 15
+        ));
+    }
+
+    #[test]
+    fn split_session_during_a_break_keeps_the_break() {
+        let mut timer = TimerState::new(TimerConfig {
+            mode: TimerMode::Pomodoro,
+            ..Default::default()
+        });
+        timer.start(0);
+        let events = timer.split_session(27 * 60_000);
+        assert!(matches!(
+            events.last(),
+            Some(TimerEvent::SessionCompleted(done)) if done.duration_minutes == 25
+        ));
+        assert_eq!(timer.phase, TimerPhase::Break);
+        assert_eq!(timer.snapshot_at(27 * 60_000).display_secs, 3 * 60);
+        assert_eq!(
+            timer.stop(28 * 60_000),
+            [TimerEvent::SessionDiscarded { elapsed_secs: 0 }]
+        );
     }
 }

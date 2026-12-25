@@ -9,7 +9,7 @@ use crate::db::models::{
 use crate::db::{settings_repo, today_repo};
 use crate::state::AppState;
 
-use super::CommandError;
+use super::{notify_data_changed, CommandError};
 
 #[tauri::command]
 pub fn get_settings(state: State<'_, AppState>) -> Result<SettingsRecord, CommandError> {
@@ -32,7 +32,7 @@ pub fn update_settings<R: Runtime>(
     let timer_payload = state.timer.sync_from_settings(&updated)?;
     let _ = app.emit("timer:state", &timer_payload);
     // The companion widget shows settings too, such as the time format.
-    let _ = app.emit("data:changed", ());
+    notify_data_changed(&app);
     Ok(updated)
 }
 
@@ -61,6 +61,6 @@ pub fn update_streak_policy<R: Runtime>(
         let db = state.lock_db()?;
         settings_repo::update_streak_policy(db.conn(), input, Utc::now())?
     };
-    let _ = app.emit("data:changed", ());
+    notify_data_changed(&app);
     Ok(updated)
 }

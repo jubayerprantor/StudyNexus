@@ -1,12 +1,19 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { api } from "../api";
-import { ContrastThemeIcon } from "./Icons";
+import { CheckButton } from "./CheckButton";
+import { CloseIcon, ContrastThemeIcon } from "./Icons";
 import { formatClock, formatClockTime, groupTopicsByRoadmap } from "../utils/format";
+import {
+  isChecklistRoutine,
+  PERSONAL_LABEL,
+  PERSONAL_SESSION_TITLE,
+  timerStatusText,
+} from "../utils/sessions";
+import { formatDay } from "../utils/repeat";
 import { blockLateLabel, isTaskOverdue, useNowHhMm } from "../utils/lateness";
 import type {
   NextUpOneOffItem,
-  NextUpScheduleItem,
   NextUpTopicItem,
   RoadmapSummary,
   TimerSyncPayload,
@@ -98,10 +105,7 @@ export function CompanionWidget({
   const scheduleItems = useMemo(
     () =>
       (overview?.nextUp ?? []).filter(
-        (e): e is NextUpScheduleItem =>
-          e.itemType === "schedule" &&
-          (e.kind === "task" || e.kind === "work" || e.kind === "study"),
-      ),
+        isChecklistRoutine),
     [overview?.nextUp],
   );
 
@@ -124,15 +128,6 @@ export function CompanionWidget({
     oneOffItems.filter((i) => !i.done).length +
     topicGoalItems.filter((i) => !i.done).length;
 
-  const phaseLabel = !timer
-    ? "Loading"
-    : timer.phase === "idle"
-      ? "Ready"
-      : timer.isRunning
-        ? timer.phase === "break"
-          ? "Break"
-          : "Focusing"
-        : "Paused";
 
   const handleDragMouseDown = (e: MouseEvent<HTMLElement>) => {
     if (e.buttons !== 1) return;
@@ -181,7 +176,7 @@ export function CompanionWidget({
               color: timer?.isRunning ? "var(--accent)" : "var(--text-muted)",
             }}
           >
-            {phaseLabel}
+            {timerStatusText(timer)}
           </span>
         </div>
 
@@ -235,19 +230,7 @@ export function CompanionWidget({
             aria-label="Close widget and return to StudyNexus"
             onClick={() => void api.closeFloatWindow().catch(() => {})}
           >
-            <svg
-              width="12"
-              height="12"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              aria-hidden="true"
-            >
-              <line x1="6" y1="6" x2="18" y2="18" />
-              <line x1="18" y1="6" x2="6" y2="18" />
-            </svg>
+            <CloseIcon />
           </button>
         </div>
       </header>
@@ -276,7 +259,7 @@ export function CompanionWidget({
                   ? `${linkedTopicMatch.title} — ${linkedTopicMatch.roadmapName}`
                   : activeRoadmap
                     ? `${timer?.title || "Session"} — ${activeRoadmap.name}`
-                    : "Personal study (unlinked)"}
+                    : PERSONAL_LABEL}
               </span>
               <span className="text-[10px] text-[var(--text-muted)] shrink-0" aria-hidden="true">
                 {topicMenuOpen ? "▴" : "▾"}
@@ -302,19 +285,19 @@ export function CompanionWidget({
                     setTopicMenuOpen(false);
                   }}
                 >
-                  Personal study (unlinked)
+                  {PERSONAL_LABEL}
                 </button>
-                {groupedTopics.map(([rmName, items]) => {
-                  const isOpen = expandedRm === rmName;
+                {groupedTopics.map(({ roadmapId, roadmapName, topics: items }) => {
+                  const isOpen = expandedRm === roadmapId;
                   return (
-                    <div key={rmName} className="border-t border-[var(--border-subtle)] pt-0.5">
+                    <div key={roadmapId} className="border-t border-[var(--border-subtle)] pt-0.5">
                       <button
                         type="button"
                         aria-expanded={isOpen}
                         className="w-full flex items-center justify-between gap-1.5 px-2 py-1 text-[10px] font-mono uppercase tracking-[0.05em] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                        onClick={() => setExpandedRm((prev) => (prev === rmName ? null : rmName))}
+                        onClick={() => setExpandedRm((prev) => (prev === roadmapId ? null : roadmapId))}
                       >
-                        <span className="truncate">{rmName}</span>
+                        <span className="truncate">{roadmapName}</span>
                         <span className="flex items-center gap-1 shrink-0">
                           <span className="opacity-70">{items.length}</span>
                           <span>{isOpen ? "▾" : "▸"}</span>
@@ -351,7 +334,7 @@ export function CompanionWidget({
           </>
         ) : (
           <span className="truncate text-[0.8125rem] font-medium text-[var(--text-primary)]">
-            {timer?.title || "Personal study session"}
+            {timer?.title || PERSONAL_SESSION_TITLE}
           </span>
         )}
       </div>
@@ -439,15 +422,12 @@ export function CompanionWidget({
                 const lateLabel = blockLateLabel(entry, overview?.todayDate ?? "", nowHhMm);
                 return (
                   <li key={`w-sched-${entry.id}`} className="sn-widget-plan-row">
-                    <button
-                      type="button"
-                      className="sn-widget-chk-btn"
-                      aria-label={`Mark ${entry.title} ${entry.done ? "undone" : "done"}`}
-                      aria-pressed={entry.done}
-                      onClick={() => onToggleSchedule(entry.id, entry.date, !entry.done)}
-                    >
-                      <span className="sn-chk-box" />
-                    </button>
+                    <CheckButton
+                    className="sn-widget-chk-btn"
+                    title={entry.title}
+                    checked={entry.done}
+                    onToggle={(done) => onToggleSchedule(entry.id, entry.date, done)}
+                  />
                     <div className="min-w-0 flex-1">
                       <span
                         className={`block truncate text-[0.8125rem] ${
@@ -459,8 +439,18 @@ export function CompanionWidget({
                         {entry.title}
                       </span>
                       <span className="block font-mono text-[0.6875rem] text-[var(--text-muted)] tabular-nums">
+                        {entry.date !== overview?.todayDate && `${formatDay(entry.date)} · `}
                         {formatClockTime(entry.startTime, timeFormat)}–{formatClockTime(entry.endTime, timeFormat)}
-                        {lateLabel && ` · ${lateLabel}`}
+                        {lateLabel && (
+                          <>
+                            {" · "}
+                            <span
+                              className={lateLabel === "Overdue" ? "text-[var(--danger)]" : undefined}
+                            >
+                              {lateLabel}
+                            </span>
+                          </>
+                        )}
                       </span>
                     </div>
                   </li>
@@ -469,15 +459,12 @@ export function CompanionWidget({
 
               {oneOffItems.map((entry) => (
                 <li key={`w-task-${entry.id}`} className="sn-widget-plan-row">
-                  <button
-                    type="button"
+                  <CheckButton
                     className="sn-widget-chk-btn"
-                    aria-label={`Mark ${entry.title} ${entry.done ? "undone" : "done"}`}
-                    aria-pressed={entry.done}
-                    onClick={() => onToggleOneOff(entry.id, !entry.done)}
-                  >
-                    <span className="sn-chk-box" />
-                  </button>
+                    title={entry.title}
+                    checked={entry.done}
+                    onToggle={(done) => onToggleOneOff(entry.id, done)}
+                  />
                   <span
                     className={`min-w-0 flex-1 truncate text-[0.8125rem] ${
                       entry.done
@@ -488,7 +475,7 @@ export function CompanionWidget({
                     {entry.title}
                   </span>
                   {isTaskOverdue(entry, overview?.todayDate ?? "", nowHhMm) && (
-                    <span className="font-mono text-[10px] uppercase tracking-[0.05em] text-[var(--danger)] shrink-0">
+                    <span className="font-mono text-[0.6875rem] text-[var(--danger)] shrink-0">
                       Overdue
                     </span>
                   )}
@@ -497,15 +484,12 @@ export function CompanionWidget({
 
               {topicGoalItems.map((entry) => (
                 <li key={`w-topic-${entry.topicId}`} className="sn-widget-plan-row">
-                  <button
-                    type="button"
+                  <CheckButton
                     className="sn-widget-chk-btn"
-                    aria-label={`Mark ${entry.title} ${entry.done ? "undone" : "done"}`}
-                    aria-pressed={entry.done}
-                    onClick={() => onToggleTopic(entry.topicId, !entry.done)}
-                  >
-                    <span className="sn-chk-box" />
-                  </button>
+                    title={entry.title}
+                    checked={entry.done}
+                    onToggle={(done) => onToggleTopic(entry.topicId, done)}
+                  />
                   <span
                     className="sn-widget-swatch"
                     style={{ backgroundColor: entry.color || "var(--accent)" }}

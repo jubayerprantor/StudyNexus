@@ -28,12 +28,14 @@ import type {
   TimerSyncPayload,
   TodayOverview,
 } from "./types";
-import { formatError } from "./utils/format";
+import { formatError, splitCommaList } from "./utils/format";
 import { playCompletionChime } from "./utils/chime";
 import { applyThemeToDocument, resolveThemeState } from "./utils/theme";
 import { usePendingDeletes } from "./utils/delayedDelete";
 import { useToasts } from "./utils/toasts";
-import { checkForAppUpdate, isTauriRuntime } from "./utils/updater";
+import { isCompanionWindow, isTauriRuntime } from "./utils/runtime";
+import { isChecklistRoutine, PERSONAL_SESSION_TITLE } from "./utils/sessions";
+import { checkForAppUpdate } from "./utils/updater";
 
 const SCREEN_TITLES: Record<AppScreen, string> = {
   today: "Today",
@@ -43,6 +45,11 @@ const SCREEN_TITLES: Record<AppScreen, string> = {
   logs: "Logs",
   settings: "Settings",
 };
+
+/** Every topic that is not done yet. `availableTopics` holds only the suggested ones. */
+function openTopics(overview: TodayOverview | null): NextUpTopicItem[] {
+  return overview?.allAvailableTopics ?? overview?.availableTopics ?? [];
+}
 
 function computeDisplaySeconds(
   payload: TimerSyncPayload,
@@ -67,6 +74,7 @@ export function App() {
       return false;
     }
   });
+  const [isFloatWindow] = useState(isCompanionWindow);
   const [screen, setScreen] = useState<AppScreen>("today");
   const [selectedRoadmapId, setSelectedRoadmapId] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -151,7 +159,7 @@ export function App() {
     } catch {
       // Ignore storage failures in restricted contexts.
     }
-    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+    if (isTauriRuntime()) {
       void api.emitThemeChanged(next).catch(() => {});
       if (persistNative) {
         void api
@@ -259,14 +267,11 @@ export function App() {
     // Suppress Windows fullscreen transition blur events for 1.2s.
     lastBlurMsRef.current = Date.now() + 400;
 
-    const isFloat =
-      typeof window !== "undefined" &&
-      new URLSearchParams(window.location.search).get("window") === "float";
-    if (isFloat || typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+    if (isFloatWindow || !isTauriRuntime()) {
       return;
     }
     void getCurrentWindow().setFullscreen(fullscreenFocus).catch(() => {});
-  }, [fullscreenFocus]);
+  }, [fullscreenFocus, isFloatWindow]);
 
   // Auto-exit fullscreen only when an active session stops/completes back to idle.
   useEffect(() => {
@@ -291,17 +296,16 @@ export function App() {
         .timerRecordInterruption()
         .then((res) => {
           syncTimerState(res.timer);
-          pushToast("Strict focus: window lost focus (interruption recorded)");
+          // Using the companion widget does not count.
+          if (res.timer.interruptions > timer.interruptions) {
+            pushToast("Strict focus: window lost focus (interruption recorded)");
+          }
         })
         .catch(() => {});
     };
     window.addEventListener("blur", onBlur);
     return () => window.removeEventListener("blur", onBlur);
-  }, [settings?.strictFocus, timer?.isRunning, timer?.phase, syncTimerState, pushToast]);
-
-  const isFloatWindow =
-    typeof window !== "undefined" &&
-    new URLSearchParams(window.location.search).get("window") === "float";
+  }, [settings?.strictFocus, timer, syncTimerState, pushToast]);
 
   // One failed query must not hold back the others. The first error is still thrown at the end.
   const refreshData = useCallback(async () => {
@@ -346,7 +350,7 @@ export function App() {
       }
       const incompleteTopic =
         logged.durationMinutes >= 5 && logged.topicId
-          ? overviewRef.current?.availableTopics.find((t) => t.topicId === logged.topicId)
+          ? openTopics(overviewRef.current).find((t) => t.topicId === logged.topicId)
           : undefined;
       if (incompleteTopic) {
         showToast(
@@ -482,7 +486,7 @@ export function App() {
           }),
         ),
       ];
-      const inTauri = "__TAURI_INTERNALS__" in window;
+      const inTauri = isTauriRuntime();
       if (inTauri) {
         registrations.push(
           register(
@@ -565,7 +569,7 @@ export function App() {
 
   const applyZoom = useCallback(
     (next: number) => {
-      if (isFloatWindow || typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      if (isFloatWindow || !isTauriRuntime()) {
         return;
       }
       const clamped = Math.round(Math.min(1.5, Math.max(0.8, next)) * 10) / 10;
@@ -680,28 +684,36 @@ export function App() {
     [applyActionResult],
   );
 
+  /** Every way to start or resume goes through here, so strict focus always opens fullscreen. */
+  const startTimer = useCallback(async () => {
+    if (settings?.strictFocus && timer?.mode !== "continuous" && !isFloatWindow) {
+      setFullscreenFocus(true);
+    }
+    await runTimerCommand(api.timerStart);
+  }, [isFloatWindow, runTimerCommand, settings?.strictFocus, timer?.mode]);
+
+  const startOrPause = () => void (timer?.isRunning ? runTimerCommand(api.timerPause) : startTimer());
+
   const handleFocusTopic = useCallback(
     async (topic: NextUpTopicItem) => {
       try {
         setErrorBanner(null);
-        await api.timerConfigureSession({
-          roadmapId: topic.roadmapId,
-          topicId: topic.topicId,
-          title: topic.title,
-        });
-        if (!timer?.isRunning) {
-          const started = await api.timerStart();
-          await applyActionResult(started);
-        } else {
-          syncTimerState(await api.timerGetState());
-        }
+        // Changing the topic of a session logs the time spent on the old one.
+        await applyActionResult(
+          await api.timerConfigureSession({
+            roadmapId: topic.roadmapId,
+            topicId: topic.topicId,
+            title: topic.title,
+          }),
+        );
+        if (!timer?.isRunning) await startTimer();
         setScreen("today");
         pushToast(`Focusing on ${topic.roadmapName} · ${topic.title}`);
       } catch (err) {
         setErrorBanner(formatError(err));
       }
     },
-    [applyActionResult, pushToast, syncTimerState, timer?.isRunning],
+    [applyActionResult, pushToast, startTimer, timer?.isRunning],
   );
 
   const pushQuickLogToast = useCallback(
@@ -764,7 +776,7 @@ export function App() {
             await refreshData();
           });
           if (hadZeroToday) {
-            const match = (overview?.availableTopics ?? []).find((t) => t.topicId === topicId);
+            const match = openTopics(overview).find((t) => t.topicId === topicId);
             pushQuickLogToast({
               topicId,
               roadmapId: match?.roadmapId ?? null,
@@ -776,7 +788,7 @@ export function App() {
         setErrorBanner(formatError(err));
       }
     },
-    [overview?.availableTopics, pushQuickLogToast, pushToast, refreshData, stats?.todayMinutes],
+    [overview, pushQuickLogToast, pushToast, refreshData, stats?.todayMinutes],
   );
 
   const handleToggleOneOff = useCallback(
@@ -821,33 +833,19 @@ export function App() {
         await api.createOneOffTask(title, time ?? null);
         await refreshData();
         pushToast(`Added "${title}"`);
+        return true;
       } catch (err) {
         setErrorBanner(formatError(err));
+        return false;
       }
     },
     [pushToast, refreshData],
   );
 
-  const handleClearCompletedOneOffs = useCallback(async () => {
-    try {
-      const count = await api.clearCompletedOneOffTasks();
-      await refreshData();
-      if (count > 0) {
-        pushToast(`Cleared ${count} completed task${count === 1 ? "" : "s"}`);
-      }
-    } catch (err) {
-      setErrorBanner(formatError(err));
-    }
-  }, [pushToast, refreshData]);
-
   const handleCreateFirstRoadmap = useCallback(
     async (input: { name: string; color: string; targetDays: number; topicsText: string }) => {
       try {
-        const topics = input.topicsText
-          .split(",")
-          .map((t) => t.trim())
-          .filter(Boolean)
-          .map((title) => ({ title }));
+        const topics = splitCommaList(input.topicsText).map((title) => ({ title }));
 
         await api.createRoadmap({
           name: input.name,
@@ -861,8 +859,10 @@ export function App() {
         });
         await refreshData();
         pushToast(`Created roadmap "${input.name}"`);
+        return true;
       } catch (err) {
         setErrorBanner(formatError(err));
+        return false;
       }
     },
     [pushToast, refreshData],
@@ -927,9 +927,7 @@ export function App() {
         onDismissError={() => setErrorBanner(null)}
         theme={baseTheme}
         onToggleTheme={toggleBaseTheme}
-        onStartOrPause={() =>
-          void runTimerCommand(timer?.isRunning ? api.timerPause : api.timerStart)
-        }
+        onStartOrPause={startOrPause}
         onStop={() => void runTimerCommand(api.timerStop)}
         onToggleOneOff={(id, done) =>
           void api
@@ -955,7 +953,7 @@ export function App() {
               api.timerConfigureSession({
                 roadmapId: null,
                 topicId: null,
-                title: "Personal study session",
+                title: PERSONAL_SESSION_TITLE,
               }),
             );
           } else {
@@ -1000,7 +998,12 @@ export function App() {
           dashboardMetric={settings?.dashboardMetric ?? "topics"}
           navCounts={{
             today:
-              overview?.nextUp.filter((item) => item.itemType !== "ics" && !item.done).length ?? 0,
+              overview?.nextUp.filter(
+                (item) =>
+                  item.itemType !== "ics" &&
+                  (item.itemType !== "schedule" || isChecklistRoutine(item)) &&
+                  !item.done,
+              ).length ?? 0,
             roadmaps: roadmaps.filter((rm) => !rm.archivedAt).length,
             logs: sessionCount,
           }}
@@ -1114,12 +1117,7 @@ export function App() {
             onSetMode={(mode: TimerMode) =>
               void runTimerCommand(() => api.timerSetMode(mode))
             }
-            onStartTimer={() => {
-              if (settings?.strictFocus && timer?.mode !== "continuous") {
-                setFullscreenFocus(true);
-              }
-              void runTimerCommand(api.timerStart);
-            }}
+            onStartTimer={() => void startTimer()}
             showStreakProgress={streakPrefs.showTitlebarStreak}
             onPauseTimer={() => void runTimerCommand(api.timerPause)}
             onStopTimer={() => void runTimerCommand(api.timerStop)}
@@ -1147,7 +1145,6 @@ export function App() {
               void handleToggleSchedule(id, date, done, label)
             }
             onCreateOneOff={handleCreateOneOff}
-            onClearCompletedOneOffs={() => void handleClearCompletedOneOffs()}
             onCreateFirstRoadmap={handleCreateFirstRoadmap}
             onDataChanged={refreshData}
             onNotify={pushToast}
@@ -1271,10 +1268,9 @@ export function App() {
         }}
         roadmaps={roadmaps}
         availableTopics={overview?.availableTopics ?? []}
+        allTopics={openTopics(overview)}
         timer={timer}
-        onStartOrPauseTimer={() =>
-          void runTimerCommand(timer?.isRunning ? api.timerPause : api.timerStart)
-        }
+        onStartOrPauseTimer={startOrPause}
         onStopTimer={() => void runTimerCommand(api.timerStop)}
         onOpenFloat={() => void handleToggleFloat()}
         theme={baseTheme}

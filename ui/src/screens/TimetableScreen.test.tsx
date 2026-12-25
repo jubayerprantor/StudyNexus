@@ -26,6 +26,7 @@ const week = (weekOffset: number): TimetableWeekView => ({
           title: "OS lab",
           date: "2026-12-24",
           staysDue: false,
+          skipped: false,
           kind: "class",
           startTime: "14:00",
           endTime: "15:30",
@@ -127,4 +128,48 @@ it("edits how a dated routine repeats", async () => {
       repeat: { unit: "month", every: 2, until: null },
     }),
   );
+});
+
+it("keeps a Sunday with classes in the 5-Day view", async () => {
+  const [day] = week(0).days;
+  const sunday = { ...day, date: "2026-12-27", weekdayLabel: "Sun", isToday: false };
+  const saturday = { ...sunday, date: "2026-12-26", weekdayLabel: "Sat", entries: [] };
+  renderTimetable(async (offset = 0) => ({ ...week(offset), days: [day, saturday, sunday] }));
+  await userEvent.click(await screen.findByRole("button", { name: "5-Day" }));
+  expect(screen.getByText("Sun")).toBeInTheDocument();
+  expect(screen.queryByText("Sat")).not.toBeInTheDocument();
+});
+
+it("skips one date of a repeating class and puts it back", async () => {
+  let skipped = false;
+  const setScheduleSkipped = vi.fn(async (_id: string, _date: string, next: boolean) => {
+    skipped = next;
+  });
+  renderTimetable(
+    async (offset = 0) => {
+      const data = week(offset);
+      Object.assign(data.days[0].entries[0], { skipped });
+      return data;
+    },
+    { setScheduleSkipped: setScheduleSkipped as never },
+  );
+  await userEvent.click(await screen.findByRole("button", { name: /OS lab/ }));
+  await userEvent.click(screen.getByRole("button", { name: "Skip this date" }));
+  expect(setScheduleSkipped).toHaveBeenLastCalledWith("a", "2026-12-24", true);
+  expect(await screen.findByText("Skipped")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Mark complete" })).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("button", { name: "Restore this date" }));
+  expect(setScheduleSkipped).toHaveBeenLastCalledWith("a", "2026-12-24", false);
+  expect(await screen.findByRole("button", { name: "Skip this date" })).toBeInTheDocument();
+  expect(screen.queryByText("Skipped")).not.toBeInTheDocument();
+});
+
+it("offers no skip for a class with a single date", async () => {
+  renderTimetable(async (offset = 0) => week(offset), {
+    listSchedules: async () => [{ ...weekly, dayOfWeek: null, date: "2026-12-24", repeat: null }],
+  });
+  await userEvent.click(await screen.findByRole("button", { name: /OS lab/ }));
+  expect(screen.getByRole("button", { name: "Mark complete" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Skip this date" })).not.toBeInTheDocument();
 });

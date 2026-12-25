@@ -1,19 +1,16 @@
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { APP_DISPLAY_VERSION } from "../version";
+import { isTauriRuntime } from "./runtime";
 
 export type UpdateCheckState =
   | { status: "idle" }
   | { status: "checking" }
-  | { status: "up-to-date"; checkedAt: string }
+  | { status: "up-to-date"; checkedAt: Date }
   | { status: "available"; version: string; body?: string; date?: string }
   | { status: "downloading"; version: string; downloaded: number; total?: number }
   | { status: "ready"; version: string }
   | { status: "error"; message: string };
-
-export function isTauriRuntime(): boolean {
-  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-}
 
 export async function checkForAppUpdate(timeoutMs = 10000): Promise<Update | null> {
   if (!isTauriRuntime()) return null;

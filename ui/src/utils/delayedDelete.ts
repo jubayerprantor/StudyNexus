@@ -9,8 +9,20 @@ export type DeleteKey = `${"session" | "schedule" | "oneOff" | "resource"}:${str
 export interface PendingDeletes {
   /** Items to leave out of lists: waiting to be deleted, or just deleted. */
   hiddenKeys: ReadonlySet<string>;
-  /** Hides an item and runs `commit` once its Undo toast is gone. `commit` must throw on failure. */
-  scheduleDelete: (key: DeleteKey, label: string, commit: () => Promise<void>) => void;
+  /**
+   * Hides one item, or several that are deleted together, and runs `commit` once the Undo toast
+   * is gone. `commit` must throw on failure.
+   */
+  scheduleDelete: (
+    keys: DeleteKey | DeleteKey[],
+    label: string,
+    commit: () => Promise<unknown>,
+  ) => void;
+}
+
+interface PendingDelete {
+  keys: DeleteKey[];
+  commit: () => Promise<unknown>;
 }
 
 interface Options {
@@ -37,7 +49,7 @@ export function usePendingDeletes({
   onError,
 }: Options): PendingDeletes {
   const [hiddenKeys, setHiddenKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const pendingRef = useRef<Map<string, () => Promise<void>>>(new Map());
+  const pendingRef = useRef<Map<string, PendingDelete>>(new Map());
   const deletedRef = useRef<Set<string>>(new Set());
 
   const unhide = useCallback((keys: Iterable<string>) => {
@@ -49,21 +61,22 @@ export function usePendingDeletes({
   }, []);
 
   const commitDelete = useCallback(
-    async (key: string) => {
-      const commit = pendingRef.current.get(key);
-      if (!commit) return;
-      pendingRef.current.delete(key);
+    async (id: string) => {
+      const pending = pendingRef.current.get(id);
+      if (!pending) return;
+      const { keys, commit } = pending;
+      pendingRef.current.delete(id);
       try {
         await commit();
       } catch (err) {
         // Already gone, for example because its roadmap was deleted in the meantime.
         if (!isNotFound(err)) {
-          unhide([key]);
+          unhide(keys);
           onError(err);
           return;
         }
       }
-      deletedRef.current.add(key);
+      for (const key of keys) deletedRef.current.add(key);
       try {
         await onDeleted();
       } catch (err) {
@@ -74,18 +87,20 @@ export function usePendingDeletes({
   );
 
   const scheduleDelete = useCallback<PendingDeletes["scheduleDelete"]>(
-    (key, label, commit) => {
-      if (pendingRef.current.has(key)) return;
-      pendingRef.current.set(key, commit);
-      setHiddenKeys((prev) => new Set(prev).add(key));
+    (keyOrKeys, label, commit) => {
+      const keys = Array.isArray(keyOrKeys) ? keyOrKeys : [keyOrKeys];
+      const id = keys.join(" ");
+      if (keys.length === 0 || pendingRef.current.has(id)) return;
+      pendingRef.current.set(id, { keys, commit });
+      setHiddenKeys((prev) => new Set([...prev, ...keys]));
       showToast(
         {
-          message: `Deleted "${label}"`,
+          message: `Deleted ${Array.isArray(keyOrKeys) ? label : `"${label}"`}`,
           undo: () => {
-            pendingRef.current.delete(key);
-            unhide([key]);
+            pendingRef.current.delete(id);
+            unhide(keys);
           },
-          onExpire: () => void commitDelete(key),
+          onExpire: () => void commitDelete(id),
         },
         UNDO_MS,
       );
@@ -104,7 +119,7 @@ export function usePendingDeletes({
   // Best effort when the app closes. If a delete does not get through, the item simply stays.
   useEffect(() => {
     const flush = () => {
-      for (const key of [...pendingRef.current.keys()]) void commitDelete(key);
+      for (const id of [...pendingRef.current.keys()]) void commitDelete(id);
     };
     window.addEventListener("beforeunload", flush);
     window.addEventListener("pagehide", flush);
