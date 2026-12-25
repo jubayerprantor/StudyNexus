@@ -180,7 +180,7 @@ export function FocusSanctuary({
       aria-label="Fullscreen focus timer"
     >
       <header className="sn-sanctuary-bar">
-        <div className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--muted)]">
+        <div className="inline-flex items-center gap-2 text-[0.75rem] text-[var(--muted)]">
           {timer?.isRunning && <span className="sn-live-dot" aria-hidden="true" />}
           <span>{modeLabel}</span>
           {timer?.mode === "pomodoro" && (
@@ -200,7 +200,7 @@ export function FocusSanctuary({
             type="button"
             className="sn-btn"
             onClick={onToggleTheme}
-            title={theme === "dark" ? "Switch to Light mode" : "Switch to Dark mode"}
+            data-tip={theme === "dark" ? "Switch to Light mode" : "Switch to Dark mode"}
             aria-label={theme === "dark" ? "Switch to Light mode" : "Switch to Dark mode"}
           >
             <ContrastThemeIcon size={14} />
@@ -209,7 +209,7 @@ export function FocusSanctuary({
             type="button"
             className="sn-btn"
             onClick={handleRequestExit}
-            title="Exit fullscreen (Esc)"
+            data-tip="Esc"
           >
             Exit fullscreen
           </button>
@@ -338,7 +338,7 @@ export function FocusSanctuary({
           </div>
         )}
 
-        <p className="mt-6 font-mono text-[11px] text-[var(--muted)] tabular">
+        <p className="mt-6 text-[0.75rem] text-[var(--muted)] tabular">
           {settings?.strictFocus
             ? `Strict focus active · Leaving this window logs an interruption (${timer?.interruptions ?? 0} recorded)`
             : "Press Esc to exit fullscreen without stopping the timer."}

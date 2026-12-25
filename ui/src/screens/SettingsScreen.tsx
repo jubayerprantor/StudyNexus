@@ -586,7 +586,7 @@ export function SettingsScreen({
           </p>
         </div>
         <span
-          className={`inline-flex items-center rounded-[var(--radius-sm)] border px-2.5 py-1 font-mono text-[11px] ${
+          className={`inline-flex items-center rounded-[var(--radius-sm)] border px-2.5 py-1 text-[0.75rem] ${
             autoSaveState === "Save failed" || autoSaveState === "Invalid value"
               ? "border-[var(--danger)] bg-[var(--surface)] text-[var(--danger)]"
               : "border-[var(--border)] bg-[var(--surface)] text-[var(--muted)]"
@@ -869,7 +869,7 @@ export function SettingsScreen({
                   <div className="min-w-0 flex-1">
                     <div className="text-[0.875rem] font-medium text-[var(--text-primary)]">
                       StudyNexus{" "}
-                      <span className="font-mono text-[0.8125rem]">{APP_DISPLAY_VERSION}</span>
+                      <span className="text-[0.8125rem]">{APP_DISPLAY_VERSION}</span>
                     </div>
                     <p className="text-[0.75rem] text-[var(--muted)]">
                       Signed desktop updates from GitHub Releases. Linux in-app updates apply to
@@ -933,7 +933,7 @@ export function SettingsScreen({
                   <div className="mt-2.5 space-y-1.5">
                     <div className="flex items-center justify-between text-[0.75rem] text-[var(--muted)]">
                       <span>Downloading v{updateState.version}…</span>
-                      <span className="font-mono">
+                      <span>
                         {updateState.total
                           ? `${Math.min(100, Math.round((updateState.downloaded / updateState.total) * 100))}% (${formatUpdateBytes(updateState.downloaded)} / ${formatUpdateBytes(updateState.total)})`
                           : formatUpdateBytes(updateState.downloaded)}
@@ -1125,7 +1125,7 @@ export function SettingsScreen({
                 <h2 className="sn-settings-heading">Interface zoom</h2>
                 <div className="flex items-center justify-between gap-2 mb-1.5">
                   <span className="text-[0.75rem] text-[var(--muted)]">Scale UI</span>
-                  <span className="font-mono text-[0.75rem] text-[var(--muted)]">
+                  <span className="text-[0.75rem] text-[var(--muted)]">
                     Ctrl/Cmd + / - / 0 · Scroll
                   </span>
                 </div>
@@ -1148,7 +1148,7 @@ export function SettingsScreen({
                   >
                     −
                   </button>
-                  <span className="font-mono text-[0.875rem] font-medium tabular-nums min-w-[3.5rem] text-center">
+                  <span className="text-[0.875rem] font-medium tabular-nums min-w-[3.5rem] text-center">
                     {Math.round((desktopPrefs?.zoomFactor ?? 1) * 100)}%
                   </span>
                   <button
@@ -1241,7 +1241,7 @@ export function SettingsScreen({
                             <span className="text-[var(--muted)]">({t.base})</span>
                           </span>
                           {isActive ? (
-                            <span className="inline-flex min-h-[44px] items-center font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--accent)]">
+                            <span className="inline-flex min-h-[44px] items-center text-[0.75rem] text-[var(--accent)]">
                               Active
                             </span>
                           ) : (
@@ -1260,7 +1260,7 @@ export function SettingsScreen({
                 </div>
               ) : (
                 <p className="mt-3 text-[0.8125rem] text-[var(--muted)]">
-                  No custom <code className="font-mono">.sntheme</code> packs installed yet. Export the starter template or drop a theme file into your themes folder.
+                  No custom <code>.sntheme</code> packs installed yet. Export the starter template or drop a theme file into your themes folder.
                 </p>
               )}
             </section>
@@ -1576,7 +1576,7 @@ export function SettingsScreen({
                         <>
                     <button
                       type="button"
-                      className={`sn-btn font-mono text-[0.8125rem] min-w-[180px] justify-center ${
+                      className={`sn-btn text-[0.8125rem] min-w-[180px] justify-center ${
                         recordingShortcut ? "sn-btn-primary" : ""
                       }`}
                       disabled={busyDesktop || !desktopPrefs}
@@ -1809,7 +1809,7 @@ export function SettingsScreen({
                     <li>
                       A day qualifies once logged focus time reaches your{" "}
                       <strong className="text-[var(--text-primary)]">minimum daily minutes</strong> (floor{" "}
-                      <code className="font-mono">10m</code>).
+                      <code>10m</code>).
                     </li>
                     <li>
                       <strong className="text-[var(--text-primary)]">Standard:</strong> earn 1 freeze per 7
@@ -1920,7 +1920,7 @@ export function SettingsScreen({
                   rest days) waits until tomorrow so you cannot retroactively rescue a streak after
                   a missed day.
                   {policyState?.pendingPolicy ? (
-                    <span className="block mt-1 font-mono text-[0.75rem] text-[var(--amber)]">
+                    <span className="block mt-1 text-[0.75rem] text-[var(--amber)]">
                       Pending from {policyState.pendingPolicy.effectiveFrom}:{" "}
                       {policyState.pendingPolicy.streakMode} (
                       {policyState.pendingPolicy.minDailyMinutes}m). Tightening back today clears
@@ -2078,7 +2078,7 @@ export function SettingsScreen({
                             Warning: This backup has fewer roadmaps or study sessions than your local database.
                           </div>
                         )}
-                        <div className="grid grid-cols-3 gap-1 text-[0.72rem] font-mono tabular-nums">
+                        <div className="grid grid-cols-3 gap-1 text-[0.75rem] tabular-nums">
                           <span className="text-[var(--muted)]">Entity</span>
                           <span className="text-[var(--muted)]">Local</span>
                           <span className="text-[var(--muted)]">Backup</span>
@@ -2113,13 +2113,13 @@ export function SettingsScreen({
                 <p className="text-[0.8125rem] text-[var(--muted)] mb-2">
                   Permanently deletes all roadmaps, topics, sessions, routines, and streak history
                   from your local SQLite database. Type{" "}
-                  <code className="font-mono text-[var(--text-primary)]">DELETE</code> to confirm.
+                  <code className="text-[var(--text-primary)]">DELETE</code> to confirm.
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <input
                     autoComplete="off"
                     type="text"
-                    className="sn-input max-w-[140px] font-mono text-xs"
+                    className="sn-input max-w-[140px] text-xs"
                     placeholder="Type DELETE"
                     aria-label="Type DELETE to confirm clearing local data"
                     value={clearDataConfirm}
@@ -2193,7 +2193,7 @@ export function SettingsScreen({
                       </label>
                     )}
                   </div>
-                  <span className="font-mono text-[0.6875rem] text-[var(--muted)] tabular-nums">
+                  <span className="text-[0.75rem] text-[var(--muted)] tabular-nums">
                     {syncStatus?.lastLocalSyncedAt
                       ? `Synced ${formatTimestamp(new Date(syncStatus.lastLocalSyncedAt), timeFormat)}`
                       : "Never synced"}
@@ -2203,7 +2203,7 @@ export function SettingsScreen({
 
                 {syncStatus?.localSyncDir ? (
                   <p
-                    className="font-mono text-[0.75rem] text-[var(--text-secondary)] truncate mb-2"
+                    className="text-[0.75rem] text-[var(--text-secondary)] truncate mb-2"
                     title={syncStatus.localSyncDir}
                   >
                     {syncStatus.localSyncDir}
@@ -2285,7 +2285,7 @@ export function SettingsScreen({
                       </span>
                     )}
                   </div>
-                  <span className="font-mono text-[0.6875rem] text-[var(--muted)] tabular-nums">
+                  <span className="text-[0.75rem] text-[var(--muted)] tabular-nums">
                     {syncStatus?.gdriveConnected
                       ? syncStatus.lastGdriveSyncedAt
                         ? `Synced ${formatTimestamp(new Date(syncStatus.lastGdriveSyncedAt), timeFormat)}`
@@ -2378,14 +2378,14 @@ export function SettingsScreen({
                       >
                         <div className="min-w-0 flex items-center gap-2">
                           {idx === 0 && (
-                            <span className="rounded-[3px] border border-[var(--accent)] px-1.5 py-0.5 font-mono text-[10px] uppercase text-[var(--accent)]">
+                            <span className="rounded-[3px] border border-[var(--accent)] px-1.5 py-0.5 text-[0.75rem] text-[var(--accent)]">
                               Latest
                             </span>
                           )}
-                          <span className="rounded-[3px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] uppercase">
+                          <span className="rounded-[3px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[0.75rem]">
                             {snap.deviceType}
                           </span>
-                          <span className="truncate font-mono text-[var(--text-primary)]">{snap.name}</span>
+                          <span className="truncate text-[var(--text-primary)]">{snap.name}</span>
                           {snap.sizeBytes != null && (
                             <span className="text-[var(--muted)] shrink-0">
                               ({Math.max(1, Math.round(snap.sizeBytes / 1024))} KB)
@@ -2416,7 +2416,7 @@ export function SettingsScreen({
                 >
                   <div className="text-[0.8125rem] font-medium">
                     Restore preview:{" "}
-                    <span className="font-mono text-[0.75rem]">
+                    <span className="text-[0.75rem]">
                       {pendingGdrivePreview.preview.snapshotName ?? "Google Drive snapshot"}
                     </span>
                   </div>
@@ -2425,7 +2425,7 @@ export function SettingsScreen({
                       Warning: This snapshot has fewer roadmaps or study sessions than your local database.
                     </div>
                   )}
-                  <div className="grid grid-cols-3 gap-1.5 text-[0.75rem] font-mono tabular-nums">
+                  <div className="grid grid-cols-3 gap-1.5 text-[0.75rem] tabular-nums">
                     <span className="text-[var(--muted)]">Entity</span>
                     <span className="text-[var(--muted)]">Local</span>
                     <span className="text-[var(--muted)]">Snapshot</span>
@@ -2536,8 +2536,8 @@ export function SettingsScreen({
                     Every <em>Replace all</em> automatically saves a local pre-restore backup first (
                     <strong>Undo last replace</strong>), and <strong>History</strong> keeps up to{" "}
                     <strong>7 snapshots per device</strong> labeled by{" "}
-                    <code className="font-mono">Desktop</code> /{" "}
-                    <code className="font-mono">Android</code>.
+                    <code>Desktop</code> /{" "}
+                    <code>Android</code>.
                   </li>
                   <li>
                     <strong className="text-[var(--text-primary)]">What backups contain:</strong>{" "}

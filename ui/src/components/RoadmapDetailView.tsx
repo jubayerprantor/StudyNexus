@@ -15,7 +15,9 @@ import { CheckButton } from "./CheckButton";
 import { ColorSwatches } from "./ColorSwatches";
 import { ConfirmButton } from "./ConfirmButton";
 import { MarkdownMath } from "./MarkdownMath";
-import { RoadmapMenu } from "./RoadmapMenu";
+import { RoadmapActionButtons } from "./RoadmapActionButtons";
+import { IconButton } from "./IconButton";
+import { ArrowDownIcon, ArrowUpIcon, EditIcon, TrashIcon } from "./Icons";
 import { TopicDrawer } from "./TopicDrawer";
 
 interface RoadmapDetailViewProps {
@@ -97,7 +99,7 @@ function ResourceTypeIcon({ type }: { type: string }) {
 
 function ResourceTypeBadge({ type }: { type: string }) {
   return (
-    <span className="section-lbl inline-flex min-w-[6.25rem] flex-none items-center justify-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border)] px-2 py-0.5 text-[10px]">
+    <span className="section-lbl inline-flex min-w-[6.25rem] flex-none items-center justify-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border)] px-2 py-0.5 text-[0.75rem]">
       <ResourceTypeIcon type={type} />
       <span className="truncate max-w-[6rem]">{type}</span>
     </span>
@@ -688,7 +690,7 @@ export function RoadmapDetailView({
             <h1 id={headingId} className="sn-page-title">
               {roadmap.name}
             </h1>
-            {roadmap.status !== "active" && <span className="section-lbl">{roadmap.status}</span>}
+            {roadmap.status !== "active" && <span className="section-lbl capitalize">{roadmap.status}</span>}
             {roadmap.archivedAt && <span className="section-lbl">Archived</span>}
           </div>
           <p className="mt-1.5 text-[0.8125rem] text-[var(--muted)] tabular">
@@ -703,25 +705,13 @@ export function RoadmapDetailView({
           )}
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          {roadmap.archivedAt ? (
-            <button
-              type="button"
-              className="sn-btn sn-btn-primary"
-              onClick={() => void actions.restore([roadmap])}
-            >
-              Restore
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="sn-btn"
-              onClick={toggleEditDetails}
-            >
+        <div className="flex flex-wrap items-center gap-1">
+          <RoadmapActionButtons roadmap={roadmap} actions={actions} onGone={onBack} />
+          {!roadmap.archivedAt && (
+            <button type="button" className="sn-btn ml-1" onClick={toggleEditDetails}>
               {editingDetails ? "Close edit" : "Edit details"}
             </button>
           )}
-          <RoadmapMenu roadmap={roadmap} actions={actions} showPin onGone={onBack} />
         </div>
       </header>
 
@@ -793,7 +783,7 @@ export function RoadmapDetailView({
                 value={targetDaysDraft}
                 onChange={(e) => setTargetDaysDraft(Number(e.target.value))}
               />
-              <p className="mt-1 text-[0.6875rem] text-[var(--muted)]">
+              <p className="mt-1 text-[0.75rem] text-[var(--muted)]">
                 Auto-recalculates from milestone durations when milestones change.
               </p>
             </div>
@@ -854,7 +844,7 @@ export function RoadmapDetailView({
       {detailTab === "study-sheet" && (
         <div className="space-y-8 pb-8">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
-            <p className="font-mono text-xs text-[var(--muted)] tabular-nums">
+            <p className="text-xs text-[var(--muted)] tabular-nums">
               {milestones.length} milestones · {topicsWithNotesCount} topic note
               {topicsWithNotesCount === 1 ? "" : "s"} · {topicResourcesCount} topic link
               {topicResourcesCount === 1 ? "" : "s"}
@@ -907,7 +897,7 @@ export function RoadmapDetailView({
                 className="border-b border-[var(--border)] pb-6 last:border-b-0"
               >
                 <div className="mb-3">
-                  <span className="font-mono text-[0.6875rem] uppercase tracking-[0.06em] text-[var(--muted)]">
+                  <span className="text-[0.75rem] text-[var(--muted)]">
                     Milestone {msIdx + 1}
                   </span>
                   <h2 className="text-base font-semibold tracking-tight text-[var(--text-primary)]">
@@ -926,7 +916,7 @@ export function RoadmapDetailView({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <h3 className="text-[0.9375rem] font-medium text-[var(--text-primary)]">
-                          <span className="mr-2 font-mono text-xs text-[var(--muted)]">
+                          <span className="mr-2 text-xs text-[var(--muted)]">
                             {topic.done ? "✓" : "○"}
                           </span>
                           {topic.title}
@@ -1025,10 +1015,10 @@ export function RoadmapDetailView({
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1">
-                      <button
-                        type="button"
-                        className="sn-btn-quiet"
+                    <div className="sn-row-icons">
+                      <IconButton
+                        icon={<EditIcon />}
+                        tip="Edit milestone"
                         onClick={() =>
                           setMsForm({
                             id: ms.id,
@@ -1038,32 +1028,26 @@ export function RoadmapDetailView({
                             topics: "",
                           })
                         }
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        className="sn-btn-quiet"
+                      />
+                      <IconButton
+                        icon={<ArrowUpIcon />}
+                        tip="Move milestone up"
                         disabled={msIdx === 0}
                         onClick={() => void handleMoveMilestone(msIdx, -1)}
-                      >
-                        Move up
-                      </button>
-                      <button
-                        type="button"
-                        className="sn-btn-quiet"
+                      />
+                      <IconButton
+                        icon={<ArrowDownIcon />}
+                        tip="Move milestone down"
                         disabled={msIdx === milestones.length - 1}
                         onClick={() => void handleMoveMilestone(msIdx, 1)}
-                      >
-                        Move down
-                      </button>
+                      />
                       <ConfirmButton
-                        quiet
+                        icon={<TrashIcon />}
                         label="Delete milestone"
                         confirmLabel={
                           ms.topics.length > 0
-                            ? `Delete with ${ms.topics.length} topic${ms.topics.length === 1 ? "" : "s"}?`
-                            : "Confirm delete"
+                            ? `Click again to delete it with its ${ms.topics.length} topic${ms.topics.length === 1 ? "" : "s"}.`
+                            : "Click again to delete."
                         }
                         onConfirm={() => void handleDeleteMilestone(ms.id, ms.title)}
                       />
@@ -1122,7 +1106,7 @@ export function RoadmapDetailView({
                                   {topic.title}
                                 </span>
                                 {topic.loggedMinutes > 0 && (
-                                  <span className="font-mono text-[11px] text-[var(--muted)] tabular">
+                                  <span className="text-[0.75rem] text-[var(--muted)] tabular">
                                     {formatDuration(topic.loggedMinutes)}
                                   </span>
                                 )}
@@ -1136,7 +1120,7 @@ export function RoadmapDetailView({
                                 type="button"
                                 className="sn-topic-tray-btn"
                                 data-populated={topic.notesMarkdown?.trim() ? "true" : "false"}
-                                title={topic.notesMarkdown?.trim() ? "Open topic notes" : "Add topic notes"}
+                                data-tip={topic.notesMarkdown?.trim() ? "Open topic notes" : "Add topic notes"}
                                 aria-label={`Notes for ${topic.title}`}
                                 onClick={() =>
                                   setDrawerState({
@@ -1168,7 +1152,7 @@ export function RoadmapDetailView({
                                 type="button"
                                 className="sn-topic-tray-btn"
                                 data-populated={topic.resources.length > 0 ? "true" : "false"}
-                                title={
+                                data-tip={
                                   topic.resources.length > 0
                                     ? `${topic.resources.length} topic resource${topic.resources.length === 1 ? "" : "s"}`
                                     : "Add topic resources"
@@ -1197,7 +1181,7 @@ export function RoadmapDetailView({
                                   <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
                                 </svg>
                                 {topic.resources.length > 0 && (
-                                  <span className="font-mono text-[0.625rem] tabular-nums leading-none">
+                                  <span className="text-[0.75rem] tabular-nums leading-none">
                                     {topic.resources.length}
                                   </span>
                                 )}
@@ -1474,7 +1458,7 @@ export function RoadmapDetailView({
                           <button
                             type="button"
                             className="sn-btn-quiet shrink-0 px-2"
-                            title="Back to preset types"
+                            data-tip="Back to preset types"
                             aria-label="Back to preset types"
                             onClick={() => {
                               setEditResType("link");
@@ -1522,7 +1506,7 @@ export function RoadmapDetailView({
                         >
                           {r.title}
                         </button>
-                        <p className="truncate font-mono text-xs text-[var(--muted)]">{r.url}</p>
+                        <p className="truncate text-xs text-[var(--muted)]">{r.url}</p>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
@@ -1623,7 +1607,7 @@ export function RoadmapDetailView({
                   <button
                     type="button"
                     className="sn-btn-quiet shrink-0 px-2"
-                    title="Back to preset types"
+                    data-tip="Back to preset types"
                     aria-label="Back to preset types"
                     onClick={() => {
                       setResType("link");

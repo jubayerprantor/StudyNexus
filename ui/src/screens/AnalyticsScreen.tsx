@@ -270,7 +270,7 @@ export function AnalyticsScreen({
           </h1>
         </div>
         {stats && (
-          <div className="font-mono text-[11.5px] text-[var(--muted)] tabular-nums">
+          <div className="text-[0.75rem] text-[var(--muted)] tabular-nums">
             {formatHours(stats.totalMinutes)} lifetime · {stats.displayStreak}d streak (best{" "}
             {stats.longestStreak}d) · {stats.consistency30dPct}% 30d consistency
           </div>
@@ -315,7 +315,7 @@ export function AnalyticsScreen({
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
                   <div>
                     <h2 className="sn-section-label">Focus rhythm</h2>
-                    <p className="text-[11.5px] text-[var(--muted)] mt-0.5">
+                    <p className="text-[0.75rem] text-[var(--muted)] mt-0.5">
                       {derived.weeks}-week activity scaled to{" "}
                       {formatDuration(stats.dailyGoalMinutes)} daily goal
                     </p>
@@ -327,7 +327,7 @@ export function AnalyticsScreen({
                         <button
                           key={r}
                           type="button"
-                          className={`px-2.5 min-h-[34px] font-mono text-[11px] cursor-pointer ${
+                          className={`px-2.5 min-h-[34px] text-[0.75rem] cursor-pointer ${
                             idx > 0 ? "border-l border-[var(--border)]" : ""
                           } ${
                             heatRange === r
@@ -341,7 +341,7 @@ export function AnalyticsScreen({
                       ))}
                     </div>
 
-                    <div className="hidden sm:flex items-center gap-1 text-[11px] text-[var(--muted)]">
+                    <div className="hidden sm:flex items-center gap-1 text-[0.75rem] text-[var(--muted)]">
                       <span>Less</span>
                       {[0, 1, 2, 3, 4].map((lvl) => (
                         <span
@@ -391,19 +391,19 @@ export function AnalyticsScreen({
                 <div className="mt-4 pt-3 border-t border-[var(--border)] grid grid-cols-3 gap-4">
                   <div>
                     <div className="sn-section-label">Active days (30d)</div>
-                    <div className="mt-1 font-mono text-base font-semibold tabular-nums">
+                    <div className="mt-1 text-base font-semibold tabular-nums">
                       {data.activeDaysLast30} / 30
                     </div>
                   </div>
                   <div>
                     <div className="sn-section-label">Best month</div>
-                    <div className="mt-1 font-mono text-base font-semibold tabular-nums">
+                    <div className="mt-1 text-base font-semibold tabular-nums">
                       {derived.bestMonthLabel} ({formatHours(derived.bestMonthMins)})
                     </div>
                   </div>
                   <div>
                     <div className="sn-section-label">Momentum</div>
-                    <div className="mt-1 font-mono text-base font-semibold tabular-nums">
+                    <div className="mt-1 text-base font-semibold tabular-nums">
                       {data.consistencyPercent}% consistency
                     </div>
                   </div>
@@ -418,7 +418,7 @@ export function AnalyticsScreen({
                     <div>
                       <div className="flex justify-between text-xs mb-1">
                         <span className="text-[var(--muted)]">Daily</span>
-                        <span className="font-mono tabular-nums">
+                        <span className="tabular-nums">
                           {formatDuration(stats.todayMinutes)} /{" "}
                           {formatDuration(stats.dailyGoalMinutes)} ({dailyGoalPct}%)
                         </span>
@@ -430,7 +430,7 @@ export function AnalyticsScreen({
                     <div>
                       <div className="flex justify-between text-xs mb-1">
                         <span className="text-[var(--muted)]">Yearly</span>
-                        <span className="font-mono tabular-nums">
+                        <span className="tabular-nums">
                           {formatHours(stats.yearMinutes)} / {stats.yearlyGoalHours}h (
                           {yearlyGoalPct}%)
                         </span>
@@ -445,10 +445,10 @@ export function AnalyticsScreen({
                 <div className="sn-card p-4 flex flex-col justify-between gap-3">
                   <div className="sn-section-label">Comparative analysis</div>
                   <div>
-                    <div className="font-mono text-2xl font-semibold tabular-nums">
+                    <div className="text-2xl font-semibold tabular-nums">
                       {formatHours(derived.thisMonthMins)}
                     </div>
-                    <div className="text-xs text-[var(--muted)] mt-1 font-mono tabular-nums">
+                    <div className="text-xs text-[var(--muted)] mt-1 tabular-nums">
                       {derived.monthDeltaPct === null
                         ? "No data last month"
                         : `vs. ${formatHours(derived.lastMonthMins)} last month (${
@@ -456,7 +456,7 @@ export function AnalyticsScreen({
                           }${derived.monthDeltaPct}%)`}
                     </div>
                   </div>
-                  <div className="text-[11.5px] text-[var(--muted)]">
+                  <div className="text-[0.75rem] text-[var(--muted)]">
                     Weekly total: {formatHours(overview?.weekTotalMinutes ?? 0)}
                   </div>
                 </div>
@@ -469,7 +469,7 @@ export function AnalyticsScreen({
                         <button
                           key={k}
                           type="button"
-                          className={`px-2 py-1 text-[10.5px] capitalize cursor-pointer ${
+                          className={`px-2 py-1 text-[0.75rem] capitalize cursor-pointer ${
                             idx > 0 ? "border-l border-[var(--border)]" : ""
                           } ${
                             completionKind === k
@@ -485,7 +485,7 @@ export function AnalyticsScreen({
                   </div>
 
                   <div>
-                    <div className="font-mono text-2xl font-semibold tabular-nums">
+                    <div className="text-2xl font-semibold tabular-nums">
                       {completionKind === "roadmaps"
                         ? `${completedRoadmapsCount} / ${activeRoadmaps.length}`
                         : completionKind === "milestones"
@@ -511,7 +511,7 @@ export function AnalyticsScreen({
               <div className="sn-card p-4 flex flex-col justify-between gap-3">
                 <div className="flex items-baseline justify-between">
                   <span className="sn-section-label">Peak hours</span>
-                  <span className="font-mono text-[11px] text-[var(--muted)]">00:00 – 23:00</span>
+                  <span className="text-[0.75rem] text-[var(--muted)]">00:00 – 23:00</span>
                 </div>
                 <div className="sn-stem-chart" role="img" aria-label="Study minutes by hour of day">
                   {derived.minutesByHour.map((mins, hr) => {
@@ -532,7 +532,7 @@ export function AnalyticsScreen({
                     );
                   })}
                 </div>
-                <div className="flex justify-between font-mono text-[10.5px] text-[var(--muted)]">
+                <div className="flex justify-between text-[0.75rem] text-[var(--muted)]">
                   <span>00h</span>
                   <span>06h</span>
                   <span>12h</span>
@@ -545,7 +545,7 @@ export function AnalyticsScreen({
               <div className="sn-card p-4 flex flex-col justify-between gap-3">
                 <div className="flex items-baseline justify-between">
                   <span className="sn-section-label">Weekly pattern</span>
-                  <span className="font-mono text-[11px] text-[var(--muted)]">Mon – Sun</span>
+                  <span className="text-[0.75rem] text-[var(--muted)]">Mon – Sun</span>
                 </div>
                 <div className="sn-dot-matrix py-4">
                   {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((label, idx) => {
@@ -567,8 +567,8 @@ export function AnalyticsScreen({
                             title={`${label}: ${formatDuration(mins)}`}
                           />
                         </div>
-                        <span className="font-mono text-[11px] text-[var(--muted)]">{label}</span>
-                        <span className="font-mono text-[10.5px] tabular-nums">
+                        <span className="text-[0.75rem] text-[var(--muted)]">{label}</span>
+                        <span className="text-[0.75rem] tabular-nums">
                           {formatHours(mins)}
                         </span>
                       </div>
@@ -582,20 +582,20 @@ export function AnalyticsScreen({
                 <div className="sn-section-label">Session quality</div>
                 <div className="grid grid-cols-3 gap-3 pb-3 border-b border-[var(--border)]">
                   <div>
-                    <div className="text-[11px] text-[var(--muted)]">Avg</div>
-                    <div className="font-mono text-base font-semibold tabular-nums">
+                    <div className="text-[0.75rem] text-[var(--muted)]">Avg</div>
+                    <div className="text-base font-semibold tabular-nums">
                       {formatDuration(derived.avgSessionMins)}
                     </div>
                   </div>
                   <div>
-                    <div className="text-[11px] text-[var(--muted)]">Longest</div>
-                    <div className="font-mono text-base font-semibold tabular-nums">
+                    <div className="text-[0.75rem] text-[var(--muted)]">Longest</div>
+                    <div className="text-base font-semibold tabular-nums">
                       {formatDuration(derived.longestSessionMins)}
                     </div>
                   </div>
                   <div>
-                    <div className="text-[11px] text-[var(--muted)]">Total</div>
-                    <div className="font-mono text-base font-semibold tabular-nums">
+                    <div className="text-[0.75rem] text-[var(--muted)]">Total</div>
+                    <div className="text-base font-semibold tabular-nums">
                       {derived.totalSessions}
                     </div>
                   </div>
@@ -616,11 +616,11 @@ export function AnalyticsScreen({
                         : 0;
                     return (
                       <div key={b.label} className="grid grid-cols-[56px_1fr_40px] items-center gap-2 text-xs">
-                        <span className="font-mono text-[var(--muted)]">{b.label}</span>
+                        <span className="text-[var(--muted)]">{b.label}</span>
                         <div className="sn-meter">
                           <div className="sn-meter-fill" style={{ width: `${pct}%` }} />
                         </div>
-                        <span className="font-mono text-right tabular-nums">{b.count}</span>
+                        <span className="text-right tabular-nums">{b.count}</span>
                       </div>
                     );
                   })}
@@ -632,14 +632,14 @@ export function AnalyticsScreen({
                 <div className="sn-section-label">Routine adherence &amp; workload</div>
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <div className="text-[11px] text-[var(--muted)]">Planned weekly</div>
-                    <div className="font-mono text-xl font-semibold tabular-nums mt-0.5">
+                    <div className="text-[0.75rem] text-[var(--muted)]">Planned weekly</div>
+                    <div className="text-xl font-semibold tabular-nums mt-0.5">
                       {formatHours(plannedWeekMins)}
                     </div>
                   </div>
                   <div>
-                    <div className="text-[11px] text-[var(--muted)]">Actual this week</div>
-                    <div className="font-mono text-xl font-semibold tabular-nums mt-0.5">
+                    <div className="text-[0.75rem] text-[var(--muted)]">Actual this week</div>
+                    <div className="text-xl font-semibold tabular-nums mt-0.5">
                       {formatHours(actualWeekMins)}
                     </div>
                   </div>
@@ -647,7 +647,7 @@ export function AnalyticsScreen({
                 <div>
                   <div className="flex justify-between text-xs mb-1">
                     <span className="text-[var(--muted)]">Workload adherence</span>
-                    <span className="font-mono tabular-nums">{adherencePct}%</span>
+                    <span className="tabular-nums">{adherencePct}%</span>
                   </div>
                   <div className="sn-meter">
                     <div className="sn-meter-fill" style={{ width: `${adherencePct}%` }} />
@@ -717,15 +717,15 @@ export function AnalyticsScreen({
                                         }}
                                       />
                                     </div>
-                                    <span className="font-mono text-[11px] tabular-nums w-8 text-right">
+                                    <span className="text-[0.75rem] tabular-nums w-8 text-right">
                                       {pct}%
                                     </span>
                                   </div>
                                 </td>
-                                <td className="font-mono text-xs tabular-nums">
+                                <td className="text-xs tabular-nums">
                                   {formatHours(row.totalMinutes)}
                                 </td>
-                                <td className="font-mono text-xs tabular-nums">
+                                <td className="text-xs tabular-nums">
                                   {row.totalTopics > 0
                                     ? `${row.completedTopics}/${row.totalTopics}`
                                     : "—"}
@@ -748,7 +748,7 @@ export function AnalyticsScreen({
                   )}
                 </div>
                 {personalRow && personalRow.sessionCount > 0 && (
-                  <p className="font-mono text-[11.5px] text-[var(--muted)] tabular-nums px-1">
+                  <p className="text-[0.75rem] text-[var(--muted)] tabular-nums px-1">
                     Personal / Unlinked: {formatHours(personalRow.totalMinutes)} across{" "}
                     {personalRow.sessionCount} session{personalRow.sessionCount === 1 ? "" : "s"}
                   </p>

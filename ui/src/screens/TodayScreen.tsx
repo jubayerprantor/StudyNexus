@@ -115,9 +115,6 @@ export function TodayScreen({
   const [newRmDays, setNewRmDays] = useState(45);
   const [newRmColor, setNewRmColor] = useState<string>(CURATED_SWATCHES[0].hex);
   const [newRmTopics, setNewRmTopics] = useState("");
-  const [editingTitle, setEditingTitle] = useState(false);
-  const [titleDraft, setTitleDraft] = useState("");
-  const [titleError, setTitleError] = useState<string | null>(null);
   const [showAddTask, setShowAddTask] = useState(false);
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newTaskTime, setNewTaskTime] = useState("");
@@ -126,7 +123,6 @@ export function TodayScreen({
   const rmNameId = useId();
   const rmDaysId = useId();
   const rmTopicsId = useId();
-  const titleInputId = useId();
   const taskInputId = useId();
 
   const roadmapById = useMemo(
@@ -198,11 +194,17 @@ export function TodayScreen({
       ? displaySecs
       : Math.floor((timer.sessionFocusMs ?? 0) / 1000) +
         (timer.phase === "focus" ? Math.max(0, timer.phaseTargetSecs - displaySecs) : 0);
+  const sessionNotes = [
+    timer && timer.sessionFocusMs >= 60_000 && `${Math.floor(timer.sessionFocusMs / 60_000)}m focused`,
+    timer &&
+      timer.interruptions > 0 &&
+      `${timer.interruptions} interruption${timer.interruptions === 1 ? "" : "s"}`,
+    settings?.strictFocus && "Strict focus is on",
+  ].filter(Boolean);
   const hasFocusToDiscard = elapsedFocusSecs >= 60;
 
   const handleTopicSelection = (selectedTopicId: string) => {
-    // Picking the current topic again would only undo a rename.
-    if (selectedTopicId === (timer?.topicId ?? "") && (selectedTopicId || !timer?.roadmapId)) return;
+    if (selectedTopicId && selectedTopicId === timer?.topicId) return;
     if (!selectedTopicId) {
       onConfigureSession({
         roadmapId: null,
@@ -220,6 +222,9 @@ export function TodayScreen({
       });
     }
   };
+
+  const handleNamePersonal = (title: string) =>
+    onConfigureSession({ roadmapId: null, topicId: null, title });
 
   const handleCreateRmSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -247,7 +252,6 @@ export function TodayScreen({
     setShowAddTask(false);
   };
 
-  const [planFilter, setPlanFilter] = useState<"all" | "schedule" | "tasks" | "goals">("all");
   const [showCompletedTasks, setShowCompletedTasks] = useState(false);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [editTaskTitle, setEditTaskTitle] = useState("");
@@ -332,6 +336,8 @@ export function TodayScreen({
     () => (overview?.nextUp ?? []).filter((e) => e.itemType === "topic"),
     [overview?.nextUp],
   );
+
+  const hasTasks = oneOffItems.length > 0 || taskScheduleItems.length > 0;
 
   const handleClearCompleted = () => {
     const ids = completedTasks.map((task) => task.id);
@@ -453,7 +459,7 @@ export function TodayScreen({
               session
             </span>
             <span className="text-[var(--muted)]">·</span>
-            <span className="font-mono text-xs text-[var(--muted)] tabular">
+            <span className="text-xs text-[var(--muted)] tabular">
               {formatClock(displaySecs)}
             </span>
           </div>
@@ -473,7 +479,7 @@ export function TodayScreen({
             <div className="sn-eyebrow">{overview?.dateLabel ?? ""}</div>
             {showStreakProgress && stats && (
               <span
-                className="font-mono text-[11px] tabular-nums"
+                className="text-[0.75rem] tabular-nums"
                 style={{ color: stats.todayQualified ? "var(--swatch-5)" : "var(--text-muted)" }}
               >
                 {stats.todayQualified
@@ -521,16 +527,16 @@ export function TodayScreen({
                 );
               })}
             </div>
-            <div className="inline-flex flex-wrap items-center justify-end gap-3 font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--muted)]">
+            <div className="inline-flex flex-wrap items-center justify-end gap-3 text-[0.75rem] text-[var(--muted)]">
               {timer?.mode === "pomodoro" && (
                 <>
-                  <span className="tracking-[0.06em] inline-flex items-center gap-1">
+                  <span className="inline-flex items-center gap-1">
                     <span>{focusMins}m focus ·</span>
                     {timer.phase === "idle" && onUpdateDurations ? (
                       <button
                         type="button"
                         className="border-b border-dashed border-[var(--border-strong)] text-[var(--ink)] hover:text-[var(--accent)] hover:border-[var(--accent)] cursor-pointer transition-colors"
-                        title="Click to cycle break duration (5 / 10 / 15m)"
+                        data-tip="Click to change the break: 5, 10 or 15 minutes"
                         onClick={() => {
                           const cur = settings?.breakDurationMins ?? 5;
                           const cycle = [5, 10, 15];
@@ -545,103 +551,25 @@ export function TodayScreen({
                       <span>{settings?.breakDurationMins ?? 5}m break</span>
                     )}
                   </span>
-                  <span aria-hidden="true">·</span>
                 </>
               )}
-              <span className="inline-flex items-center gap-1.5">
-                {timer?.isRunning && <span className="sn-live-dot" aria-hidden="true" />}
-                <span>{timerStatusText(timer)}</span>
-              </span>
+              {timer && (timer.phase !== "idle" || timer.recovered) && (
+                <span className="inline-flex items-center gap-1.5">
+                  {timer.isRunning && <span className="sn-live-dot" aria-hidden="true" />}
+                  <span>{timerStatusText(timer)}</span>
+                </span>
+              )}
             </div>
           </div>
 
-          {!editingTitle ? (
-            <div className="sn-session-title">
-              {activeRoadmap && (
-                <span
-                  className="sn-swatch-dot shrink-0"
-                  style={{ backgroundColor: activeRoadmap.color }}
-                  aria-hidden="true"
-                />
-              )}
-              <span className="truncate" dir="auto">
-                {activeRoadmap ? `${activeRoadmap.name} · ` : ""}
-                {timer?.title || PERSONAL_SESSION_TITLE}
-              </span>
-              <button
-                type="button"
-                className="sn-btn-quiet"
-                onClick={() => {
-                  setTitleDraft(timer?.title ?? PERSONAL_SESSION_TITLE);
-                  setTitleError(null);
-                  setEditingTitle(true);
-                }}
-              >
-                Rename
-              </button>
-            </div>
-          ) : (
-            <form
-              className="flex flex-col gap-1.5 max-w-md"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const trimmed = titleDraft.trim();
-                if (!trimmed) {
-                  setTitleError("Enter a session title.");
-                  return;
-                }
-                setTitleError(null);
-                if (trimmed !== timer?.title) {
-                  onConfigureSession({ title: trimmed });
-                }
-                setEditingTitle(false);
-              }}
-            >
-              <div className="flex items-center gap-2">
-                <label htmlFor={titleInputId} className="visually-hidden">
-                  Session title
-                </label>
-                <input
-                  autoComplete="off"
-                  id={titleInputId}
-                  type="text"
-                  autoFocus
-                  className="sn-input flex-1 min-w-[180px]"
-                  value={titleDraft}
-                  onChange={(e) => {
-                    setTitleDraft(e.target.value);
-                    setTitleError(null);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") {
-                      setTitleDraft(timer?.title ?? PERSONAL_SESSION_TITLE);
-                      setTitleError(null);
-                      setEditingTitle(false);
-                    }
-                  }}
-                />
-                <button type="submit" className="sn-btn sn-btn-primary shrink-0">
-                  Save
-                </button>
-                <button
-                  type="button"
-                  className="sn-btn shrink-0"
-                  onClick={() => {
-                    setTitleDraft(timer?.title ?? PERSONAL_SESSION_TITLE);
-                    setTitleError(null);
-                    setEditingTitle(false);
-                  }}
-                >
-                  Cancel
-                </button>
-              </div>
-              {titleError && (
-                <p role="alert" className="text-xs text-[var(--danger)]">
-                  {titleError}
-                </p>
-              )}
-            </form>
-          )}
+          <TopicPicker
+            topics={availableTopics}
+            selectedId={timer?.topicId ?? ""}
+            title={timer?.title || PERSONAL_SESSION_TITLE}
+            roadmap={activeRoadmap}
+            onSelect={handleTopicSelection}
+            onNamePersonal={handleNamePersonal}
+          />
 
           <div className="sn-timer-row">
             <div
@@ -681,7 +609,7 @@ export function TodayScreen({
                     type="button"
                     className="sn-timer-digits tabular text-left cursor-pointer hover:opacity-80 transition-opacity"
                     data-running="false"
-                    title="Scroll or press ↑/↓ to change, or click to type minutes (e.g. 25, 90, or 1:30)"
+                    data-tip="Scroll or press ↑ ↓ to change, or click to type"
                     onClick={() => {
                       void flushDuration();
                       clockCancelRef.current = false;
@@ -765,25 +693,9 @@ export function TodayScreen({
             </div>
           </div>
 
-          {timer && (timer.interruptions > 0 || timer.sessionFocusMs > 0) ? (
-            <p className="mt-3 text-xs text-[var(--muted)] tabular">
-              Interruptions: {timer.interruptions}
-              {timer.sessionFocusMs > 0
-                ? ` · Accumulated focus: ${Math.floor(timer.sessionFocusMs / 60000)}m`
-                : ""}{" "}
-              · Strict focus: {settings?.strictFocus ? "On" : "Off"} · Sessions 60s or longer log automatically.
-            </p>
-          ) : (
-            <p className="mt-3 text-xs text-[var(--muted)]">
-              Strict focus: {settings?.strictFocus ? "On" : "Off"} · Sessions 60s or longer log automatically.
-            </p>
+          {sessionNotes.length > 0 && (
+            <p className="mt-3 text-xs text-[var(--muted)] tabular">{sessionNotes.join(" · ")}</p>
           )}
-
-          <TopicPicker
-            topics={availableTopics}
-            selectedId={timer?.topicId ?? ""}
-            onSelect={handleTopicSelection}
-          />
         </div>
 
         {/* 1PX VERTICAL HAIRLINE */}
@@ -792,107 +704,126 @@ export function TodayScreen({
         {/* RIGHT COLUMN: TODAY'S PLAN */}
         <section className="sn-plan-rail" aria-label="Today's plan">
           <div className="sn-plan-header">
-            <span>Today&apos;s Plan</span>
-            <div className="sn-plan-filter" role="group" aria-label="Filter plan">
-              {(
-                [
-                  { id: "all", label: "All" },
-                  { id: "schedule", label: "Schedule" },
-                  { id: "tasks", label: "Tasks" },
-                  { id: "goals", label: "Goals" },
-                ] as const
-              ).map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  className="sn-plan-filter-btn"
-                  aria-pressed={planFilter === f.id}
-                  onClick={() => setPlanFilter(f.id)}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
+            <h2>Today&apos;s plan</h2>
+            <button
+              type="button"
+              className="sn-btn-quiet -my-2"
+              aria-expanded={showAddTask}
+              onClick={() => setShowAddTask((v) => !v)}
+            >
+              + Add a task
+            </button>
           </div>
+
+          {showAddTask && (
+            <form
+              onSubmit={(e) => void handleAddTaskSubmit(e)}
+              className="mb-3.5 border-b border-[var(--border)] pb-3.5"
+            >
+              <label htmlFor={taskInputId} className="section-lbl mb-1.5 block">
+                New one-off task
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  autoComplete="off"
+                  id={taskInputId}
+                  type="text"
+                autoFocus
+                  className="sn-input flex-1 min-w-[140px]"
+                  placeholder="e.g., Review lecture slides"
+                  value={newTaskTitle}
+                  onChange={(e) => setNewTaskTitle(e.target.value)}
+                  required
+                />
+                <SmartTimeInput
+                  className="sn-input w-[112px] tabular-nums"
+                  aria-label="Optional reminder time"
+                  value={newTaskTime}
+                  onChange={setNewTaskTime}
+                  timeFormat={timeFormat}
+                  allowEmpty
+                />
+                <button type="submit" className="sn-btn sn-btn-primary">
+                  Add
+                </button>
+              </div>
+            </form>
+          )}
 
           <div className="sn-plan-body">
             {/* Classes, events and calendar feeds */}
-            {(planFilter === "all" || planFilter === "schedule") && (
+            {scheduleItems.length > 0 && (
               <div className="sn-plan-section">
                 <div className="sn-plan-section-title">Schedule</div>
-                {scheduleItems.length === 0 ? (
-                  <p className="text-[12px] text-[var(--muted)]">Nothing scheduled today.</p>
-                ) : (
-                  <ul className="space-y-1.5">
-                    {scheduleItems.map((entry) => {
-                      if (entry.itemType === "ics") {
-                        const isPast = !entry.isAllDay && nowHhMm > entry.endTime;
-                        return (
-                          <li key={`ics-${entry.id}`} className="sn-plan-row items-start">
-                            <span
-                              className="sn-event-square"
-                              style={{ backgroundColor: entry.color }}
-                              aria-hidden="true"
-                            />
-                            <div className={`min-w-0 flex-1 ${isPast ? "opacity-55" : ""}`}>
-                              <div
-                                className={`text-[13px] font-medium leading-snug ${
-                                  isPast ? "line-through text-[var(--muted)]" : "text-[var(--ink)]"
-                                }`}
-                              >
-                                {entry.title}
-                              </div>
-                              <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
-                                {entry.isAllDay
-                                  ? "All day"
-                                  : `${formatClockTime(entry.startTime, timeFormat)}–${formatClockTime(entry.endTime, timeFormat)}`}
-                                {` · ${entry.sourceName}`}
-                              </div>
-                            </div>
-                          </li>
-                        );
-                      }
-                      const isPast = nowHhMm > entry.endTime;
+                <ul className="space-y-1.5">
+                  {scheduleItems.map((entry) => {
+                    if (entry.itemType === "ics") {
+                      const isPast = !entry.isAllDay && nowHhMm > entry.endTime;
                       return (
-                        <li key={`sched-${entry.id}`} className="sn-plan-row items-start">
+                        <li key={`ics-${entry.id}`} className="sn-plan-row items-start">
                           <span
                             className="sn-event-square"
-                            style={entry.color ? { backgroundColor: entry.color } : undefined}
+                            style={{ backgroundColor: entry.color }}
                             aria-hidden="true"
                           />
                           <div className={`min-w-0 flex-1 ${isPast ? "opacity-55" : ""}`}>
                             <div
                               className={`text-[13px] font-medium leading-snug ${
-                                entry.done || isPast
-                                  ? "line-through text-[var(--muted)]"
-                                  : "text-[var(--ink)]"
+                                isPast ? "line-through text-[var(--muted)]" : "text-[var(--ink)]"
                               }`}
                             >
                               {entry.title}
                             </div>
-                            <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
-                              {formatClockTime(entry.startTime, timeFormat)}–
-                              {formatClockTime(entry.endTime, timeFormat)}
-                              {entry.roadmapName ? ` · ${entry.roadmapName}` : ""}
+                            <div className="mt-0.5 text-[0.75rem] text-[var(--muted)] tabular">
+                              {entry.isAllDay
+                                ? "All day"
+                                : `${formatClockTime(entry.startTime, timeFormat)}–${formatClockTime(entry.endTime, timeFormat)}`}
+                              {` · ${entry.sourceName}`}
                             </div>
                           </div>
                         </li>
                       );
-                    })}
-                  </ul>
-                )}
+                    }
+                    const isPast = nowHhMm > entry.endTime;
+                    return (
+                      <li key={`sched-${entry.id}`} className="sn-plan-row items-start">
+                        <span
+                          className="sn-event-square"
+                          style={entry.color ? { backgroundColor: entry.color } : undefined}
+                          aria-hidden="true"
+                        />
+                        <div className={`min-w-0 flex-1 ${isPast ? "opacity-55" : ""}`}>
+                          <div
+                            className={`text-[13px] font-medium leading-snug ${
+                              entry.done || isPast
+                                ? "line-through text-[var(--muted)]"
+                                : "text-[var(--ink)]"
+                            }`}
+                          >
+                            {entry.title}
+                          </div>
+                          <div className="mt-0.5 text-[0.75rem] text-[var(--muted)] tabular">
+                            {formatClockTime(entry.startTime, timeFormat)}–
+                            {formatClockTime(entry.endTime, timeFormat)}
+                            {entry.roadmapName ? ` · ${entry.roadmapName}` : ""}
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
               </div>
             )}
 
             {/* Tasks */}
-            {(planFilter === "all" || planFilter === "tasks") && (
+            {hasTasks && (
               <div className="sn-plan-section">
                 <div className="sn-plan-section-title flex items-center justify-between gap-2">
                   <span>Tasks</span>
                   {activeTasks.length > 0 && (
                     <button
                       type="button"
-                      className="sn-btn-quiet text-[11px] font-normal normal-case tracking-normal"
+                      className="sn-btn-quiet sn-reveal -my-3"
                       onClick={() => void handleMoveAllUnfinishedTomorrow()}
                     >
                       Move unfinished to tomorrow
@@ -919,7 +850,7 @@ export function TodayScreen({
                             >
                               {entry.title}
                             </div>
-                            <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
+                            <div className="mt-0.5 text-[0.75rem] text-[var(--muted)] tabular">
                               {entry.date !== todayDate && `${formatDay(entry.date)} · `}
                               {formatClockTime(entry.startTime, timeFormat)}–
                               {formatClockTime(entry.endTime, timeFormat)}
@@ -943,18 +874,10 @@ export function TodayScreen({
                     })}
                   </ul>
                 )}
-                {taskScheduleItems.length === 0 && activeTasks.length === 0 && completedTasks.length === 0 ? (
-                  <p className="text-[12px] text-[var(--muted)] mb-1">
-                    A blank slate for today.
-                  </p>
-                ) : activeTasks.length === 0 && completedTasks.length === 0 ? null : activeTasks.length === 0 ? (
-                  <p className="text-[12px] text-[var(--muted)] mb-1">
-                    All tasks completed.
-                  </p>
-                ) : (
+                {activeTasks.length > 0 && (
                   <ul className="mb-1">
                     {activeTasks.map((entry) => (
-                      <li key={`oneoff-${entry.id}`} className="sn-plan-row group">
+                      <li key={`oneoff-${entry.id}`} className="sn-plan-row">
                         {editingTaskId === entry.id ? (
                           <form
                             onSubmit={(e) => void handleSaveTaskEdit(e, entry.id)}
@@ -1000,7 +923,7 @@ export function TodayScreen({
                                 {entry.title}
                               </div>
                               {(entry.time || entry.date < todayDate) && (
-                                <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
+                                <div className="mt-0.5 text-[0.75rem] text-[var(--muted)] tabular">
                                   {[
                                     entry.date < todayDate && formatDay(entry.date),
                                     entry.time && formatClockTime(entry.time, timeFormat),
@@ -1016,11 +939,10 @@ export function TodayScreen({
                                 </div>
                               )}
                             </div>
-                            <div className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100 transition-opacity flex items-center gap-0.5 shrink-0">
+                            <div className="sn-reveal flex items-center gap-0.5 shrink-0">
                               <button
                                 type="button"
-                                className="sn-btn-quiet text-[11px] px-1.5"
-                                title="Edit task"
+                                className="sn-btn-quiet text-[0.75rem] px-1.5"
                                 onClick={() => {
                                   setEditingTaskId(entry.id);
                                   setEditTaskTitle(entry.title);
@@ -1031,8 +953,7 @@ export function TodayScreen({
                               </button>
                               <button
                                 type="button"
-                                className="sn-btn-quiet text-[11px] px-1.5"
-                                title="Move to tomorrow"
+                                className="sn-btn-quiet text-[0.75rem] px-1.5"
                                 onClick={() => void handleMoveTaskTomorrow(entry)}
                               >
                                 Tomorrow
@@ -1041,7 +962,7 @@ export function TodayScreen({
                                 type="button"
                                 className="inline-flex items-center justify-center min-w-[28px] min-h-[28px] rounded-[var(--radius-sm)] text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer shrink-0"
                                 aria-label={`Delete ${entry.title}`}
-                                title="Delete task"
+                                data-tip="Delete task"
                                 onClick={() =>
                                   scheduleDelete(`oneOff:${entry.id}`, entry.title, () =>
                                     api.deleteOneOffTask(entry.id),
@@ -1058,59 +979,12 @@ export function TodayScreen({
                   </ul>
                 )}
 
-                <button
-                  type="button"
-                  className="flex min-h-[38px] w-full items-center text-left text-[12.5px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
-                  onClick={() => setShowAddTask((v) => !v)}
-                >
-                  + Add a task
-                </button>
-
-                {showAddTask && (
-                  <form
-                    onSubmit={(e) => void handleAddTaskSubmit(e)}
-                    className="mt-2 border-t border-[var(--border)] pt-2.5"
-                  >
-                    <label htmlFor={taskInputId} className="section-lbl mb-1.5 block">
-                      New one-off task
-                    </label>
-                    <div className="flex flex-wrap gap-2">
-                      <input
-                        autoComplete="off"
-                        id={taskInputId}
-                        type="text"
-                        className="sn-input flex-1 min-w-[140px]"
-                        placeholder="e.g., Review lecture slides"
-                        value={newTaskTitle}
-                        onChange={(e) => setNewTaskTitle(e.target.value)}
-                        required
-                      />
-                      <SmartTimeInput
-                        className="sn-input w-[112px] tabular-nums"
-                        aria-label="Optional reminder time"
-                        value={newTaskTime}
-                        onChange={setNewTaskTime}
-                        timeFormat={timeFormat}
-                        allowEmpty
-                      />
-                      <button type="submit" className="sn-btn sn-btn-primary">
-                        Add
-                      </button>
-                    </div>
-                    <p className="mt-1 text-[10.5px] text-[var(--muted)]">
-                      Time tip: shorthand like <code className="font-mono">9</code>,{" "}
-                      <code className="font-mono">930</code>, <code className="font-mono">1430</code>,
-                      or <code className="font-mono">230p</code> converts automatically.
-                    </p>
-                  </form>
-                )}
-
                 {completedTasks.length > 0 && (
                   <div className="mt-2 pt-2 border-t border-[var(--border-subtle)]">
                     <div className="flex items-center justify-between gap-2">
                       <button
                         type="button"
-                        className="flex items-center gap-1.5 text-[11.5px] font-mono text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer py-1"
+                        className="flex items-center gap-1.5 text-[0.75rem] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer py-1"
                         aria-expanded={showCompletedTasks}
                         onClick={() => setShowCompletedTasks((v) => !v)}
                       >
@@ -1119,8 +993,8 @@ export function TodayScreen({
                       </button>
                       <button
                         type="button"
-                        className="text-[11px] font-mono text-[var(--muted)] hover:text-[var(--danger)] cursor-pointer px-1.5 py-0.5 rounded-[var(--radius-sm)] transition-colors"
-                        title="Delete all completed one-off tasks"
+                        className="text-[0.75rem] text-[var(--muted)] hover:text-[var(--danger)] cursor-pointer px-1.5 py-0.5 rounded-[var(--radius-sm)] transition-colors"
+                        data-tip="Delete all completed tasks"
                         onClick={handleClearCompleted}
                       >
                         Clear
@@ -1130,7 +1004,7 @@ export function TodayScreen({
                     {showCompletedTasks && (
                       <ul className="mt-1">
                         {completedTasks.map((entry) => (
-                          <li key={`oneoff-done-${entry.id}`} className="sn-plan-row group opacity-70">
+                          <li key={`oneoff-done-${entry.id}`} className="sn-plan-row opacity-70">
                             <CheckButton
                             title={entry.title}
                             checked={entry.done}
@@ -1143,9 +1017,9 @@ export function TodayScreen({
                             </div>
                             <button
                               type="button"
-                              className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity inline-flex items-center justify-center min-w-[28px] min-h-[28px] rounded-[var(--radius-sm)] text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer shrink-0"
+                              className="sn-reveal inline-flex items-center justify-center min-w-[28px] min-h-[28px] rounded-[var(--radius-sm)] text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer shrink-0"
                               aria-label={`Delete ${entry.title}`}
-                              title="Delete task"
+                              data-tip="Delete task"
                               onClick={() =>
                                 scheduleDelete(`oneOff:${entry.id}`, entry.title, () =>
                                     api.deleteOneOffTask(entry.id),
@@ -1164,49 +1038,46 @@ export function TodayScreen({
             )}
 
             {/* Roadmap Goals */}
-            {(planFilter === "all" || planFilter === "goals") && (
+            {topicGoalItems.length > 0 && (
               <div className="sn-plan-section">
-                <div className="sn-plan-section-title">Roadmap Goals</div>
-                {topicGoalItems.length === 0 ? (
-                  <p className="text-[12px] text-[var(--muted)]">
-                    No active roadmap topics queued.
-                  </p>
-                ) : (
-                  <ul>
-                    {topicGoalItems.map((entry) => (
-                      <li key={`topic-${entry.topicId}`} className="sn-plan-row">
-                        <CheckButton
-                            title={entry.title}
-                            checked={entry.done}
-                            onToggle={(done) => onToggleTopic(entry.topicId, done, entry.title)}
-                          />
-                        <div className="min-w-0 flex-1">
-                          <div className="text-[13px] text-[var(--ink)] leading-snug">
-                            {entry.title}
-                          </div>
-                          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--muted)]">
-                            <span
-                              className="sn-swatch-dot"
-                              style={{ backgroundColor: entry.color }}
-                              aria-hidden="true"
-                            />
-                            <span className="truncate">
-                              {entry.roadmapName} · {entry.milestoneTitle}
-                            </span>
-                          </div>
+                <div className="sn-plan-section-title">Roadmap goals</div>
+                <ul>
+                  {topicGoalItems.map((entry) => (
+                    <li key={`topic-${entry.topicId}`} className="sn-plan-row">
+                      <CheckButton
+                          title={entry.title}
+                          checked={entry.done}
+                          onToggle={(done) => onToggleTopic(entry.topicId, done, entry.title)}
+                        />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] text-[var(--ink)] leading-snug">
+                          {entry.title}
                         </div>
-                        <button
-                          type="button"
-                          className="sn-btn-quiet shrink-0"
-                          onClick={() => afterDurationSave(() => onFocusTopic(entry))}
-                        >
-                          Focus
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+                        <div className="mt-0.5 flex items-center gap-1.5 text-[0.75rem] text-[var(--muted)]">
+                          <span
+                            className="sn-swatch-dot"
+                            style={{ backgroundColor: entry.color }}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">
+                            {entry.roadmapName} · {entry.milestoneTitle}
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="sn-btn-quiet sn-reveal shrink-0"
+                        onClick={() => afterDurationSave(() => onFocusTopic(entry))}
+                      >
+                        Focus
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               </div>
+            )}
+            {overview && !hasTasks && scheduleItems.length === 0 && topicGoalItems.length === 0 && (
+              <p className="text-[0.8125rem] text-[var(--muted)]">Nothing planned for today.</p>
             )}
           </div>
         </section>

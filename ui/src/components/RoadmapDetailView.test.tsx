@@ -65,10 +65,9 @@ it("does not reload a roadmap it has just deleted", async () => {
   }
   render(<Harness />);
 
-  await userEvent.click(await screen.findByRole("button", { name: /more actions/i }));
-  await userEvent.click(screen.getByRole("menuitem", { name: "Delete permanently" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Delete Algorithms permanently" }));
   await new Promise((resolve) => setTimeout(resolve, 550)); // Sooner would be a double-click.
-  await userEvent.click(screen.getByRole("menuitem", { name: "Confirm delete" }));
+  await userEvent.click(screen.getByRole("button", { name: "Click again to delete." }));
   await waitFor(() => expect(screen.getByText("All roadmaps list")).toBeInTheDocument());
   expect(onNotify).toHaveBeenCalledWith('Deleted "Algorithms" permanently');
   expect(onError).not.toHaveBeenCalled();
@@ -132,7 +131,7 @@ it("edits a milestone, and sends the duration only when it changes", async () =>
       onError={vi.fn()}
     />,
   );
-  await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Edit milestone" }));
   await userEvent.type(screen.getByLabelText("Title"), " and trees");
   await userEvent.clear(screen.getByLabelText("Objective (optional)"));
   await userEvent.click(screen.getByRole("button", { name: "Save milestone" }));
@@ -141,7 +140,7 @@ it("edits a milestone, and sends the duration only when it changes", async () =>
     objective: null,
   });
 
-  await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Edit milestone" }));
   await userEvent.clear(screen.getByLabelText("Duration (days)"));
   await userEvent.type(screen.getByLabelText("Duration (days)"), "9");
   await userEvent.click(screen.getByRole("button", { name: "Save milestone" }));

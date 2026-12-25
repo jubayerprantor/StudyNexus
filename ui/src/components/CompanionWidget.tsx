@@ -147,7 +147,7 @@ export function CompanionWidget({
       {error && (
         <div
           role="alert"
-          className="absolute inset-x-0 top-0 z-10 flex items-start gap-1.5 border-b border-[var(--danger)] bg-[var(--surface)] px-3 py-1.5 text-[0.6875rem] leading-snug text-[var(--danger)]"
+          className="absolute inset-x-0 top-0 z-10 flex items-start gap-1.5 border-b border-[var(--danger)] bg-[var(--surface)] px-3 py-1.5 text-[0.75rem] leading-snug text-[var(--danger)]"
         >
           <span className="min-w-0 flex-1 line-clamp-2 break-words" title={error}>
             {error}
@@ -171,7 +171,7 @@ export function CompanionWidget({
         <div className="flex items-center gap-1.5 min-w-0" data-tauri-drag-region>
           {timer?.isRunning && <span className="sn-live-dot" aria-hidden="true" />}
           <span
-            className="font-mono text-[0.6875rem] uppercase tracking-[0.08em]"
+            className="text-[0.75rem]"
             style={{
               color: timer?.isRunning ? "var(--accent)" : "var(--text-muted)",
             }}
@@ -185,7 +185,7 @@ export function CompanionWidget({
             type="button"
             className="sn-widget-icon-btn"
             aria-expanded={expanded}
-            title={expanded ? "Collapse Today's Plan" : "Expand Today's Plan"}
+            data-tip={expanded ? "Collapse Today's Plan" : "Expand Today's Plan"}
             aria-label={expanded ? "Collapse Today's Plan" : "Expand Today's Plan"}
             onClick={handleToggleExpand}
           >
@@ -207,7 +207,7 @@ export function CompanionWidget({
               )}
             </svg>
             {remainingCount > 0 && (
-              <span className="font-mono text-[0.625rem] tabular-nums leading-none">
+              <span className="text-[0.75rem] tabular-nums leading-none">
                 {remainingCount}
               </span>
             )}
@@ -216,7 +216,7 @@ export function CompanionWidget({
           <button
             type="button"
             className="sn-widget-icon-btn"
-            title={`Switch to ${theme === "dark" ? "Warm Alabaster Light" : "Matte Charcoal Dark"} theme`}
+            data-tip={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
             aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
             onClick={onToggleTheme}
           >
@@ -226,7 +226,7 @@ export function CompanionWidget({
           <button
             type="button"
             className="sn-widget-icon-btn sn-widget-close"
-            title="Close widget and return to StudyNexus"
+            data-tip="Close widget and return to StudyNexus"
             aria-label="Close widget and return to StudyNexus"
             onClick={() => void api.closeFloatWindow().catch(() => {})}
           >
@@ -261,7 +261,7 @@ export function CompanionWidget({
                     ? `${timer?.title || "Session"} — ${activeRoadmap.name}`
                     : PERSONAL_LABEL}
               </span>
-              <span className="text-[10px] text-[var(--text-muted)] shrink-0" aria-hidden="true">
+              <span className="text-[0.75rem] text-[var(--text-muted)] shrink-0" aria-hidden="true">
                 {topicMenuOpen ? "▴" : "▾"}
               </span>
             </button>
@@ -294,7 +294,7 @@ export function CompanionWidget({
                       <button
                         type="button"
                         aria-expanded={isOpen}
-                        className="w-full flex items-center justify-between gap-1.5 px-2 py-1 text-[10px] font-mono uppercase tracking-[0.05em] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                        className="w-full flex items-center justify-between gap-1.5 px-2 py-1 text-[0.75rem] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                         onClick={() => setExpandedRm((prev) => (prev === roadmapId ? null : roadmapId))}
                       >
                         <span className="truncate">{roadmapName}</span>
@@ -438,7 +438,7 @@ export function CompanionWidget({
                       >
                         {entry.title}
                       </span>
-                      <span className="block font-mono text-[0.6875rem] text-[var(--text-muted)] tabular-nums">
+                      <span className="block text-[0.75rem] text-[var(--text-muted)] tabular-nums">
                         {entry.date !== overview?.todayDate && `${formatDay(entry.date)} · `}
                         {formatClockTime(entry.startTime, timeFormat)}–{formatClockTime(entry.endTime, timeFormat)}
                         {lateLabel && (
@@ -475,7 +475,7 @@ export function CompanionWidget({
                     {entry.title}
                   </span>
                   {isTaskOverdue(entry, overview?.todayDate ?? "", nowHhMm) && (
-                    <span className="font-mono text-[0.6875rem] text-[var(--danger)] shrink-0">
+                    <span className="text-[0.75rem] text-[var(--danger)] shrink-0">
                       Overdue
                     </span>
                   )}
@@ -505,7 +505,7 @@ export function CompanionWidget({
                     >
                       {entry.title}
                     </span>
-                    <span className="block truncate text-[0.6875rem] text-[var(--text-muted)]">
+                    <span className="block truncate text-[0.75rem] text-[var(--text-muted)]">
                       {entry.roadmapName}
                     </span>
                   </div>

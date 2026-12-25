@@ -27,6 +27,7 @@ import { formatClockTime, formatError } from "../utils/format";
 import { describeRepeat, formatDay } from "../utils/repeat";
 import { ColorSwatches } from "../components/ColorSwatches";
 import { ConfirmButton } from "../components/ConfirmButton";
+import { SelectionControls } from "../components/SelectionControls";
 import { RepeatFields } from "../components/RepeatFields";
 import { SmartTimeInput } from "../components/SmartTimeInput";
 
@@ -106,7 +107,6 @@ export function TimetableScreen({
   // Bulk select mode
   const [selectMode, setSelectMode] = useState(false);
   const [selectedBulkKeys, setSelectedBulkKeys] = useState<Set<string>>(() => new Set());
-  const [bulkDeleteArmed, setBulkDeleteArmed] = useState(false);
 
   const { hiddenKeys, scheduleDelete } = pendingDeletes;
 
@@ -345,39 +345,43 @@ export function TimetableScreen({
             Weekly schedule &amp; feeds
           </h1>
           <p className="mt-1 text-[0.8125rem] text-[var(--muted)]">
-            {weekView
-              ? `${weekView.rangeLabel} · ${weekView.timezone}`
-              : "Loading schedule…"}
+            {ttTab === "schedule" && selectMode
+              ? "Click blocks to select them"
+              : weekView
+                ? `${weekView.rangeLabel} · ${weekView.timezone}`
+                : "Loading schedule…"}
           </p>
         </div>
 
         {ttTab === "schedule" && (
-          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Week navigation">
-            <div className="inline-flex items-center border border-[var(--border)] rounded-[var(--radius-md)] overflow-hidden mr-1">
-              <button
-                type="button"
-                className={`px-2.5 min-h-[40px] text-xs font-medium cursor-pointer ${
-                  dayRange === "7"
-                    ? "bg-[var(--surface-active)] text-[var(--text-main)]"
-                    : "text-[var(--muted)] hover:text-[var(--text-main)]"
-                }`}
-                onClick={() => setDayRange("7")}
-              >
-                7-Day
-              </button>
-              <button
-                type="button"
-                className={`px-2.5 min-h-[40px] text-xs font-medium cursor-pointer border-l border-[var(--border)] ${
-                  dayRange === "5"
-                    ? "bg-[var(--surface-active)] text-[var(--text-main)]"
-                    : "text-[var(--muted)] hover:text-[var(--text-main)]"
-                }`}
-                title="Hides Saturday and Sunday when they are empty"
-                onClick={() => setDayRange("5")}
-              >
-                5-Day
-              </button>
-            </div>
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2" role="group" aria-label="Week navigation">
+            {!selectMode && (
+              <div className="inline-flex items-center border border-[var(--border)] rounded-[var(--radius-md)] overflow-hidden mr-1">
+                <button
+                  type="button"
+                  className={`px-2.5 min-h-[40px] text-xs font-medium cursor-pointer ${
+                    dayRange === "7"
+                      ? "bg-[var(--surface-active)] text-[var(--text-main)]"
+                      : "text-[var(--muted)] hover:text-[var(--text-main)]"
+                  }`}
+                  onClick={() => setDayRange("7")}
+                >
+                  7-Day
+                </button>
+                <button
+                  type="button"
+                  className={`px-2.5 min-h-[40px] text-xs font-medium cursor-pointer border-l border-[var(--border)] ${
+                    dayRange === "5"
+                      ? "bg-[var(--surface-active)] text-[var(--text-main)]"
+                      : "text-[var(--muted)] hover:text-[var(--text-main)]"
+                  }`}
+                  data-tip="Hides Saturday and Sunday when they are empty"
+                  onClick={() => setDayRange("5")}
+                >
+                  5-Day
+                </button>
+              </div>
+            )}
 
             <button
               type="button"
@@ -401,17 +405,27 @@ export function TimetableScreen({
             >
               Next &rarr;
             </button>
-            <button
-              type="button"
-              className="sn-btn"
-              aria-pressed={selectMode}
-              onClick={() => {
-                setSelectMode((v) => !v);
+            <SelectionControls
+              active={selectMode}
+              onActiveChange={(next) => {
+                setSelectMode(next);
                 setSelectedBulkKeys(new Set());
               }}
+              count={selectedBulkKeys.size}
             >
-              {selectMode ? "Done selecting" : "Select"}
-            </button>
+              <ConfirmButton
+                className="min-w-[6.5rem]"
+                label="Delete"
+                confirmLabel={`Delete ${selectedBulkKeys.size}?`}
+                confirmDetail={
+                  [...selectedBulkKeys].some((key) => repeatOf(key))
+                    ? "Repeating blocks are removed from every date."
+                    : undefined
+                }
+                disabled={selectedBulkKeys.size === 0}
+                onConfirm={() => void handleBulkDeleteSelected()}
+              />
+            </SelectionControls>
           </div>
         )}
       </header>
@@ -549,6 +563,8 @@ export function TimetableScreen({
                             className="sn-tt-entry"
                             data-done={isDone || isSkipped}
                             data-selected={selectMode ? isBulkSelected : isSelected}
+                            // Imported calendar events cannot be deleted here.
+                            disabled={selectMode && entry.itemType === "ics"}
                             style={
                               entryColor
                                 ? ({ "--entry-color": entryColor } as CSSProperties)
@@ -556,7 +572,6 @@ export function TimetableScreen({
                             }
                             onClick={() => {
                               if (selectMode) {
-                                if (entry.itemType === "ics") return;
                                 setSelectedBulkKeys((prev) => {
                                   const next = new Set(prev);
                                   if (next.has(bulkKey)) next.delete(bulkKey);
@@ -573,7 +588,7 @@ export function TimetableScreen({
                           >
                             <span className="sn-tt-entry-bar" aria-hidden="true" />
                             <span className="sn-tt-entry-title">{entry.title}</span>
-                            <span className="flex flex-wrap items-center justify-between gap-1 text-[0.6875rem] text-[var(--muted)] tabular-nums">
+                            <span className="flex flex-wrap items-center justify-between gap-1 text-[0.75rem] text-[var(--muted)] tabular-nums">
                               <span>{timeLabel}</span>
                               {metaTag && <span>{metaTag}</span>}
                             </span>
@@ -588,28 +603,6 @@ export function TimetableScreen({
           ) : null}
 
           {/* Bottom Event Inspector */}
-      {selectMode && (
-        <div className="sn-card p-3 mb-4 flex flex-wrap items-center justify-between gap-3">
-          <span className="text-xs font-mono tabular-nums text-[var(--muted)]">
-            {selectedBulkKeys.size} item{selectedBulkKeys.size === 1 ? "" : "s"} selected (click blocks to toggle; .ics events are read-only)
-          </span>
-          <div className="flex items-center gap-2">
-            {bulkDeleteArmed && [...selectedBulkKeys].some((key) => repeatOf(key)) && (
-              <span className="text-xs text-[var(--danger)]">
-                Repeating blocks are removed from every date.
-              </span>
-            )}
-            <ConfirmButton
-              label={`Delete selected (${selectedBulkKeys.size})`}
-              confirmLabel={`Delete ${selectedBulkKeys.size} selected?`}
-              disabled={selectedBulkKeys.size === 0}
-              onArmedChange={setBulkDeleteArmed}
-              onConfirm={() => void handleBulkDeleteSelected()}
-            />
-          </div>
-        </div>
-      )}
-
       {selectedItem && !hiddenKeys.has(`${selectedItem.entry.itemType}:${selectedItem.entry.id}`) && (
         <div
           className="sn-card p-5 mb-6 space-y-4"
@@ -1141,7 +1134,7 @@ function AddRoutinePanel({
               >
                 <KindOptions />
               </select>
-              <p className="mt-1 text-[11px] text-[var(--muted)]">
+              <p className="mt-1 text-[0.75rem] text-[var(--muted)]">
                 {kind === "class" || kind === "event"
                   ? "Timed block shown in Today's Schedule."
                   : "Checkable item shown in Today's Tasks."}
@@ -1417,7 +1410,7 @@ function AddQuickTaskPanel({
               Tasks created for today automatically appear in the <strong>Tasks</strong> section
               of your Today&apos;s Plan rail.
             </p>
-            <p className="font-mono text-xs">
+            <p className="text-xs">
               Scheduled date: {date || "Select a date"}
               {time ? ` at ${formatClockTime(time, timeFormat)}` : " (anytime)"}
             </p>

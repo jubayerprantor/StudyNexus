@@ -93,7 +93,6 @@
 
   /* Typography */
   --font-sans: "Inter", system-ui, -apple-system, sans-serif;
-  --font-serif: "DM Serif Display", Georgia, serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
@@ -205,6 +204,10 @@
     box-shadow: none;
   }
 
+  code, kbd {
+    font-family: inherit;
+  }
+
   select option {
     background-color: var(--surface);
     color: var(--text-primary);
@@ -250,8 +253,6 @@
 .sn-kicker {
   font-size: 0.75rem;
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--ink-muted);
 }
 
@@ -372,8 +373,7 @@
   border-radius: 5px;
   border: 1px solid var(--border);
   background: transparent;
-  font-family: var(--font-mono);
-  font-size: 0.71875rem;
+  font-size: 0.75rem;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
@@ -547,8 +547,7 @@
 }
 
 .sn-kbd {
-  font-family: var(--font-mono);
-  font-size: 0.625rem;
+  font-size: 0.75rem;
   font-weight: 500;
   color: var(--ink-muted);
   padding: 0.125rem 0.375rem;
@@ -606,8 +605,7 @@
 }
 
 .sn-nav-badge {
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
   color: var(--sidebar-muted);
   padding: 1px 6px;
@@ -767,11 +765,8 @@
 }
 
 .sn-eyebrow {
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   font-weight: 500;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: var(--text-muted);
 }
 
@@ -822,14 +817,10 @@
   contain: size;
 }
 
-/* The sections share the height. One that needs more takes it from the others. */
 .sn-plan-body {
   flex: 1;
   min-block-size: 0;
   overflow-y: auto;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-auto-rows: minmax(min-content, 1fr);
   padding-inline-end: 0.375rem;
 }
 
@@ -839,43 +830,20 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: var(--text-muted);
   margin-block-end: 0.875rem;
 }
 
-.sn-plan-filter {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
+.sn-plan-header h2 {
+  font-size: 0.875rem;
+  font-weight: 600;
 }
 
-.sn-plan-filter-btn {
-  border: 0;
-  background: transparent;
-  padding: 0.25rem 0.375rem;
-  min-block-size: 28px;
-  border-radius: var(--radius-sm);
-  font-family: var(--font-mono);
-  font-size: 0.625rem;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: color 0.12s ease, background-color 0.12s ease;
-}
-
-.sn-plan-filter-btn:hover {
-  color: var(--text-main);
-}
-
-.sn-plan-filter-btn[aria-pressed="true"] {
-  color: var(--text-main);
-  background-color: var(--surface-active);
+.sn-tt-entry:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .sn-plan-section {
@@ -891,10 +859,8 @@
 }
 
 .sn-plan-section-title {
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--text-muted);
   margin-block-end: 0.5rem;
 }
@@ -956,16 +922,6 @@
   cursor: not-allowed;
 }
 
-.sn-session-title {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-inline-size: 0;
-  min-block-size: 44px;
-  font-size: 0.875rem;
-  color: var(--text-main);
-}
-
 .sn-timer-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -1003,65 +959,143 @@
   font-weight: 600;
 }
 
-/* Menus are placed by script, next to the button that opens them. */
-.sn-menu {
+/* Labels for icons. The script puts them next to the element they describe. */
+.sn-tooltip {
   position: fixed;
-  z-index: 60;
-  inline-size: 15rem;
-  padding: 0.25rem;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
-  background-color: var(--surface);
+  z-index: 100;
+  inline-size: max-content;
+  max-inline-size: min(17rem, calc(100vw - 16px));
+  padding: 0.3125rem 0.5rem;
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-inverse);
+  color: var(--ink-inverse);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+.sn-icon-btn {
+  padding-inline: 0;
+}
+
+.sn-row-icons {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.sn-row-icons .sn-icon-btn:not(.sn-btn-armed, [aria-pressed="true"], :disabled) {
+  opacity: 0.55;
+  color: var(--text-muted);
+  transition: opacity 0.12s ease;
+}
+
+.sn-row-icons .sn-icon-btn:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+:is(.sn-roadmap-row, .sn-row-icons):is(:hover, :focus-within) .sn-icon-btn:not(:disabled) {
+  opacity: 1;
+}
+
+.sn-row-icons .sn-icon-btn:hover:not(.sn-btn-armed, [aria-pressed="true"], :disabled) {
   color: var(--text-main);
 }
 
-.sn-menu-item {
-  display: block;
-  inline-size: 100%;
-  min-block-size: 40px;
-  padding-inline: 0.625rem;
+.sn-row-icons .sn-btn-quiet-danger:hover:not(.sn-btn-armed) {
+  color: var(--danger);
+}
+
+.sn-nextup-row.sn-roadmap-row {
+  padding-block: 0;
+}
+
+/* The three icons and the tick that replaces them take the same width. */
+.sn-roadmap-row .sn-row-icons {
+  inline-size: 132px;
+}
+
+.sn-row-main {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 0.625rem;
+  padding-inline: 0.5rem 0;
+  min-inline-size: 0;
+  min-block-size: 60px;
   border: 0;
-  border-radius: var(--radius-sm);
   background: transparent;
   color: inherit;
-  font-size: 0.8125rem;
   text-align: start;
   cursor: pointer;
 }
 
-.sn-menu-item:hover,
-.sn-menu-item:focus-visible {
-  background-color: var(--hover-bg);
+.sn-roadmap-row:hover {
+  background-color: var(--surface-hover);
 }
 
-.sn-menu-item-danger {
-  color: var(--danger);
+/* Controls that wait for the pointer or the keyboard. */
+.sn-reveal {
+  opacity: 0;
+  transition: opacity 0.12s ease;
 }
 
-.sn-menu-item-danger[data-armed="true"] {
-  background-color: var(--danger);
-  color: var(--canvas-bg);
-  font-weight: 500;
+.sn-plan-row:hover .sn-reveal,
+.sn-plan-row:focus-within .sn-reveal,
+.sn-plan-section:hover .sn-plan-section-title .sn-reveal,
+.sn-reveal:focus-within,
+.sn-reveal:focus-visible {
+  opacity: 1;
 }
 
-.sn-menu-note:not(:empty) {
-  padding: 0.5rem 0.625rem;
-  font-size: 0.75rem;
-  line-height: 1.45;
-  color: var(--text-main);
+@media (hover: none) {
+  .sn-reveal {
+    opacity: 1;
+  }
 }
 
 .sn-pin-btn[aria-pressed="true"] {
   color: var(--accent);
 }
 
+/* The list opens over the timer, so that nothing moves. */
 .sn-topic-picker {
-  flex: 1;
+  position: relative;
+  margin-inline-start: -0.5rem;
+}
+
+.sn-topic-button {
   display: flex;
-  flex-direction: column;
-  margin-block-start: 1.25rem;
+  align-items: center;
+  gap: 0.5rem;
+  max-inline-size: 100%;
+  min-block-size: 44px;
+  padding-inline: 0.5rem;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-main);
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.sn-topic-button:hover,
+.sn-topic-button[aria-expanded="true"] {
+  background-color: var(--surface-hover);
+}
+
+.sn-topic-popup {
+  position: absolute;
+  z-index: 30;
+  inset-block-start: calc(100% + 4px);
+  inset-inline-start: 0;
+  inline-size: min(30rem, 100%);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
+  background-color: var(--canvas-bg);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.16);
   overflow: hidden;
 }
 
@@ -1072,15 +1106,9 @@
 
 .sn-topic-list {
   position: relative;
-  flex: 1 1 0;
-  min-block-size: 7.5rem;
+  max-block-size: min(18rem, 45vh);
   overflow-y: auto;
   padding-block-end: 0.375rem;
-}
-
-.sn-topic-list:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
 }
 
 .sn-topic-group {
@@ -1582,11 +1610,8 @@ dialog.sn-cmd-dialog::backdrop {
 }
 
 .sn-tt-head-weekday {
-  font-family: var(--font-mono);
-  font-size: 0.625rem;
+  font-size: 0.75rem;
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--text-muted);
   line-height: 1.2;
 }
@@ -1692,7 +1717,7 @@ dialog.sn-cmd-dialog::backdrop {
   grid-template-rows: repeat(7, 16px);
   gap: 0.375rem;
   align-items: center;
-  font-size: 0.625rem;
+  font-size: 0.75rem;
   color: var(--ink-muted);
   line-height: 1;
 }
@@ -1751,11 +1776,8 @@ dialog.sn-cmd-dialog::backdrop {
 .sn-data-table th {
   text-align: start;
   padding: 0.625rem 0.75rem;
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   color: var(--text-muted);
   background-color: transparent;
   border-block-end: 1px solid var(--border);
@@ -1873,11 +1895,8 @@ dialog.sn-cmd-dialog::backdrop {
 }
 
 .sn-settings-heading {
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: var(--text-muted);
   margin-block-end: 0.5rem;
 }
@@ -1949,17 +1968,11 @@ dialog.sn-cmd-dialog::backdrop {
     gap: 1.75rem;
   }
 
-  .sn-topic-list {
-    flex: none;
-    block-size: 11rem;
-  }
-
   .sn-plan-rail {
     contain: none;
   }
 
   .sn-plan-body {
-    grid-auto-rows: auto;
     overflow-y: visible;
     padding-inline-end: 0;
   }
@@ -2159,11 +2172,8 @@ dialog.sn-cmd-dialog::backdrop {
 }
 
 .sn-widget-plan-title {
-  font-family: var(--font-mono);
-  font-size: 0.625rem;
+  font-size: 0.75rem;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: var(--text-muted);
   margin-block-end: 0.25rem;
 }
@@ -2337,10 +2347,7 @@ dialog.sn-cmd-dialog::backdrop {
   position: absolute;
   inset-block-start: 0.35rem;
   inset-inline-end: 0.55rem;
-  font-family: var(--font-mono);
-  font-size: 0.625rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 0.75rem;
   color: var(--text-muted);
   pointer-events: none;
   user-select: none;

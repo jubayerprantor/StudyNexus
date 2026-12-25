@@ -81,11 +81,11 @@ it("clears the selection when the search changes", async () => {
   const { bulkDeleteSessions } = renderLogs([session, { ...session, id: "s2", title: "Trees" }]);
   await screen.findByText("Trees");
   await userEvent.click(screen.getByRole("button", { name: "Select" }));
-  await userEvent.click(screen.getByRole("button", { name: "Select all (2)" }));
-  await userEvent.click(screen.getByRole("button", { name: "Delete selected (2)" }));
+  await userEvent.click(screen.getByRole("button", { name: "Select all" }));
+  await userEvent.click(screen.getAllByRole("button", { name: "Delete" })[0]);
 
   await userEvent.type(search(), "Trees");
-  expect(screen.queryByRole("button", { name: "Confirm delete" })).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Delete selected (0)" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Delete 2?" })).not.toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "Delete" })[0]).toBeDisabled();
   expect(bulkDeleteSessions).not.toHaveBeenCalled();
 });

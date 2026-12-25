@@ -133,7 +133,7 @@ export function Sidebar({
           <button
             type="button"
             className="sn-sidebar-toggle-btn shrink-0"
-            title="Collapse sidebar ([)"
+            data-tip="Collapse sidebar ([)"
             aria-label="Collapse sidebar"
             onClick={onCollapse}
           >
@@ -225,12 +225,12 @@ export function Sidebar({
       </div>
 
       <div className="sn-sidebar-footer">
-        <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-mono text-[var(--sidebar-muted)]">
+        <div className="flex items-center justify-between px-2.5 py-1 text-[0.75rem] text-[var(--sidebar-muted)]">
           <span>Local SQLite</span>
           <button
             type="button"
             className="hover:text-[var(--sidebar-ink)] hover:underline cursor-pointer transition-colors"
-            title="View releases on GitHub"
+            data-tip="View releases on GitHub"
             onClick={() => void api.openExternalUrl("https://github.com/jubayerprantor/StudyNexus/releases")}
           >
             {APP_DISPLAY_VERSION}

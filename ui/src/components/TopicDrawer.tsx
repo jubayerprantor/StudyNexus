@@ -238,7 +238,7 @@ export function TopicDrawer({
       <aside className="sn-drawer-panel">
         <header className="sn-drawer-header">
           <div className="min-w-0">
-            <p className="font-mono text-[0.6875rem] uppercase tracking-[0.06em] text-[var(--muted)] truncate">
+            <p className="text-[0.75rem] text-[var(--muted)] truncate">
               {milestoneTitle}
             </p>
             <h2 className="text-[1.0625rem] font-semibold tracking-tight text-[var(--text-primary)] truncate">
@@ -249,7 +249,7 @@ export function TopicDrawer({
             type="button"
             className="sn-btn-quiet shrink-0"
             aria-label="Close topic drawer"
-            title="Close (Esc)"
+            data-tip="Close (Esc)"
             onClick={() => void handleClose()}
           >
             <CloseIcon size={16} />
@@ -285,7 +285,7 @@ export function TopicDrawer({
                   Preview
                 </button>
               </div>
-              <span className="font-mono text-[0.6875rem] text-[var(--muted)]">{saveState}</span>
+              <span className="text-[0.75rem] text-[var(--muted)]">{saveState}</span>
             </div>
 
             {notesTab === "write" ? (
@@ -296,7 +296,7 @@ export function TopicDrawer({
                 <textarea
                   autoComplete="off"
                   id={notesInputId}
-                  className="sn-textarea font-mono text-[0.8125rem] min-h-[14rem]"
+                  className="sn-textarea text-[0.8125rem] min-h-[14rem]"
                   placeholder="Write Markdown notes... Supports headings, lists, `code`, [links](https://...), $inline$, and $$block$$ math."
                   value={notesDraft}
                   onChange={(e) => handleNotesChange(e.target.value)}
@@ -342,7 +342,7 @@ export function TopicDrawer({
                       <span className="block text-[0.875rem] font-medium text-[var(--accent)] group-hover/link:underline truncate">
                         {res.title}
                       </span>
-                      <span className="block font-mono text-[0.6875rem] text-[var(--muted)] truncate">
+                      <span className="block text-[0.75rem] text-[var(--muted)] truncate">
                         {res.url}
                       </span>
                     </button>
@@ -351,7 +351,7 @@ export function TopicDrawer({
                       className="inline-flex items-center justify-center min-w-[28px] min-h-[28px] rounded-[var(--radius-sm)] text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer shrink-0"
                       disabled={busyRes}
                       aria-label={`Remove ${res.title}`}
-                      title="Remove resource"
+                      data-tip="Remove resource"
                       onClick={() => void handleRemoveResource(idx)}
                     >
                       <CloseIcon />

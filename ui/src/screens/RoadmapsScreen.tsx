@@ -3,7 +3,8 @@ import { api } from "../api";
 import { ColorSwatches } from "../components/ColorSwatches";
 import { ConfirmButton } from "../components/ConfirmButton";
 import { RoadmapDetailView } from "../components/RoadmapDetailView";
-import { RoadmapMenu } from "../components/RoadmapMenu";
+import { RoadmapActionButtons } from "../components/RoadmapActionButtons";
+import { SelectionControls } from "../components/SelectionControls";
 import {
   CURATED_SWATCHES,
   type NextUpTopicItem,
@@ -61,7 +62,6 @@ export function RoadmapsScreen({
 
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const selected = roadmaps.filter((r) => selectedIds.has(r.id));
 
   const [createMode, setCreateMode] = useState<"quick" | "markdown">("quick");
@@ -192,14 +192,51 @@ export function RoadmapsScreen({
           </h1>
         </div>
         {tab !== "create" && (roadmaps.length > 0 || selectMode) && (
-          <button
-            type="button"
-            className="sn-btn"
-            aria-pressed={selectMode}
-            onClick={() => (selectMode ? stopSelecting() : setSelectMode(true))}
+          <SelectionControls
+            active={selectMode}
+            onActiveChange={(next) => (next ? setSelectMode(true) : stopSelecting())}
+            count={selected.length}
+            allSelected={selected.length === roadmaps.length}
+            onToggleAll={() =>
+              setSelectedIds(
+                selected.length === roadmaps.length
+                  ? new Set()
+                  : new Set(roadmaps.map((r) => r.id)),
+              )
+            }
           >
-            {selectMode ? "Done selecting" : "Select"}
-          </button>
+            {tab === "active" ? (
+              <button
+                type="button"
+                className="sn-btn"
+                disabled={selected.length === 0}
+                onClick={() => void actions.archive(selected, stopSelecting)}
+              >
+                Archive
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="sn-btn"
+                  disabled={selected.length === 0}
+                  onClick={() => void actions.restore(selected, stopSelecting)}
+                >
+                  Restore
+                </button>
+                <ConfirmButton
+                  // A changed selection must be confirmed again.
+                  key={selected.map((r) => r.id).join()}
+                  className="min-w-[6.5rem]"
+                  label="Delete"
+                  confirmLabel={`Delete ${selected.length}?`}
+                  confirmDetail={describeDeletion(selected)}
+                  disabled={selected.length === 0}
+                  onConfirm={() => void actions.remove(selected, stopSelecting)}
+                />
+              </>
+            )}
+          </SelectionControls>
         )}
       </header>
 
@@ -232,64 +269,6 @@ export function RoadmapsScreen({
           Create
         </button>
       </div>
-
-      {selectMode && tab !== "create" && (
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2">
-          <div className="flex items-center gap-3 text-xs">
-            <span className="font-mono tabular-nums">{selected.length} selected</span>
-            <button
-              type="button"
-              className="sn-btn-quiet"
-              onClick={() =>
-                setSelectedIds(
-                  selected.length === roadmaps.length
-                    ? new Set()
-                    : new Set(roadmaps.map((r) => r.id)),
-                )
-              }
-            >
-              {selected.length === roadmaps.length
-                ? "Clear selection"
-                : `Select all (${roadmaps.length})`}
-            </button>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {tab === "active" ? (
-              <button
-                type="button"
-                className="sn-btn"
-                disabled={selected.length === 0}
-                onClick={() => void actions.archive(selected, stopSelecting)}
-              >
-                Archive selected
-              </button>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className="sn-btn"
-                  disabled={selected.length === 0}
-                  onClick={() => void actions.restore(selected, stopSelecting)}
-                >
-                  Restore selected
-                </button>
-                <ConfirmButton
-                  // A changed selection must be confirmed again.
-                  key={selected.map((r) => r.id).join()}
-                  label="Delete permanently"
-                  confirmLabel="Confirm delete"
-                  disabled={selected.length === 0}
-                  onArmedChange={setConfirmingDelete}
-                  onConfirm={() => void actions.remove(selected, stopSelecting)}
-                />
-              </>
-            )}
-          </div>
-          {confirmingDelete && selected.length > 0 && (
-            <p className="basis-full text-xs text-[var(--danger)]">{describeDeletion(selected)}</p>
-          )}
-        </div>
-      )}
 
       {tab === "create" ? (
         <div className="sn-screen-scroll-pane">
@@ -359,7 +338,7 @@ export function RoadmapsScreen({
 
                   {createMode === "markdown" ? (
                     <p className="text-[0.75rem] text-[var(--muted)] -mt-2">
-                      Target days auto-calculate from the table&apos;s <code className="font-mono">Duration</code> column.
+                      Target days auto-calculate from the table&apos;s <code>Duration</code> column.
                     </p>
                   ) : (
                     <div>
@@ -421,7 +400,7 @@ export function RoadmapsScreen({
                       <textarea
                         autoComplete="off"
                         id={mdId}
-                        className="sn-textarea font-mono text-[13px] leading-6 p-3.5"
+                        className="sn-textarea text-[13px] leading-6 p-3.5"
                         placeholder={
                           "| Day | Milestone   | Objective   | Topics                       | Duration |\n" +
                           "| --- | ----------- | ----------- | ---------------------------- | -------- |\n" +
@@ -561,98 +540,75 @@ export function RoadmapsScreen({
                   rm.totalTopics > 0
                     ? Math.round((rm.completedTopics / rm.totalTopics) * 100)
                     : 0;
-                return (
-                  <li key={rm.id} className="sn-nextup-row">
-                    {selectMode && (
-                      <label className="sn-chk">
-                        <input
-                          type="checkbox"
-                          aria-label={`Select ${rm.name}`}
-                          checked={selectedIds.has(rm.id)}
-                          onChange={(e) => {
-                            const next = new Set(selectedIds);
-                            if (e.target.checked) next.add(rm.id);
-                            else next.delete(rm.id);
-                            setSelectedIds(next);
-                          }}
-                        />
-                        <span className="sn-chk-box" aria-hidden="true" />
-                      </label>
-                    )}
+                const summary = (
+                  <>
                     <span
                       className="sn-swatch-dot"
                       style={{ backgroundColor: rm.color }}
                       aria-hidden="true"
                     />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-baseline gap-2">
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-baseline gap-2">
                         <span className="font-medium">{rm.name}</span>
-                        {rm.status !== "active" && <span className="section-lbl">{rm.status}</span>}
-                      </div>
-                      <div className="mt-0.5 text-xs text-[var(--muted)] tabular">
+                        {rm.status !== "active" && (
+                          <span className="section-lbl capitalize">{rm.status}</span>
+                        )}
+                      </span>
+                      <span className="mt-0.5 block text-xs text-[var(--muted)] tabular">
                         {rm.completedTopics}/{rm.totalTopics} topics ·{" "}
                         {rm.completedMilestones}/{rm.totalMilestones} milestones ·{" "}
                         {formatDuration(rm.totalMinutes)}
-                      </div>
-                    </div>
-
-                    <div className="hidden sm:flex items-center gap-3 w-44 shrink-0">
-                      <div className="sn-meter flex-1" aria-hidden="true">
-                        <div
-                          className="sn-meter-fill"
+                      </span>
+                    </span>
+                    <span className="hidden sm:flex items-center gap-3 w-44 shrink-0">
+                      <span className="sn-meter flex-1" aria-hidden="true">
+                        <span
+                          className="sn-meter-fill block"
                           style={{ width: `${pct}%`, backgroundColor: rm.color }}
                         />
-                      </div>
-                      <span className="font-mono text-[11px] text-[var(--muted)] tabular-nums w-8 text-right">
+                      </span>
+                      <span className="text-xs text-[var(--muted)] tabular-nums w-8 text-right">
                         {pct}%
                       </span>
+                    </span>
+                  </>
+                );
+                // The tick takes the place of the icons, so the rest of the row stays put.
+                return selectMode ? (
+                  <li key={rm.id} className="sn-nextup-row sn-roadmap-row">
+                    <label className="sn-row-main">
+                      {summary}
+                      <span className="sn-row-icons">
+                        <span className="sn-chk">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${rm.name}`}
+                            checked={selectedIds.has(rm.id)}
+                            onChange={(e) => {
+                              const next = new Set(selectedIds);
+                              if (e.target.checked) next.add(rm.id);
+                              else next.delete(rm.id);
+                              setSelectedIds(next);
+                            }}
+                          />
+                          <span className="sn-chk-box" aria-hidden="true" />
+                        </span>
+                      </span>
+                    </label>
+                  </li>
+                ) : (
+                  <li key={rm.id} className="sn-nextup-row sn-roadmap-row">
+                    <button
+                      type="button"
+                      className="sn-row-main"
+                      aria-label={`Open ${rm.name}`}
+                      onClick={() => onSelectRoadmap(rm.id)}
+                    >
+                      {summary}
+                    </button>
+                    <div className="sn-row-icons">
+                      <RoadmapActionButtons roadmap={rm} actions={actions} />
                     </div>
-
-                    {!selectMode && (
-                      <div className="flex items-center gap-1 shrink-0">
-                        {tab === "active" ? (
-                          <button
-                            type="button"
-                            className="sn-btn-quiet sn-pin-btn"
-                            aria-pressed={rm.isPinned}
-                            aria-label={`Pin ${rm.name} to sidebar`}
-                            title={rm.isPinned ? "Unpin from sidebar" : "Pin to sidebar"}
-                            onClick={() => void actions.togglePin(rm)}
-                          >
-                            <svg
-                              width="16"
-                              height="16"
-                              viewBox="0 0 24 24"
-                              fill={rm.isPinned ? "currentColor" : "none"}
-                              stroke="currentColor"
-                              strokeWidth="1.5"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              aria-hidden="true"
-                            >
-                              <path d="M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6z" />
-                              <path d="M12 15v5" />
-                            </svg>
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className="sn-btn-quiet"
-                            onClick={() => void actions.restore([rm])}
-                          >
-                            Restore
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="sn-btn"
-                          onClick={() => onSelectRoadmap(rm.id)}
-                        >
-                          Open
-                        </button>
-                        <RoadmapMenu roadmap={rm} actions={actions} />
-                      </div>
-                    )}
                   </li>
                 );
               })}

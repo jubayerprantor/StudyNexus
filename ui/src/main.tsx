@@ -11,6 +11,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { TooltipHost } from "./components/Tooltip";
 
 window.addEventListener("contextmenu", (e) => {
   const target = e.target;
@@ -43,5 +44,6 @@ createRoot(document.getElementById("root")!).render(
     <ErrorBoundary isRoot>
       <App />
     </ErrorBoundary>
+    <TooltipHost />
   </StrictMode>,
 );

@@ -6,7 +6,7 @@ A complete reference to every feature in **StudyNexus Desktop**—how it works u
 
 ## 1. Today & Focus Timer
 
-The **Today** view is split by a `1px` hairline into an unboxed **Focus Timer** on the left and a scrollable **TODAY'S PLAN** rail on the right.
+The **Today** view is split by a `1px` hairline into an unboxed **Focus Timer** on the left and a scrollable **Today's plan** rail on the right.
 
 ### Timer Modes & Safeguards
 - **Focus:** Countdown timer (default 25 min, configurable in **Settings → Focus**, or click the idle timer clock on **Today** to adjust Focus/Break presets live). When a block completes while minimized or unfocused, StudyNexus fires a native OS notification and subtle in-app toast (bottom-left, clear of Windows OS notifications) plus an optional WebAudio completion chime.
@@ -14,7 +14,7 @@ The **Today** view is split by a `1px` hairline into an unboxed **Focus Timer** 
 - **Continuous:** Open-ended count-up stopwatch for deep work without a fixed cutoff (`MM:SS`, switching to `HH:MM:SS` at `1h+`).
 - **Reset Safeguard (`Discard` vs `Stop & Log`):** **Reset** needs two separate clicks. The first turns the button red and says what the second will do (`Discard Xm?` after `60s+` of focus). It goes back to **Reset** after 4 seconds, and a double-click never confirms. **Stop & Log** saves the session instead.
 - **Streak Progress Indicator:** When titlebar streak visibility is enabled, **Today** shows `Xm left for streak` (or `Streak safe`) beside the date based on your active daily minimum.
-- **Topic list:** Pick what you are studying from the list under the timer: **Personal study (unlinked)** or any unchecked topic from an active roadmap. Search by topic, milestone or roadmap name; `↑`/`↓` and `Enter` work inside the list.
+- **Studying line:** The line above the timer says what the session is about. Click it to search every unchecked topic of your active roadmaps, by topic, milestone or roadmap name (`↑`/`↓`, `Enter`, `Esc`). To study something that is not in a roadmap, type its name and choose **Study “…” without a roadmap**.
 - **Fixed timer buttons:** Every timer button keeps its place, and the ones that do not apply are greyed out.
 - **Quick length changes:** Before a session starts, scroll over the clock or press `↑`/`↓` on **Today** to change the length by your timer increment (`Shift` + `↑`/`↓` for 1 minute).
 
@@ -26,6 +26,7 @@ The **Today** view is split by a `1px` hairline into an unboxed **Focus Timer** 
 - **Adjusting time before start:** Clicking `+5 min` / `+10 min` (configurable quick increment) before starting adjusts the session duration immediately and preserves that duration when you click **Start session**.
 
 ### One-Off Tasks, `.ics` Classes & Auto-Cleanup
+- **Only what you have:** Today's plan shows **Schedule**, **Tasks** and **Roadmap goals** only when they have something in them. **+ Add a task** is always in its header.
 - **Schedule:** Displays manual `Class` / `Event` routines and today's expanded `.ics` calendar classes chronologically in a bounded scroll container (all-day events first, `.ics` items shown read-only, finished items subtly struck through).
 - **Tasks:** Combines dated one-off tasks with `Task`, `Study`, and `Work` timetable routines in one place. Add quick daily tasks with **Smart Time Input** (`9`, `930`, `1430`, `230p`) directly inside **TODAY'S PLAN** or from **Timetable → Add → One-off Task**, edit them inline, see `Overdue` on late one-off tasks and `Missed` on timetable routines that ended unchecked, move individual tasks or **Move unfinished to tomorrow**, and undo accidental single deletes within 5 seconds.
 - Checked-off tasks collapse into a **Completed (N)** drawer at the bottom of the Tasks list to keep the rail uncluttered.
@@ -60,7 +61,9 @@ StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full work
 - **Create → Manual:** Set roadmap name, target days, description, first milestone topics, `8px × 8px` accent swatch, and sidebar pinning in a 2-column layout.
 - **Create → Markdown:** Copy the built-in 5-column prompt (`Start Day | Milestone | Objective | Topics | Duration`), paste a Markdown table on the left, and inspect the live **Parsed Milestones Preview** on the right before creating (`Target days` auto-calculates from the milestone `Duration` column).
 - Pin key roadmaps to the sidebar for 1-click access and live progress tracking.
-- **`⋯` menu:** The list and the roadmap page share one menu: **Export as Markdown** and **Archive** for active roadmaps, **Export as Markdown** and **Delete permanently** for archived ones.
+- **Row icons:** Click a roadmap to open it. The icons beside it, the same on the roadmap page, are **Pin**, **Export as Markdown** and **Archive**, or **Restore**, **Export as Markdown** and **Delete permanently** for archived roadmaps.
+- **Icon labels:** Every icon says what it does on hover and on keyboard focus.
+- **Select:** On Roadmaps, Logs and Timetable, the count and the actions open beside the **Select** button, and nothing below moves.
 - **Archive first, delete later:** Archiving takes a roadmap off the active list and the sidebar, with **Undo** (which also restores the pin). Permanent delete is only offered in **Archived**: the first click shows what will be lost, the second deletes. Logged sessions stay.
 - **Select** several roadmaps to archive, restore, or delete them together.
 - **Forgot timer? Quick-Log:** Checking off a topic on a day with `0` logged minutes surfaces a non-blocking `+15m` / `+30m` / `Custom` quick-log prompt so offline study still counts toward Analytics and streaks.
@@ -73,7 +76,7 @@ StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full work
 
 ### Roadmap `Notes & Resources` & `Study Sheet`
 - Toggle between **List**, **Notes & Resources**, and **Study Sheet** at the top of any Roadmap detail view.
-- **List:** Edit a milestone's title, objective and duration (`Edit`), reorder milestones (`Move up` / `Move down`) and topics (`Rename | Up | Down | Move to Milestone… | Remove`), with logged-time badges on topics and milestones.
+- **List:** Edit a milestone's title, objective and duration, or reorder and delete milestones, with the icons beside the title. Edit topics under **More** (`Rename | Up | Down | Move to Milestone… | Remove`), with logged-time badges on topics and milestones.
 - **Notes & Resources:** Edit the **Roadmap Scratchpad** (`Write | Preview` with Markdown & KaTeX) and manage **Roadmap Resources** (icons for `Link`, `Video`, `YouTube`, `Book`, `Doc`, or inline `Custom…` labels, inline **Edit**, external browser open, and 5-second **Undo** delete).
 - **Study Sheet:** Automatically compiles the roadmap scratchpad, roadmap resources, every topic's Markdown/KaTeX notes, and all attached resource links in milestone order into one clean, readable document.
 - Click **Export Study Sheet (.md)** (or **Export Markdown**) to open the native **Save As** dialog and write the `.md` file to your chosen folder (the saved path is shown in the confirmation toast).
@@ -113,7 +116,7 @@ StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full work
 - **Roadmaps:** Per-roadmap breakdown bars and Roadmap Velocity (estimated completion date and ahead/behind pace), with unlinked personal study time summarized cleanly below the table.
 
 ### Logs (`All` · `Personal` · `Roadmaps`)
-- High-density hairline table with monospace timestamps and durations, inline `Today's Total` and `Past 7 Days` summary strip, category filtering, **`+ Log session`** manual backfill, inline **Edit** (recomputing local dates and streaks), **Select** bulk delete, **Export CSV / MD** via native Save As, and 5-second **Undo** on single-session deletes.
+- High-density hairline table with aligned dates and durations, inline `Today's Total` and `Past 7 Days` summary strip, category filtering, **`+ Log session`** manual backfill, inline **Edit** (recomputing local dates and streaks), **Select** bulk delete, **Export CSV / MD** via native Save As, and 5-second **Undo** on single-session deletes.
 
 ---
 

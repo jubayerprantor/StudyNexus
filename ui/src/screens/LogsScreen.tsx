@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { api } from "../api";
 import { ConfirmButton } from "../components/ConfirmButton";
+import { SelectionControls } from "../components/SelectionControls";
 import type { RoadmapSummary, SessionRecord, TimerMode } from "../types";
 import type { PendingDeletes } from "../utils/delayedDelete";
 import { formatDuration, formatError } from "../utils/format";
@@ -220,6 +221,13 @@ export function LogsScreen({
     }
   }
 
+  const toggleSelected = (id: string) =>
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+
   async function handleBulkDelete() {
     const ids = visibleSessions.filter((s) => selectedIds.has(s.id)).map((s) => s.id);
     if (ids.length === 0) return;
@@ -303,19 +311,19 @@ export function LogsScreen({
 
         <div className="flex items-center gap-5 border border-[var(--border)] rounded-[var(--radius-md)] px-4 py-2 bg-[var(--card-bg)]">
           <div>
-            <div className="text-[10.5px] font-mono uppercase tracking-[0.06em] text-[var(--muted)]">
+            <div className="text-[0.75rem] text-[var(--muted)]">
               Today&apos;s Total
             </div>
-            <div className="font-mono text-sm font-semibold tabular-nums">
+            <div className="text-sm font-semibold tabular-nums">
               {formatDuration(summaryStats.todayMins)}
             </div>
           </div>
           <div className="w-px h-7 bg-[var(--border)]" aria-hidden="true" />
           <div>
-            <div className="text-[10.5px] font-mono uppercase tracking-[0.06em] text-[var(--muted)]">
+            <div className="text-[0.75rem] text-[var(--muted)]">
               Past 7 Days
             </div>
-            <div className="font-mono text-sm font-semibold tabular-nums">
+            <div className="text-sm font-semibold tabular-nums">
               {formatDuration(summaryStats.weekMins)}
             </div>
           </div>
@@ -345,41 +353,60 @@ export function LogsScreen({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            className="sn-btn sn-btn-primary"
-            onClick={() => setShowAddForm((v) => !v)}
-          >
-            {showAddForm ? "Close" : "+ Log session"}
-          </button>
-          <button
-            type="button"
-            className="sn-btn"
-            disabled={filteredSessions.length === 0}
-            onClick={() => void handleExportLogs("csv")}
-          >
-            Export CSV
-          </button>
-          <button
-            type="button"
-            className="sn-btn"
-            disabled={filteredSessions.length === 0}
-            onClick={() => void handleExportLogs("md")}
-          >
-            Export MD
-          </button>
-          <button
-            type="button"
-            className="sn-btn"
-            aria-pressed={selectMode}
-            disabled={filteredSessions.length === 0}
-            onClick={() => {
-              setSelectMode((v) => !v);
+          {!selectMode && (
+            <>
+              <button
+                type="button"
+                className="sn-btn sn-btn-primary"
+                onClick={() => setShowAddForm((v) => !v)}
+              >
+                {showAddForm ? "Close" : "+ Log session"}
+              </button>
+              <button
+                type="button"
+                className="sn-btn"
+                disabled={filteredSessions.length === 0}
+                onClick={() => void handleExportLogs("csv")}
+              >
+                Export CSV
+              </button>
+              <button
+                type="button"
+                className="sn-btn"
+                disabled={filteredSessions.length === 0}
+                onClick={() => void handleExportLogs("md")}
+              >
+                Export MD
+              </button>
+            </>
+          )}
+          <SelectionControls
+            active={selectMode}
+            onActiveChange={(next) => {
+              setSelectMode(next);
               setSelectedIds(new Set());
+              setShowAddForm(false);
+              setEditingId(null);
             }}
+            disabled={filteredSessions.length === 0}
+            count={selectedIds.size}
+            allSelected={selectedIds.size === visibleSessions.length}
+            onToggleAll={() =>
+              setSelectedIds(
+                selectedIds.size === visibleSessions.length
+                  ? new Set()
+                  : new Set(visibleSessions.map((s) => s.id)),
+              )
+            }
           >
-            {selectMode ? "Done selecting" : "Select"}
-          </button>
+            <ConfirmButton
+              className="min-w-[6.5rem]"
+              label="Delete"
+              confirmLabel={`Delete ${selectedIds.size}?`}
+              disabled={selectedIds.size === 0}
+              onConfirm={() => void handleBulkDelete()}
+            />
+          </SelectionControls>
         </div>
       </div>
 
@@ -485,37 +512,6 @@ export function LogsScreen({
         </form>
       )}
 
-      {selectMode && (
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2">
-          <div className="flex items-center gap-3 text-xs">
-            <span className="font-mono tabular-nums">{selectedIds.size} selected</span>
-            <button
-              type="button"
-              className="sn-btn-quiet"
-              onClick={() =>
-                setSelectedIds(
-                  selectedIds.size === visibleSessions.length
-                    ? new Set()
-                    : new Set(visibleSessions.map((s) => s.id)),
-                )
-              }
-            >
-              {selectedIds.size === visibleSessions.length
-                ? "Clear selection"
-                : `Select all (${visibleSessions.length})`}
-            </button>
-          </div>
-          <div className="flex items-center gap-2">
-            <ConfirmButton
-              label={`Delete selected (${selectedIds.size})`}
-              confirmLabel={`Delete ${selectedIds.size} session${selectedIds.size === 1 ? "" : "s"}?`}
-              disabled={selectedIds.size === 0}
-              onConfirm={() => void handleBulkDelete()}
-            />
-          </div>
-        </div>
-      )}
-
       <div className="pb-4 mb-2 border-b border-[var(--border)] grid grid-cols-1 sm:grid-cols-5 gap-3 items-end">
         <div>
           <label className="block text-[0.75rem] text-[var(--muted)] mb-1">
@@ -613,13 +609,12 @@ export function LogsScreen({
           <table className="sn-data-table">
             <thead>
               <tr>
-                {selectMode && <th scope="col" className="w-8" aria-label="Select" />}
                 <th scope="col">Date</th>
                 <th scope="col">Roadmap</th>
                 <th scope="col">Session</th>
                 <th scope="col">Mode</th>
                 <th scope="col">Duration</th>
-                <th scope="col" className="text-right">Action</th>
+                <th scope="col" className="text-right">{selectMode ? "Select" : "Action"}</th>
               </tr>
             </thead>
             <tbody>
@@ -628,7 +623,7 @@ export function LogsScreen({
                 if (editingId === session.id) {
                   return (
                     <tr key={session.id}>
-                      <td colSpan={selectMode ? 7 : 6}>
+                      <td colSpan={6}>
                         <form
                           onSubmit={(e) => void handleSaveSessionEdit(e, session.id)}
                           className="grid grid-cols-1 gap-2 py-2 sm:grid-cols-7 items-end"
@@ -727,25 +722,12 @@ export function LogsScreen({
                 }
                 const checked = selectedIds.has(session.id);
                 return (
-                  <tr key={session.id}>
-                    {selectMode && (
-                      <td>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          aria-label={`Select ${session.title}`}
-                          onChange={() => {
-                            setSelectedIds((prev) => {
-                              const next = new Set(prev);
-                              if (next.has(session.id)) next.delete(session.id);
-                              else next.add(session.id);
-                              return next;
-                            });
-                          }}
-                        />
-                      </td>
-                    )}
-                    <td className="font-mono text-[0.75rem] tabular-nums text-[var(--muted)] whitespace-nowrap">
+                  <tr
+                    key={session.id}
+                    className={selectMode ? "cursor-pointer" : undefined}
+                    onClick={selectMode ? () => toggleSelected(session.id) : undefined}
+                  >
+                    <td className="text-[0.75rem] tabular-nums text-[var(--muted)] whitespace-nowrap">
                       {formatDay(session.localDate)}
                     </td>
                     <td>
@@ -771,11 +753,26 @@ export function LogsScreen({
                       )}
                     </td>
                     <td className="text-[var(--muted)] capitalize">{session.mode}</td>
-                    <td className="font-mono text-[0.75rem] tabular-nums whitespace-nowrap">
+                    <td className="text-[0.75rem] tabular-nums whitespace-nowrap">
                       {formatDuration(session.durationMinutes)}
                     </td>
-                    <td className="text-right">
-                      <div className="inline-flex items-center gap-1">
+                    <td className="relative text-right">
+                      {/* The tick covers the hidden buttons, so the columns keep their widths. */}
+                      {selectMode && (
+                        <label
+                          className="sn-chk absolute inset-y-0 right-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            aria-label={`Select ${session.title}`}
+                            onChange={() => toggleSelected(session.id)}
+                          />
+                          <span className="sn-chk-box" aria-hidden="true" />
+                        </label>
+                      )}
+                      <div className={`inline-flex items-center gap-1 ${selectMode ? "invisible" : ""}`}>
                         <button
                           type="button"
                           className="sn-btn-quiet"

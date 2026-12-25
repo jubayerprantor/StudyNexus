@@ -1016,7 +1016,7 @@ export function App() {
             type="button"
             className="sn-sidebar-expand-btn"
             aria-label="Expand sidebar"
-            title="Expand sidebar ([)"
+            data-tip="Expand sidebar ([)"
             onClick={() => setSidebarCollapsed(false)}
           >
             <svg
@@ -1324,7 +1324,7 @@ export function App() {
                         min={1}
                         max={1440}
                         aria-label="Custom minutes"
-                        className="sn-input w-14 py-0.5 px-1.5 text-[11.5px] tabular-nums"
+                        className="sn-input w-14 py-0.5 px-1.5 text-[0.75rem] tabular-nums"
                         value={customQuickLogMins}
                         onChange={(e) => setCustomQuickLogMins(e.target.value)}
                       />

@@ -81,7 +81,6 @@ export function Titlebar({
       <div
         className="sn-drag-region"
         data-tauri-drag-region
-        title="Drag window"
         onMouseDown={handleStartDrag}
       />
 
@@ -91,7 +90,7 @@ export function Titlebar({
           <button
             type="button"
             className="sn-streak-pill tabular-nums"
-            title="Return to active timer on Today"
+            data-tip="Back to the running timer"
             aria-label={`Active timer ${formatClock(timerDisplaySecs)}, return to Today`}
             onClick={onGoToToday}
           >
@@ -102,14 +101,14 @@ export function Titlebar({
               }}
               aria-hidden="true"
             />
-            <span className="font-mono text-[11.5px]">{formatClock(timerDisplaySecs)}</span>
+            <span className="font-mono text-[0.75rem]">{formatClock(timerDisplaySecs)}</span>
           </button>
         )}
         {(showStreakPill || showFreezes) && (
           <button
             type="button"
             className="sn-streak-pill"
-            title={
+            data-tip={
               showStreakPill && showFreezes
                 ? `${displayStreak} day streak · ${freezeText}`
                 : showStreakPill
@@ -163,7 +162,7 @@ export function Titlebar({
           className="sn-topbar-icon-btn"
           data-active={floatOpen ? "true" : "false"}
           aria-pressed={floatOpen}
-          title="Toggle Floating Companion Widget"
+          data-tip="Floating widget"
           aria-label="Toggle Floating Companion Widget"
           onClick={onToggleFloat}
         >
@@ -186,7 +185,7 @@ export function Titlebar({
         <button
           type="button"
           className="sn-topbar-icon-btn"
-          title={`Switch to ${theme === "dark" ? "Warm Alabaster Light" : "Matte Charcoal Dark"} theme`}
+          data-tip={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
           aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
           onClick={onToggleTheme}
         >
@@ -198,7 +197,7 @@ export function Titlebar({
           className="sn-topbar-icon-btn"
           data-active={activeScreen === "settings" ? "true" : "false"}
           aria-current={activeScreen === "settings" ? "page" : undefined}
-          title="Settings & Instance Control"
+          data-tip="Settings"
           aria-label="Settings"
           onClick={onOpenSettings}
         >
@@ -224,7 +223,7 @@ export function Titlebar({
           <button
             type="button"
             className="sn-win-btn"
-            title="Minimize"
+            data-tip="Minimize"
             aria-label="Minimize window"
             onClick={handleMinimize}
           >
@@ -235,7 +234,7 @@ export function Titlebar({
           <button
             type="button"
             className="sn-win-btn"
-            title="Maximize"
+            data-tip="Maximize"
             aria-label="Maximize or restore window"
             onClick={handleMaximize}
           >
@@ -254,7 +253,7 @@ export function Titlebar({
           <button
             type="button"
             className="sn-win-btn close"
-            title="Close"
+            data-tip="Close"
             aria-label="Close window"
             onClick={handleClose}
           >

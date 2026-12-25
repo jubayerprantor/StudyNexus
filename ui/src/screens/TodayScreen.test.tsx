@@ -139,6 +139,7 @@ it("links the session to a topic from the list", async () => {
       ],
     } as never,
   });
+  await userEvent.click(screen.getByRole("button", { name: /^Studying:/ }));
   await userEvent.click(screen.getByRole("option", { name: /Loops/ }));
   expect(onConfigureSession).toHaveBeenCalledWith({ roadmapId: "r", topicId: "t", title: "Loops" });
 });
@@ -168,6 +169,17 @@ it("puts tasks moved to tomorrow back on their own days", async () => {
     ["1", { date: "2026-12-22" }],
     ["2", { date: "2026-12-24" }],
   ]);
+});
+
+it("shows only the parts of the plan that have something in them", () => {
+  renderToday({ overview: plan([{ ...oneOff, id: "1", title: "Submit lab", date: "2026-12-24" }]) });
+  expect(screen.getByText("Tasks")).toBeInTheDocument();
+  expect(screen.queryByText("Schedule")).toBeNull();
+  expect(screen.queryByText("Roadmap goals")).toBeNull();
+  cleanup();
+  renderToday({ overview: plan([]) });
+  expect(screen.getByText("Nothing planned for today.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "+ Add a task" })).toBeInTheDocument();
 });
 
 it("clears completed tasks with a single undo", async () => {

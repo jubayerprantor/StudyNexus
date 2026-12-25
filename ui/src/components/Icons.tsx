@@ -43,3 +43,30 @@ export function SnowflakeFreezeIcon({
     </svg>
   );
 }
+
+export function PinIcon({ filled = false }: { filled?: boolean }) {
+  return (
+    <svg width={16} height={16} {...BASE_SVG_PROPS} fill={filled ? "currentColor" : "none"}>
+      <path d="M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6z" />
+      <path d="M12 15v5" />
+    </svg>
+  );
+}
+
+const lineIcon = (path: string) =>
+  function LineIcon({ size = 16 }: { size?: number }) {
+    return (
+      <svg width={size} height={size} {...BASE_SVG_PROPS}>
+        <path d={path} />
+      </svg>
+    );
+  };
+
+export const ExportIcon = lineIcon("M12 4v11M8 11l4 4 4-4M5 19h14");
+export const ArchiveIcon = lineIcon("M4 5h16v4H4zM6 9v10h12V9M10 13h4");
+export const RestoreIcon = lineIcon("M4 5v5h5M4.6 10a8 8 0 1 1-.3 4.5");
+export const TrashIcon = lineIcon("M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13M10.5 11v5M13.5 11v5");
+export const EditIcon = lineIcon("M4 20l1-4L16 5l3 3L8 19zM13.5 7.5l3 3");
+export const ArrowUpIcon = lineIcon("M12 19V5M6 11l6-6 6 6");
+export const ArrowDownIcon = lineIcon("M12 5v14M6 13l6 6 6-6");
+export const ChevronDownIcon = lineIcon("M6 9l6 6 6-6");

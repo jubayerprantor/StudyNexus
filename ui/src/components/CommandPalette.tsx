@@ -289,7 +289,7 @@ export function CommandPalette({
             return (
               <div key={action.id}>
                 {showGroupHeader && (
-                  <div className="border-b border-[var(--border)] bg-[var(--bg-subtle)] px-4 py-1.5 text-[0.6875rem] font-medium uppercase tracking-[0.08em] text-[var(--muted)]">
+                  <div className="border-b border-[var(--border)] bg-[var(--bg-subtle)] px-4 py-1.5 text-[0.75rem] font-medium text-[var(--muted)]">
                     {action.group}
                   </div>
                 )}
