@@ -24,11 +24,13 @@ All contributions to `main` must respect these core principles:
 2. **Install & run:**
    ```bash
    npm --prefix ui ci
-   cargo tauri dev
+   npx --yes @tauri-apps/cli@2 dev
    ```
 3. **Required checks before submitting a PR:**
    ```bash
    npm --prefix ui run build
+   npm --prefix ui test
+   cargo fmt --all --check
    cargo clippy --workspace --all-targets --offline -- -D warnings
    cargo test --workspace --offline
    ```

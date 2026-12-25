@@ -8,12 +8,16 @@ An offline-first, local-first desktop study workspace built with **Tauri v2**, *
 
 ## Key Features
 
-- **Today & Focus Timer:** Focus, Pomodoro, and Continuous modes with Strict Focus fullscreen mode (with quick Light/Dark toggle), clickable idle clock for quick duration presets, `>= 60s` Reset safeguard (`Discard` vs `Stop & Log`), `Skip break` in the main control row, monotonic crash-recovery checkpoints, `Xm left for streak` progress indicator, merged `.ics` classes (with bounded scroll) + inline-editable one-off tasks (`Overdue` indicator, `Move to tomorrow`, 8s **Undo** delete) in `Today's plan`, Smart Time Input (`930`, `230p`), completion chime, and keyboard shortcuts (`Ctrl+K`, `Ctrl/Cmd + / - / 0 / Scroll`, Click-to-Record widget shortcut).
-- **Floating Companion Widget:** Mutually exclusive `Main <-> Widget` mode with a compact live timer bar, `2px` progress bar, themed grouped topic popover, expandable `TODAY'S PLAN` checklist synced live with the main window, theme toggle, and System Tray integration.
-- **Roadmaps, Notes & Study Sheet:** Milestone and topic tracking (`Move to Milestone…`, anchored `More`/`Less` actions, logged-time badges, 1-click quick-log when checking off topics without a timer), Markdown table import with copyable prompt, slide-out per-topic **Markdown + syntax-highlighted code blocks + offline KaTeX** notes drawer, dedicated **Notes & Resources** sub-tab (custom resource types & icons), and a compiled **Study Sheet** view with native Save As `.md` export.
-- **Timetable, Reminders, Analytics & Logs:** Weekly schedule with inline editing, **Select** bulk delete, local/remote `.ics` feed sync (`RRULE` expansion + 60-minute background auto-refresh), native OS Class/Task/Daily Streak reminder notifications, earned-freeze streak & scheduled rest-day tracking (`Standard` / `Strict` / `Flexible`), heatmaps/patterns/velocity analytics, and session logs with **`+ Log session`**, search, inline edit, bulk delete, and native Save As CSV/MD export.
-- **Custom Themes (`.sntheme`):** Portable JSON token packs with **Dark mode theme** / **Light mode theme** preferences, custom pack deletion, flash-free startup, live sync across both windows, native Save As starter template export, and optional backup/cloud theme sync.
-- **Dual Automatic Backup, Updates & Auto-Save Settings:** 6-tab auto-saved preferences (`General`, `Appearance`, `Focus`, `Streaks`, `System`, `Data & Backup`), native Save As JSON export/restore with pre-restore diff preview and one-click safety undo, automated compressed snapshots (`sn-backup-YYYYMMDD-HHmmss-desktop.json.gz`) to a **Local Sync Folder** (7-snapshot rotation) and/or **Google Drive (`drive.appdata`)** via OAuth 2.0 PKCE, and signed **in-app updates** from GitHub Releases (`Settings → General`; `.AppImage` on Linux; unsigned macOS builds may require manual `.dmg` fallback).
+- **Focus timer:** Focus, Pomodoro and Continuous modes, an optional fullscreen mode, and recovery of your session if the app or computer closes unexpectedly.
+- **Today's plan:** today's classes, tasks and roadmap goals in one list, with overdue tasks carried over.
+- **Floating widget:** a small always-on-top timer and checklist that takes the place of the main window.
+- **Roadmaps:** milestones and topics with logged time, created by hand or from a Markdown table. Each topic has its own notes (Markdown, code and offline KaTeX math) and links, and a **Study Sheet** puts them all in one document.
+- **Timetable:** weekly classes and routines, repeats such as every 2 weeks or every month, skipped dates, and `.ics` calendars from a link or a file.
+- **Analytics and logs:** streaks with earned freezes and rest days, a study heatmap, weekly patterns, roadmap pace, and a searchable session log you can edit and export.
+- **Reminders:** system notifications for classes, tasks, study blocks and your daily streak.
+- **Themes:** Warm Carbon, Warm Alabaster, and your own `.sntheme` files.
+- **Backups:** export to a file, automatic backups to a folder, and optional Google Drive backup. Replacing your data saves a safety copy first, so you can undo it.
+- **Updates:** new versions are checked and installed from **Settings → General**. On Linux this needs the `.AppImage`, and on macOS you may have to install the new `.dmg` yourself.
 
 For detailed instructions on how every feature works and how to use it, see **[FEATURES.md](FEATURES.md)** and **[docs/SYNC_AND_PRIVACY.md](docs/SYNC_AND_PRIVACY.md)**.
 
@@ -33,19 +37,15 @@ Download the latest installers from **[GitHub Releases](https://github.com/jubay
 3. Requires Microsoft Edge WebView2 (pre-installed on Windows 10/11).
 
 ### macOS (`StudyNexus_*_universal.dmg`, macOS 11.0+)
-- **Homebrew (recommended):**
-  ```bash
-  brew install --cask --no-quarantine jubayerprantor/tap/studynexus
-  ```
-- **Manual `.dmg`:**
-  1. Open the `.dmg` and drag **StudyNexus.app** into your **`Applications`** folder (required so signed in-app updates have permission to replace the app).
-  2. **If Gatekeeper blocks first launch** (*"cannot be verified"* or *"is damaged and can't be opened"*):
-     - **Option A:** Open **System Settings → Privacy & Security**, scroll down, and click **`Open Anyway`**.
-     - **Option B (Terminal):** Remove the browser quarantine flag:
-       ```bash
-       xattr -cr /Applications/StudyNexus.app
-       ```
-     - *Why:* Apple requires paid notarization ($99/year Apple Developer Program) for apps downloaded outside the Mac App Store; without it, macOS flags downloaded `.dmg` files automatically.
+> **Not notarized by Apple.** The app is built for both Apple silicon and Intel Macs, but macOS blocks it the first time you open it. Notarization needs a paid Apple Developer account ($99/year).
+
+1. Download `StudyNexus_<version>_universal.dmg` from **[GitHub Releases](https://github.com/jubayerprantor/StudyNexus/releases)**.
+2. Open it and drag **StudyNexus.app** into your **Applications** folder. In-app updates only work from there.
+3. Open StudyNexus. When macOS blocks it, close the message, go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+4. If macOS says the app *"is damaged and can't be opened"*, run this in Terminal, then open it again. It removes the download mark from StudyNexus only:
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/StudyNexus.app
+   ```
 
 ### Linux (`.AppImage` / `.deb` / `.rpm`)
 - **`.AppImage` (Recommended for in-app updates):**
@@ -67,9 +67,9 @@ Download the latest installers from **[GitHub Releases](https://github.com/jubay
 
 ## Google Drive Sync Setup (Optional)
 
-StudyNexus works **100% offline** with zero accounts. If you want encrypted-in-transit cross-device backups between Desktop and Android:
+StudyNexus works **100% offline** with zero accounts. To move your data between Desktop and Android, you can connect Google Drive. Backup files are not encrypted.
 
-1. Open **Settings → Data & Backup → Google Drive (appData)** and click **Connect Google Drive**.
+1. Open **Settings → Data & Backup → Google Drive** and click **Connect Google Drive**.
 2. Sign in with your Google account in the browser and approve the **`drive.appdata`** permission.
 3. **If Google shows *"Google hasn't verified this app"*:** click **`Advanced` → `Go to StudyNexus`**.
    - *Why:* Google displays this notice until OAuth app verification is finalized; StudyNexus only requests the restricted `drive.appdata` scope.
@@ -135,6 +135,9 @@ On Windows, release artifacts are generated under:
 # Rust core + Tauri database/IPC/timer recovery integration tests
 cargo test --workspace --offline
 
+# Frontend tests
+npm --prefix ui test
+
 # Frontend TypeScript check & production build
 npm --prefix ui run build
 ```
@@ -146,17 +149,17 @@ npm --prefix ui run build
 ```text
 StudyNexus/
 ├── crates/core/          # Shared Rust domain logic (timer, streaks, .ics/RRULE calendar)
-├── src-tauri/            # Tauri v2 backend, SQLite migrations (0001–0007), IPC, backup & desktop shell
+├── src-tauri/            # Tauri v2 backend, SQLite migrations (0001–0009), IPC, backup & desktop shell
 │   ├── migrations/       # Versioned SQLite schema migrations
 │   ├── src/commands/     # Tauri IPC command handlers
 │   ├── src/db/           # SQLite repositories and JSON backup serializer
 │   └── tests/            # Database, repository, IPC, and timer recovery tests
 ├── ui/                   # React 19 + TypeScript + Vite + offline KaTeX frontend
 │   └── src/
-│       ├── components/   # BrandMark, SplashScreen, Titlebar, Sidebar, CommandPalette, CompanionWidget, FocusSanctuary, TopicDrawer, RoadmapDetailView, Icons, SmartTimeInput, ErrorBoundary, MarkdownMath
+│       ├── components/   # Shared controls, title bar, sidebar, widget, roadmap page and notes
 │       ├── screens/      # Today, Roadmaps, Timetable, Analytics, Logs, Settings
 │       ├── styles/       # Matte architectural hairline theme tokens & layout CSS
-│       └── utils/        # Formatting, .sntheme applier, completion chime & 8s delayed-delete undo
+│       └── utils/        # Formatting, themes, sounds, undo and other shared logic
 ├── docs/                 # Sync/privacy architecture & mobile parity handover
 ├── .github/
 │   ├── assets/           # GitHub social preview banner

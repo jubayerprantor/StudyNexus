@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Security fixes are applied to the latest beta release on `main`. Please update to the most recent version before reporting an issue.
+Security fixes are applied to the latest release. Please update to the most recent version before reporting an issue.
 
 | Version | Supported |
 | :--- | :--- |

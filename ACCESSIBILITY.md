@@ -4,7 +4,7 @@ StudyNexus aims to be usable, keyboard-friendly, and comfortable across both dar
 
 ## Current Commitments
 
-- **Keyboard Navigation:** Full command palette (`Ctrl+K` / `Cmd+K`), focusable controls, and standard tab navigation across screens.
+- **Keyboard Navigation:** Search (`Ctrl+K` / `Cmd+K`), menus and dropdowns you can use with the arrow keys, focusable controls, and standard tab navigation across screens.
 - **Display Scaling:** Built-in interface zoom (`Ctrl/Cmd + / - / 0 / Scroll`) and responsive layouts for desktop and compact companion windows.
 - **Custom Themes (`.sntheme`):** Support for high-contrast or custom dark/light color token packs without breaking layout geometry.
 - **Offline & Low-Distraction UI:** Minimal motion and distraction-free Focus Sanctuary mode.

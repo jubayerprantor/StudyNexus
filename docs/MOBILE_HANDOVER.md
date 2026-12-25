@@ -1,12 +1,12 @@
-# StudyNexus Mobile APK Parity Handover (`v0.1.0`)
+# StudyNexus Mobile APK Parity Handover (`v0.1.1`)
 
-This document summarizes every backend contract, security/reliability hardening fix, and UX refinement implemented on **StudyNexus Desktop** through `v0.1.0` so the **Android / Mobile (`StudyNexus-mobile`)** codebase stays 100% compatible and reaches feature/UX parity.
+This document summarizes every backend contract, security/reliability hardening fix, and UX refinement implemented on **StudyNexus Desktop** through `v0.1.1` so the **Android / Mobile (`StudyNexus-mobile`)** codebase stays 100% compatible and reaches feature/UX parity.
 
 ---
 
 ## 1. Cross-Device Backup & Sync Contract (Critical)
 
-- **SQLite & JSON Compatibility:** Desktop did **not** add any table/column schema changes after `0006` (`0007_indexes.sql` is `CREATE INDEX IF NOT EXISTS` only). Desktop and Android continue to share the `studynexus-desktop-1.0` backup JSON format.
+- **SQLite & JSON Compatibility:** `0007` only adds indexes. `0008` adds repeats and `0009` adds skipped dates to timetable routines (both described below). Desktop and Android continue to share the `studynexus-desktop-1.0` backup JSON format.
 - **Unified Snapshot Naming:**
   - Android must upload snapshots as `sn-backup-YYYYMMDD-HHmmss-android.json.gz`.
   - Android must list, badge (`Desktop` / `Android`), preview, and restore `sn-backup-*-desktop.json.gz`, `sn-backup-*-android.json.gz`, and legacy `studynexus-snapshot-*` files.
@@ -38,7 +38,7 @@ This document summarizes every backend contract, security/reliability hardening 
 - **Milestone Editing (Desktop `v0.1.1`):** Title, objective and duration can be edited. Only write the duration, and so recalculate `target_days`, when it changed.
 - **Pre-Restore Diff Preview & Safety Net:**
   - Download/parse selected Drive snapshots (or local JSON files) in memory **before** mutating SQLite and show side-by-side counts (`roadmaps`, `topics`, `sessions`, `schedules`, `oneOffTasks`, `customThemes`) with a warning if the snapshot has fewer roadmaps or sessions than local data.
-  - Before any `Replace all` restore (or `Clear all local data`), write a rotated local safety snapshot (`pre-restore-safety-YYYYMMDD-HHmmss.json.gz`, keeping latest 5) and expose **`Undo last replace`**. Write the safety snapshot only once the import has succeeded, just before committing, so failed imports do not rotate out good ones.
+  - Before any `Replace all` restore (or `Clear all data`), write a rotated local safety snapshot (`pre-restore-safety-YYYYMMDD-HHmmss.json.gz`, keeping latest 5) and expose **`Undo last replace`**. Write the safety snapshot only once the import has succeeded, just before committing, so failed imports do not rotate out good ones.
 - **Theme Preservation:**
   - Ignore `backup.activeTheme` on `Merge`; apply only on `Replace all`.
   - Keep `activeDarkThemeId` and `activeLightThemeId` local to the device so toggling Light/Dark contrast never resets custom packs.
@@ -69,7 +69,7 @@ This document summarizes every backend contract, security/reliability hardening 
   - Explicit **`Discard`** must clear the active/paused session **without** logging even if `>= 60s`.
   - Pausing during a Pomodoro `Break` must **not** increment focus interruptions.
 - **Pomodoro Auto-Start Clarity:**
-  - **Focus → Break** transitions automatically; `autoStartPomodoro` strictly controls **Break → next Focus** (`"Auto-start next Focus after Break"`).
+  - **Focus → Break** transitions automatically; `autoStartPomodoro` strictly controls **Break → next Focus** (`"Start the next focus round when a break ends"`).
 - **Streak & Roadmap Rules:**
   - `minDailyMinutes` floor is `10m`. Loosening streak rules takes effect **tomorrow** (`streak_policy_history`); tightening back on the same day clears any pending future policy.
   - Recalculate `roadmap.target_days = MAX(1, SUM(duration_days))` atomically whenever creating from Markdown or adding/updating/deleting milestones.
@@ -90,7 +90,8 @@ This document summarizes every backend contract, security/reliability hardening 
   - RTL quote body isolation (`dir="auto"`, `«...»` for RTL scripts) separate from author attribution.
 - **Smart Time Input:** Shorthand parser (`9`, `930`, `1430`, `230p`, `9:30 am`) normalizing to canonical `HH:mm` on commit with inline invalid-time feedback.
 - **Roadmaps & Notes:**
-  - Milestone headers labeled `MILESTONE N` (not `DAY N`), `Move to Milestone…`, and `More`/`Less` anchored at the right edge so `Remove` never shifts under a tap/cursor.
+  - Milestone headers labeled `MILESTONE N` (not `DAY N`), `Move to Milestone…`, and a topic menu that opens over the row, so nothing moves under a tap or cursor. `Remove` needs a second tap.
+  - Export asks for a `Fresh copy` (nothing ticked) or `With my progress`.
   - Markdown prompt template clarifies `Day` = cumulative starting day number (`Start Day`), and `Markdown Table` import hides manual `Target days` input since it auto-calculates from `Duration`.
   - Theme-aware, XSS-safe syntax highlighting for fenced code blocks in Markdown notes (no raw HTML injection).
 - **Settings Organization:**
