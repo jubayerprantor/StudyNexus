@@ -237,7 +237,7 @@ export function CommandPalette({
       }}
     >
       <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-2">
-        <h1 id={titleId} className="section-lbl">
+        <h1 id={titleId} className="sn-section-label">
           Command Palette
         </h1>
         <form method="dialog">
@@ -282,7 +282,7 @@ export function CommandPalette({
 
       <div ref={listRef} role="listbox" aria-label="Commands" className="max-h-80 overflow-y-auto">
         {actions.length === 0 ? (
-          <p className="px-4 py-4 text-sm text-[var(--muted)]">No matching commands.</p>
+          <p className="px-4 py-4 text-sm text-[var(--text-secondary)]">No matching commands.</p>
         ) : (
           actions.map((action, idx) => {
             const showGroupHeader = idx === 0 || actions[idx - 1].group !== action.group;

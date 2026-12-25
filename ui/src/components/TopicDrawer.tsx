@@ -241,7 +241,7 @@ export function TopicDrawer({
             <p className="text-[0.75rem] text-[var(--muted)] truncate">
               {milestoneTitle}
             </p>
-            <h2 className="text-[1.0625rem] font-semibold tracking-tight text-[var(--text-primary)] truncate">
+            <h2 className="text-base font-semibold tracking-tight text-[var(--text-primary)] truncate">
               {topic.title}
             </h2>
           </div>
@@ -308,7 +308,7 @@ export function TopicDrawer({
                 {notesDraft.trim() ? (
                   <MarkdownMath content={notesDraft} />
                 ) : (
-                  <p className="text-[0.8125rem] text-[var(--muted)]">
+                  <p className="text-[0.8125rem] text-[var(--text-secondary)]">
                     No notes yet. Switch to Write to add Markdown or KaTeX math.
                   </p>
                 )}
@@ -323,7 +323,7 @@ export function TopicDrawer({
             </h3>
 
             {topic.resources.length === 0 ? (
-              <p className="text-[0.8125rem] text-[var(--muted)] mb-3">
+              <p className="text-[0.8125rem] text-[var(--text-secondary)] mb-3">
                 No links attached to this topic yet.
               </p>
             ) : (

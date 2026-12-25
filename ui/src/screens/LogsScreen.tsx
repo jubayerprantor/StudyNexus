@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { api } from "../api";
 import { ConfirmButton } from "../components/ConfirmButton";
+import { DateField } from "../components/DateField";
 import { SelectionControls } from "../components/SelectionControls";
 import type { RoadmapSummary, SessionRecord, TimerMode } from "../types";
 import type { PendingDeletes } from "../utils/delayedDelete";
@@ -302,7 +303,7 @@ export function LogsScreen({
           <h1 id={headingId} className="sn-page-title mt-1">
             Session history
           </h1>
-          <p className="mt-1 text-[0.8125rem] text-[var(--muted)] tabular-nums">
+          <p className="mt-1 text-[0.8125rem] text-[var(--text-secondary)] tabular-nums">
             {filteredSessions.length} session{filteredSessions.length === 1 ? "" : "s"} &middot;{" "}
             {formatDuration(totalMinutes)}
             {hasMore ? ` (showing ${visibleSessions.length})` : ""}
@@ -415,7 +416,7 @@ export function LogsScreen({
           onSubmit={(e) => void handleAddSession(e)}
           className="mb-4 space-y-3 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] p-4"
         >
-          <div className="section-lbl">Log manual study session</div>
+          <div className="sn-section-label">Log manual study session</div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-5">
             <div className="md:col-span-2">
               <label className="section-lbl mb-1 block">Title</label>
@@ -444,12 +445,10 @@ export function LogsScreen({
             </div>
             <div>
               <label className="section-lbl mb-1 block">Date</label>
-              <input
-                type="date"
-                className="sn-input tabular-nums"
+              <DateField
                 value={addDate}
-                onChange={(e) => setAddDate(e.target.value)}
-                required
+                onChange={setAddDate}
+                aria-label="Date"
               />
             </div>
             <div>
@@ -514,7 +513,7 @@ export function LogsScreen({
 
       <div className="pb-4 mb-2 border-b border-[var(--border)] grid grid-cols-1 sm:grid-cols-5 gap-3 items-end">
         <div>
-          <label className="block text-[0.75rem] text-[var(--muted)] mb-1">
+          <label className="block section-lbl mb-1">
             Search
           </label>
           <input
@@ -527,7 +526,7 @@ export function LogsScreen({
           />
         </div>
         <div>
-          <label htmlFor={rmSelectId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+          <label htmlFor={rmSelectId} className="block section-lbl mb-1">
             Roadmap
           </label>
           <select
@@ -547,28 +546,28 @@ export function LogsScreen({
         </div>
 
         <div>
-          <label htmlFor={fromId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+          <label htmlFor={fromId} className="block section-lbl mb-1">
             From date
           </label>
-          <input
+          <DateField
             id={fromId}
-            type="date"
-            className="sn-input tabular-nums"
             value={fromDate}
-            onChange={(e) => setFromDate(e.target.value)}
+            onChange={setFromDate}
+            allowEmpty
+            placeholder="Any date"
           />
         </div>
 
         <div>
-          <label htmlFor={toId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+          <label htmlFor={toId} className="block section-lbl mb-1">
             To date
           </label>
-          <input
+          <DateField
             id={toId}
-            type="date"
-            className="sn-input tabular-nums"
             value={toDate}
-            onChange={(e) => setToDate(e.target.value)}
+            onChange={setToDate}
+            allowEmpty
+            placeholder="Any date"
           />
         </div>
 
@@ -590,15 +589,15 @@ export function LogsScreen({
       </div>
 
       {loading && sessions.length === 0 ? (
-        <div className="sn-empty-block text-[0.875rem] text-[var(--muted)]">
+        <div className="sn-empty-block text-[0.875rem] text-[var(--text-secondary)]">
           Loading sessions…
         </div>
       ) : filteredSessions.length === 0 ? (
         <div className="sn-empty-block">
-          <h2 className="text-[1rem] font-semibold">
+          <h2 className="text-sm font-semibold">
             {hasFilters || logTab !== "all" ? "No sessions match these filters." : "No sessions logged."}
           </h2>
-          <p className="mt-1 text-[0.875rem] text-[var(--muted)]">
+          <p className="mt-1 text-[0.875rem] text-[var(--text-secondary)]">
             {hasFilters || logTab !== "all"
               ? "Try switching tabs, widening the date range, or clearing the roadmap filter."
               : "Completed focus sessions (60 seconds or longer) will appear here."}
@@ -626,16 +625,14 @@ export function LogsScreen({
                       <td colSpan={6}>
                         <form
                           onSubmit={(e) => void handleSaveSessionEdit(e, session.id)}
-                          className="grid grid-cols-1 gap-2 py-2 sm:grid-cols-7 items-end"
+                          className="grid grid-cols-1 gap-2 py-2 sm:grid-cols-4 items-end"
                         >
                           <div>
                             <label className="section-lbl mb-1 block">Date</label>
-                            <input
-                              type="date"
-                              className="sn-input tabular-nums"
+                            <DateField
                               value={editDate}
-                              onChange={(e) => setEditDate(e.target.value)}
-                              required
+                              onChange={setEditDate}
+                              aria-label="Date"
                             />
                           </div>
                           <div>
@@ -703,7 +700,7 @@ export function LogsScreen({
                               placeholder="Optional notes"
                             />
                           </div>
-                          <div className="flex items-center gap-1.5 justify-end">
+                          <div className="sm:col-span-2 flex items-center gap-1.5 justify-end">
                             <button type="submit" className="sn-btn sn-btn-primary">
                               Save
                             </button>
@@ -727,7 +724,7 @@ export function LogsScreen({
                     className={selectMode ? "cursor-pointer" : undefined}
                     onClick={selectMode ? () => toggleSelected(session.id) : undefined}
                   >
-                    <td className="text-[0.75rem] tabular-nums text-[var(--muted)] whitespace-nowrap">
+                    <td className="tabular-nums text-[var(--text-secondary)] whitespace-nowrap">
                       {formatDay(session.localDate)}
                     </td>
                     <td>
@@ -752,7 +749,7 @@ export function LogsScreen({
                         </div>
                       )}
                     </td>
-                    <td className="text-[var(--muted)] capitalize">{session.mode}</td>
+                    <td className="text-[var(--text-secondary)] capitalize">{session.mode}</td>
                     <td className="text-[0.75rem] tabular-nums whitespace-nowrap">
                       {formatDuration(session.durationMinutes)}
                     </td>
@@ -800,7 +797,7 @@ export function LogsScreen({
           </table>
           {hasMore && (
             <div className="py-3 flex items-center justify-between gap-4 border-t border-[var(--border)]">
-              <span className="text-[0.8125rem] text-[var(--muted)] tabular-nums">
+              <span className="text-[0.8125rem] text-[var(--text-secondary)] tabular-nums">
                 Showing {visibleSessions.length} of {filteredSessions.length} sessions.
               </span>
               <button

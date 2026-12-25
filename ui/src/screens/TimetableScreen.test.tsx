@@ -117,7 +117,7 @@ it("edits how a dated routine repeats", async () => {
   expect(screen.getByText(/Repeats every month\. Editing/)).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Edit" }));
   // The form shows the first date, not the one that was clicked.
-  expect(screen.getByLabelText("Starts")).toHaveValue("2026-11-24");
+  expect(screen.getByLabelText("Starts")).toHaveAccessibleDescription("24 Nov 2026");
   await userEvent.selectOptions(screen.getByLabelText("Repeat"), "Every 2 months");
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(updateSchedule).toHaveBeenCalledWith(

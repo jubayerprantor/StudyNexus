@@ -25,7 +25,9 @@ import type {
   TimerMode,
 } from "../types";
 import { ConfirmButton } from "../components/ConfirmButton";
-import { formatError, formatImportSummary, formatTimestamp } from "../utils/format";
+import { FileButton } from "../components/FileButton";
+import { SmartTimeInput } from "../components/SmartTimeInput";
+import { formatClockTime, formatError, formatImportSummary, formatTimestamp } from "../utils/format";
 import { isTauriRuntime } from "../utils/runtime";
 import { TIMER_MODES } from "../utils/sessions";
 import {
@@ -148,8 +150,6 @@ export function SettingsScreen({
   const [desktopPrefs, setDesktopPrefs] = useState<DesktopPrefs | null>(null);
   const [recordingShortcut, setRecordingShortcut] = useState(false);
   const [shortcutNotice, setShortcutNotice] = useState<string | null>(null);
-  const [nudgeTimeDraft, setNudgeTimeDraft] = useState("20:00");
-  const nudgeTimerRef = useRef<number | null>(null);
   const gdrivePreviewRef = useRef<HTMLDivElement | null>(null);
   const prevGdriveFocusRef = useRef<HTMLElement | null>(null);
   const [tzSearch, setTzSearch] = useState("");
@@ -262,19 +262,10 @@ export function SettingsScreen({
     }
     return () => {
       active = false;
-      if (nudgeTimerRef.current !== null) {
-        window.clearTimeout(nudgeTimerRef.current);
-      }
       unlistenPrefs?.();
       unlistenSync?.();
     };
   }, []);
-
-  useEffect(() => {
-    if (desktopPrefs?.streakNudgeTime) {
-      setNudgeTimeDraft(desktopPrefs.streakNudgeTime);
-    }
-  }, [desktopPrefs?.streakNudgeTime]);
 
   useEffect(() => {
     if (!pendingGdrivePreview) {
@@ -435,7 +426,6 @@ export function SettingsScreen({
   const quoteTextId = useId();
   const quoteAuthorId = useId();
   const importModeId = useId();
-  const importFileId = useId();
   const freezeCapId = useId();
   const themeSelectId = useId();
   const defaultDarkId = useId();
@@ -582,7 +572,7 @@ export function SettingsScreen({
           <h1 id={headingId} className="sn-page-title mt-0.5">
             Preferences &amp; defaults
           </h1>
-          <p className="mt-0.5 text-[0.8125rem] text-[var(--muted)]">
+          <p className="mt-0.5 text-[0.8125rem] text-[var(--text-secondary)]">
             Stored on this device (SQLite). Settings auto-save; Streak Policy changes use Apply.
           </p>
         </div>
@@ -631,7 +621,7 @@ export function SettingsScreen({
                   <h2 className="sn-settings-heading">Profile</h2>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label htmlFor={nameId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                      <label htmlFor={nameId} className="block section-lbl mb-1">
                         Full name
                       </label>
                       <input
@@ -646,7 +636,7 @@ export function SettingsScreen({
                     </div>
 
                     <div>
-                      <label htmlFor={nickId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                      <label htmlFor={nickId} className="block section-lbl mb-1">
                         Greeting nickname
                       </label>
                       <input
@@ -680,7 +670,7 @@ export function SettingsScreen({
                     <div className="sm:col-span-2">
                       <label
                         htmlFor={quoteTextId}
-                        className="block text-[0.75rem] text-[var(--muted)] mb-1"
+                        className="block section-lbl mb-1"
                       >
                         Custom quote text (optional)
                       </label>
@@ -698,7 +688,7 @@ export function SettingsScreen({
                     <div>
                       <label
                         htmlFor={quoteAuthorId}
-                        className="block text-[0.75rem] text-[var(--muted)] mb-1"
+                        className="block section-lbl mb-1"
                       >
                         Author
                       </label>
@@ -724,7 +714,7 @@ export function SettingsScreen({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-1">
-                      <label htmlFor={tzId} className="block text-[0.75rem] text-[var(--muted)]">
+                      <label htmlFor={tzId} className="block section-lbl">
                         Timezone
                       </label>
                       <button
@@ -769,7 +759,7 @@ export function SettingsScreen({
                   </div>
 
                   <div>
-                    <label htmlFor={fmtId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                    <label htmlFor={fmtId} className="block section-lbl mb-1">
                       Clock format
                     </label>
                     <select
@@ -784,7 +774,7 @@ export function SettingsScreen({
                   </div>
 
                   <div>
-                    <label htmlFor={dailyId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                    <label htmlFor={dailyId} className="block section-lbl mb-1">
                       Daily goal (minutes)
                     </label>
                     <input
@@ -805,7 +795,7 @@ export function SettingsScreen({
                   </div>
 
                   <div>
-                    <label htmlFor={yearlyId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                    <label htmlFor={yearlyId} className="block section-lbl mb-1">
                       Yearly goal (hours)
                     </label>
                     <input
@@ -826,7 +816,7 @@ export function SettingsScreen({
                   </div>
 
                   <div>
-                    <label htmlFor={metricId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                    <label htmlFor={metricId} className="block section-lbl mb-1">
                       Sidebar progress metric
                     </label>
                     <select
@@ -843,7 +833,7 @@ export function SettingsScreen({
                   </div>
 
                   <div>
-                    <label htmlFor={taskRetentionId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                    <label htmlFor={taskRetentionId} className="block section-lbl mb-1">
                       Auto-clear completed tasks
                     </label>
                     <select
@@ -872,7 +862,7 @@ export function SettingsScreen({
                       StudyNexus{" "}
                       <span className="text-[0.8125rem]">{APP_DISPLAY_VERSION}</span>
                     </div>
-                    <p className="text-[0.75rem] text-[var(--muted)]">
+                    <p className="text-[0.8125rem] text-[var(--text-secondary)]">
                       Signed desktop updates from GitHub Releases. Linux in-app updates apply to
                       .AppImage (.deb / .rpm update via package download).
                     </p>
@@ -914,7 +904,7 @@ export function SettingsScreen({
                 </div>
 
                 {updateState.status === "up-to-date" && (
-                  <p className="text-[0.8125rem] text-[var(--muted)] mt-2">
+                  <p className="text-[0.8125rem] text-[var(--text-secondary)] mt-2">
                     You&apos;re up to date (checked {formatTimestamp(updateState.checkedAt, timeFormat)}).
                   </p>
                 )}
@@ -923,7 +913,7 @@ export function SettingsScreen({
                   <div className="mt-2 text-[0.8125rem] text-[var(--text-primary)]">
                     <span className="font-medium">v{updateState.version}</span> is ready to download.
                     {updateState.body && (
-                      <p className="text-[0.75rem] text-[var(--muted)] mt-1 line-clamp-3 whitespace-pre-line">
+                      <p className="text-[0.8125rem] text-[var(--text-secondary)] mt-1 line-clamp-3 whitespace-pre-line">
                         {updateState.body}
                       </p>
                     )}
@@ -1022,7 +1012,7 @@ export function SettingsScreen({
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <label
                       htmlFor={themeSelectId}
-                      className="block text-[0.75rem] text-[var(--muted)]"
+                      className="block section-lbl"
                     >
                       Active color theme
                     </label>
@@ -1057,7 +1047,7 @@ export function SettingsScreen({
 
                 <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
-                    <label htmlFor={defaultDarkId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                    <label htmlFor={defaultDarkId} className="block section-lbl mb-1">
                       Dark mode theme
                     </label>
                     <select
@@ -1089,7 +1079,7 @@ export function SettingsScreen({
                   </div>
 
                   <div>
-                    <label htmlFor={defaultLightId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                    <label htmlFor={defaultLightId} className="block section-lbl mb-1">
                       Light mode theme
                     </label>
                     <select
@@ -1260,7 +1250,7 @@ export function SettingsScreen({
                   </ul>
                 </div>
               ) : (
-                <p className="mt-3 text-[0.8125rem] text-[var(--muted)]">
+                <p className="mt-3 text-[0.8125rem] text-[var(--text-secondary)]">
                   No custom <code>.sntheme</code> packs installed yet. Export the starter template or drop a theme file into your themes folder.
                 </p>
               )}
@@ -1276,7 +1266,7 @@ export function SettingsScreen({
                 <h2 className="sn-settings-heading">Timer defaults</h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
-                    <label htmlFor={styleId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                    <label htmlFor={styleId} className="block section-lbl mb-1">
                       Default timer style
                     </label>
                     <select
@@ -1294,7 +1284,7 @@ export function SettingsScreen({
                   </div>
 
                   <div>
-                    <label htmlFor={incId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                    <label htmlFor={incId} className="block section-lbl mb-1">
                       Quick increment (+minutes)
                     </label>
                     <input
@@ -1315,7 +1305,7 @@ export function SettingsScreen({
                   </div>
 
                   <div>
-                    <label htmlFor={focusId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                    <label htmlFor={focusId} className="block section-lbl mb-1">
                       Focus duration (minutes)
                     </label>
                     <input
@@ -1336,7 +1326,7 @@ export function SettingsScreen({
                   </div>
 
                   <div>
-                    <label htmlFor={breakId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                    <label htmlFor={breakId} className="block section-lbl mb-1">
                       Pomodoro break (minutes)
                     </label>
                     <input
@@ -1371,7 +1361,7 @@ export function SettingsScreen({
                       Auto-start next Focus after Break
                     </span>
                   </label>
-                  <p className="pl-6 -mt-1 mb-1 text-[0.75rem] text-[var(--muted)]">
+                  <p className="pl-6 -mt-1 mb-1 text-[0.8125rem] text-[var(--text-secondary)]">
                     Focus → Break always starts automatically; toggle this to auto-start the next Focus phase when Break ends.
                   </p>
 
@@ -1442,7 +1432,7 @@ export function SettingsScreen({
                     <span className="text-[0.875rem]">Pomodoro Focus ↔ Break notifications</span>
                   </label>
                 </div>
-                <p className="mt-2 text-[0.75rem] text-[var(--muted)]">
+                <p className="mt-2 text-[0.8125rem] text-[var(--text-secondary)]">
                   Fullscreen Pomodoro transitions also display a subtle in-app banner so Focus Assist never hides a break or focus switch.
                 </p>
               </section>
@@ -1526,7 +1516,7 @@ export function SettingsScreen({
                   <div>
                     <label
                       htmlFor="sn-pre-reminder"
-                      className="block text-[0.75rem] text-[var(--muted)] mb-1"
+                      className="block section-lbl mb-1"
                     >
                       Class &amp; .ics event pre-reminder
                     </label>
@@ -1564,7 +1554,7 @@ export function SettingsScreen({
               <section className="min-w-0 space-y-2" aria-label="Companion widget">
                 <h2 className="sn-settings-heading">Companion widget</h2>
                 <div>
-                  <div className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                  <div className="block section-lbl mb-1">
                     Global toggle shortcut
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -1671,7 +1661,7 @@ export function SettingsScreen({
 
               <section className="sn-settings-divider space-y-2.5" aria-label="Diagnostics">
                 <h2 className="sn-settings-heading">Diagnostics</h2>
-                <p className="text-[0.8125rem] text-[var(--muted)]">
+                <p className="text-[0.8125rem] text-[var(--text-secondary)]">
                   Sanitized panic dumps (OS, version, backtrace only — zero study data) in app-data logs.
                   {diagnostics ? ` Recorded: ${diagnostics.crashCount}.` : ""}
                 </p>
@@ -1749,7 +1739,7 @@ export function SettingsScreen({
                     </span>
                   </label>
                 </div>
-                <p className="mt-2 text-[0.8125rem] text-[var(--muted)]">
+                <p className="mt-2 text-[0.8125rem] text-[var(--text-secondary)]">
                   Visibility toggles apply immediately without affecting streak rules.
                 </p>
 
@@ -1769,36 +1759,22 @@ export function SettingsScreen({
                     </span>
                     <span className="text-[0.875rem]">Daily streak reminder</span>
                   </label>
-                  <p className="pl-6 text-xs text-[var(--muted)]">
-                    Desktop notification at {desktopPrefs?.streakNudgeTime ?? "20:00"} if today&apos;s streak minimum isn&apos;t met.
+                  <p className="pl-6 text-[0.8125rem] text-[var(--text-secondary)]">
+                    Desktop notification at{" "}
+                    {formatClockTime(desktopPrefs?.streakNudgeTime ?? "20:00", timeFormat)} if today&apos;s streak minimum isn&apos;t met.
                   </p>
                   {(desktopPrefs?.streakNudgeEnabled ?? false) && (
                     <div className="pl-6 pt-1 flex items-center gap-2">
-                      <label htmlFor="sn-nudge-time" className="text-xs text-[var(--muted)]">
+                      <label htmlFor="sn-nudge-time" className="section-lbl">
                         Reminder time
                       </label>
-                      <input
+                      <SmartTimeInput
                         id="sn-nudge-time"
-                        type="time"
-                        className="sn-input w-[116px] tabular-nums"
+                        className="sn-input w-[112px] tabular-nums"
+                        timeFormat={timeFormat}
                         disabled={!desktopPrefs}
-                        value={nudgeTimeDraft}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setNudgeTimeDraft(val);
-                          if (nudgeTimerRef.current !== null) {
-                            window.clearTimeout(nudgeTimerRef.current);
-                          }
-                          nudgeTimerRef.current = window.setTimeout(() => {
-                            nudgeTimerRef.current = null;
-                            if (val) {
-                              void api
-                                .updateDesktopPrefs({ streakNudgeTime: val })
-                                .then((next) => setDesktopPrefs(next))
-                                .catch((err) => onError(formatError(err)));
-                            }
-                          }, 400);
-                        }}
+                        value={desktopPrefs?.streakNudgeTime ?? "20:00"}
+                        onChange={(time) => void updateDesktopPref({ streakNudgeTime: time })}
                       />
                     </div>
                   )}
@@ -1806,7 +1782,7 @@ export function SettingsScreen({
 
                 <div className="mt-3 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg-subtle)] p-3 space-y-1 text-[0.8125rem]">
                   <h3 className="sn-section-label">How Streaks &amp; Freezes Work</h3>
-                  <ul className="space-y-1 text-[var(--muted)] list-disc pl-4">
+                  <ul className="space-y-1 text-[var(--text-secondary)] list-disc pl-4">
                     <li>
                       A day qualifies once logged focus time reaches your{" "}
                       <strong className="text-[var(--text-primary)]">minimum daily minutes</strong> (floor{" "}
@@ -1863,7 +1839,7 @@ export function SettingsScreen({
                 </div>
 
                 <div className="max-w-xs">
-                  <label htmlFor={freezeCapId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                  <label htmlFor={freezeCapId} className="block section-lbl mb-1">
                     Minimum daily minutes (floor 10m)
                   </label>
                   <input
@@ -1884,7 +1860,7 @@ export function SettingsScreen({
                 </div>
 
                 <div>
-                  <div className="text-[0.75rem] text-[var(--muted)] mb-1.5">
+                  <div className="section-lbl mb-1.5">
                     Scheduled rest days (max {streakMode === "strict" ? 0 : streakMode === "standard" ? 1 : 2})
                   </div>
                   <div className="flex flex-wrap gap-1.5">
@@ -1915,7 +1891,7 @@ export function SettingsScreen({
                   </div>
                 </div>
 
-                <p className="text-[0.8125rem] text-[var(--muted)] leading-relaxed">
+                <p className="text-[0.8125rem] text-[var(--text-secondary)] leading-relaxed">
                   <strong>Why changes wait until tomorrow:</strong> Tightening rules takes effect
                   immediately, while loosening rules (lower daily minimum, looser mode, or extra
                   rest days) waits until tomorrow so you cannot retroactively rescue a streak after
@@ -1965,7 +1941,7 @@ export function SettingsScreen({
               <section aria-label="Export local database">
                 <h2 className="sn-settings-heading">Export snapshot</h2>
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-[0.8125rem] text-[var(--muted)]">
+                  <p className="text-[0.8125rem] text-[var(--text-secondary)]">
                     Download a portable JSON snapshot of your local SQLite database.
                   </p>
                   <button
@@ -1981,7 +1957,7 @@ export function SettingsScreen({
 
               <section className="sn-settings-divider" aria-label="Import and restore">
                 <h2 className="sn-settings-heading">Import &amp; restore</h2>
-                <p className="text-[0.8125rem] text-[var(--muted)] mb-2.5">
+                <p className="text-[0.8125rem] text-[var(--text-secondary)] mb-2.5">
                   Restore a StudyNexus JSON backup to merge with or replace your local data.
                 </p>
 
@@ -1989,7 +1965,7 @@ export function SettingsScreen({
                   <div>
                     <label
                       htmlFor={importModeId}
-                      className="block text-[0.75rem] text-[var(--muted)] mb-1"
+                      className="block section-lbl mb-1"
                     >
                       Import mode
                     </label>
@@ -2005,21 +1981,14 @@ export function SettingsScreen({
                   </div>
 
                   <div>
-                    <label
-                      htmlFor={importFileId}
-                      className="block text-[0.75rem] text-[var(--muted)] mb-1"
-                    >
-                      Choose backup (.json)
-                    </label>
-                    <input
-                      ref={backupInputRef}
-                      id={importFileId}
-                      type="file"
+                    <FileButton
+                      inputRef={backupInputRef}
                       accept=".json,application/json"
-                      className="sn-input py-2 text-[0.8125rem]"
                       disabled={busyBackup}
                       onChange={(e) => void handleImportBackup(e)}
-                    />
+                    >
+                      Choose backup file…
+                    </FileButton>
                   </div>
                 </div>
 
@@ -2110,13 +2079,13 @@ export function SettingsScreen({
               </section>
 
               <section className="sn-settings-divider" aria-label="Clear all local data">
-                <h2 className="sn-settings-heading text-[var(--danger)]">Clear all local data</h2>
-                <p className="text-[0.8125rem] text-[var(--muted)] mb-2">
+                <h2 className="sn-settings-heading">Clear all local data</h2>
+                <p className="text-[0.8125rem] text-[var(--text-secondary)] mb-2">
                   <strong className="text-[var(--text-primary)]">Deletes</strong> roadmaps, sessions,
                   timetable, tasks, calendars, streaks, your name and timer settings. Also disconnects
                   Google Drive.
                 </p>
-                <p className="text-[0.8125rem] text-[var(--muted)] mb-2">
+                <p className="text-[0.8125rem] text-[var(--text-secondary)] mb-2">
                   <strong className="text-[var(--text-primary)]">Keeps</strong> themes, reminder and
                   window settings, and the backups you already have. Automatic folder backup is paused
                   so new backups don&rsquo;t replace them.
@@ -2143,7 +2112,7 @@ export function SettingsScreen({
                     )}
                   </div>
                 )}
-                <p className="text-[0.8125rem] text-[var(--muted)] mb-2">
+                <p className="text-[0.8125rem] text-[var(--text-secondary)] mb-2">
                   A safety copy is saved first, so you can use Undo last replace. Type{" "}
                   <code className="text-[var(--text-primary)]">DELETE</code> to confirm.
                 </p>
@@ -2174,7 +2143,7 @@ export function SettingsScreen({
             {/* RIGHT: AUTOMATIC BACKUP (PHASE D) */}
             <section className="min-w-0" aria-label="Automatic backup">
               <h2 className="sn-settings-heading">Automatic backup</h2>
-              <p className="text-[0.8125rem] text-[var(--muted)] mb-2">
+              <p className="text-[0.8125rem] text-[var(--text-secondary)] mb-2">
                 Compressed snapshots run on exit and daily after sessions — restores are always explicit.
               </p>
 
@@ -2198,7 +2167,7 @@ export function SettingsScreen({
                     Include custom themes &amp; appearance in backups/sync
                   </span>
                 </label>
-                <p className="text-[0.75rem] text-[var(--muted)] mt-0.5">
+                <p className="text-[0.8125rem] text-[var(--text-secondary)] mt-0.5">
                   Device-specific settings like local sync paths and window positions always stay local.
                 </p>
               </div>
@@ -2242,7 +2211,7 @@ export function SettingsScreen({
                   </p>
                 ) : (
                   <div className="mb-2">
-                    <p className="text-[0.75rem] text-[var(--muted)] mb-1.5">
+                    <p className="text-[0.8125rem] text-[var(--text-secondary)] mb-1.5">
                       Pick any folder (keeps latest 7 snapshots).
                     </p>
                     {syncStatus && syncStatus.suggestedFolders.length > 0 && (
@@ -2344,7 +2313,7 @@ export function SettingsScreen({
                         : "OAuth unconfigured"}
                   </span>
                 </div>
-                <p className="mb-2 text-[0.75rem] text-[var(--muted)]">
+                <p className="mb-2 text-[0.8125rem] text-[var(--text-secondary)]">
                   Manual restore only (no cloud server) — click <strong>Sync now</strong> before
                   switching devices.
                 </p>

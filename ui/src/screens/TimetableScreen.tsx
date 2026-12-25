@@ -27,6 +27,8 @@ import { formatClockTime, formatError } from "../utils/format";
 import { describeRepeat, formatDay } from "../utils/repeat";
 import { ColorSwatches } from "../components/ColorSwatches";
 import { ConfirmButton } from "../components/ConfirmButton";
+import { DateField } from "../components/DateField";
+import { FileButton } from "../components/FileButton";
 import { SelectionControls } from "../components/SelectionControls";
 import { RepeatFields } from "../components/RepeatFields";
 import { SmartTimeInput } from "../components/SmartTimeInput";
@@ -344,7 +346,7 @@ export function TimetableScreen({
           <h1 id={headingId} className="sn-page-title mt-1">
             Weekly schedule &amp; feeds
           </h1>
-          <p className="mt-1 text-[0.8125rem] text-[var(--muted)]">
+          <p className="mt-1 text-[0.8125rem] text-[var(--text-secondary)]">
             {ttTab === "schedule" && selectMode
               ? "Click blocks to select them"
               : weekView
@@ -484,7 +486,7 @@ export function TimetableScreen({
       {ttTab === "schedule" && (
         <>
           {loading && !weekView ? (
-            <div className="sn-empty-block text-[0.875rem] text-[var(--muted)]">
+            <div className="sn-empty-block text-[0.875rem] text-[var(--text-secondary)]">
               Loading timetable…
             </div>
           ) : weekView ? (
@@ -514,7 +516,7 @@ export function TimetableScreen({
 
                   <div className="sn-tt-body">
                     {col.entries.filter((e) => !hiddenKeys.has(`${e.itemType}:${e.id}`)).length === 0 ? (
-                      <p className="text-[0.75rem] text-[var(--muted)] py-2">
+                      <p className="text-[0.8125rem] text-[var(--text-secondary)] py-2">
                         Open day
                       </p>
                     ) : (
@@ -759,7 +761,7 @@ export function TimetableScreen({
               className="grid grid-cols-1 gap-3 border-t border-[var(--border)] pt-4 sm:grid-cols-6 items-end"
             >
               <div>
-                <label className="block text-[0.75rem] text-[var(--muted)] mb-1">Kind</label>
+                <label className="block section-lbl mb-1">Kind</label>
                 <select
                   className="sn-input"
                   value={editKind}
@@ -769,7 +771,7 @@ export function TimetableScreen({
                 </select>
               </div>
               <div className="sm:col-span-2">
-                <label className="block text-[0.75rem] text-[var(--muted)] mb-1">Title</label>
+                <label className="block section-lbl mb-1">Title</label>
                 <input
                   autoComplete="off"
                   type="text"
@@ -780,7 +782,7 @@ export function TimetableScreen({
                 />
               </div>
               <div>
-                <label className="block text-[0.75rem] text-[var(--muted)] mb-1">Start</label>
+                <label className="block section-lbl mb-1">Start</label>
                 <SmartTimeInput
                   className="sn-input tabular-nums"
                   value={editStart}
@@ -791,7 +793,7 @@ export function TimetableScreen({
                 />
               </div>
               <div className="sm:col-span-2">
-                <label className="block text-[0.75rem] text-[var(--muted)] mb-1">End</label>
+                <label className="block section-lbl mb-1">End</label>
                 <SmartTimeInput
                   className="sn-input tabular-nums"
                   value={editEnd}
@@ -803,7 +805,7 @@ export function TimetableScreen({
               </div>
               <div className="sm:col-span-6 flex flex-wrap items-start gap-3">
                 <div className="w-40">
-                  <label htmlFor={editWhenId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                  <label htmlFor={editWhenId} className="block section-lbl mb-1">
                     When
                   </label>
                   <select
@@ -820,7 +822,7 @@ export function TimetableScreen({
                   <div className="w-40">
                     <label
                       htmlFor={editWeekdayId}
-                      className="block text-[0.75rem] text-[var(--muted)] mb-1"
+                      className="block section-lbl mb-1"
                     >
                       Weekday
                     </label>
@@ -850,7 +852,7 @@ export function TimetableScreen({
                 )}
               </div>
               <div className="sm:col-span-2">
-                <label className="block text-[0.75rem] text-[var(--muted)] mb-1">Roadmap (optional)</label>
+                <label className="block section-lbl mb-1">Roadmap (optional)</label>
                 <select
                   className="sn-input"
                   value={editRoadmapId}
@@ -887,7 +889,7 @@ export function TimetableScreen({
               className="grid grid-cols-1 gap-3 border-t border-[var(--border)] pt-4 sm:grid-cols-4 items-end"
             >
               <div className="sm:col-span-2">
-                <label className="block text-[0.75rem] text-[var(--muted)] mb-1">Title</label>
+                <label className="block section-lbl mb-1">Title</label>
                 <input
                   autoComplete="off"
                   type="text"
@@ -898,18 +900,16 @@ export function TimetableScreen({
                 />
               </div>
               <div>
-                <label className="block text-[0.75rem] text-[var(--muted)] mb-1">Date</label>
-                <input
-                  type="date"
-                  className="sn-input tabular-nums"
+                <label className="block section-lbl mb-1">Date</label>
+                <DateField
                   value={editTaskDate}
-                  onChange={(e) => setEditTaskDate(e.target.value)}
-                  required
+                  onChange={setEditTaskDate}
+                  aria-label="Edit task date"
                 />
               </div>
               <div className="flex items-end gap-2">
                 <div className="flex-1">
-                  <label className="block text-[0.75rem] text-[var(--muted)] mb-1">Time</label>
+                  <label className="block section-lbl mb-1">Time</label>
                   <SmartTimeInput
                     className="sn-input tabular-nums"
                     value={editTaskTime}
@@ -964,11 +964,6 @@ export function TimetableScreen({
                 One-off Task
               </button>
             </div>
-            <p className="mt-1.5 text-xs text-[var(--muted)]">
-              {addKind === "routine"
-                ? "Repeating or timed schedule block. For multi-topic study syllabi, use Roadmaps."
-                : "Single dated checklist item shown in Today's Tasks."}
-            </p>
           </div>
 
           {addKind === "routine" ? (
@@ -1103,16 +1098,10 @@ function AddRoutinePanel({
 
   return (
     <form
+      aria-label="Add routine or class"
       onSubmit={(e) => void handleSubmit(e)}
       className="sn-card p-5 flex flex-col gap-5"
     >
-      <div>
-        <h2 className="sn-section-label">Add routine or class</h2>
-        <p className="text-[0.8125rem] text-[var(--muted)] mt-1">
-          Weekly blocks, single dates, or dates that repeat every few weeks or months.
-        </p>
-      </div>
-
       {formError && (
         <div role="alert" className="sn-banner-error text-[0.8125rem]">
           {formError}
@@ -1123,7 +1112,7 @@ function AddRoutinePanel({
         <div className="flex flex-col gap-4 min-w-0">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label htmlFor={kindId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+              <label htmlFor={kindId} className="block section-lbl mb-1">
                 Kind
               </label>
               <select
@@ -1134,7 +1123,7 @@ function AddRoutinePanel({
               >
                 <KindOptions />
               </select>
-              <p className="mt-1 text-[0.75rem] text-[var(--muted)]">
+              <p className="mt-1 text-[0.8125rem] text-[var(--text-secondary)]">
                 {kind === "class" || kind === "event"
                   ? "Timed block shown in Today's Schedule."
                   : "Checkable item shown in Today's Tasks."}
@@ -1142,7 +1131,7 @@ function AddRoutinePanel({
             </div>
 
             <div className="sm:col-span-2">
-              <label htmlFor={titleId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+              <label htmlFor={titleId} className="block section-lbl mb-1">
                 Title
               </label>
               <input
@@ -1163,7 +1152,7 @@ function AddRoutinePanel({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label htmlFor={startId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+              <label htmlFor={startId} className="block section-lbl mb-1">
                 Start
               </label>
               <SmartTimeInput
@@ -1177,7 +1166,7 @@ function AddRoutinePanel({
             </div>
 
             <div>
-              <label htmlFor={endId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+              <label htmlFor={endId} className="block section-lbl mb-1">
                 End
               </label>
               <SmartTimeInput
@@ -1193,7 +1182,7 @@ function AddRoutinePanel({
             <div>
               <label
                 htmlFor={roadmapSelectId}
-                className="block text-[0.75rem] text-[var(--muted)] mb-1"
+                className="block section-lbl mb-1"
               >
                 Roadmap (optional)
               </label>
@@ -1266,7 +1255,7 @@ function AddRoutinePanel({
 
           {!roadmapId && (
             <div>
-              <span className="block text-[0.75rem] text-[var(--muted)] mb-1.5">Accent color</span>
+              <span className="block section-lbl mb-1.5">Accent color</span>
               <ColorSwatches value={color} onChange={setColor} />
             </div>
           )}
@@ -1336,16 +1325,10 @@ function AddQuickTaskPanel({
 
   return (
     <form
+      aria-label="One-off task"
       onSubmit={(e) => void handleSubmit(e)}
       className="sn-card p-5 flex flex-col gap-5"
     >
-      <div>
-        <h2 className="sn-section-label">One-off task</h2>
-        <p className="text-[0.8125rem] text-[var(--muted)] mt-1">
-          Pin a single dated reminder or deadline onto any day column and your Today plan.
-        </p>
-      </div>
-
       {formError && (
         <div role="alert" className="sn-banner-error text-[0.8125rem]">
           {formError}
@@ -1355,7 +1338,7 @@ function AddQuickTaskPanel({
       <div className="sn-split-2col">
         <div className="flex flex-col gap-4 min-w-0">
           <div>
-            <label htmlFor={titleId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+            <label htmlFor={titleId} className="block section-lbl mb-1">
               Task
             </label>
             <input
@@ -1375,21 +1358,18 @@ function AddQuickTaskPanel({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label htmlFor={dateId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+              <label htmlFor={dateId} className="block section-lbl mb-1">
                 Date
               </label>
-              <input
+              <DateField
                 id={dateId}
-                type="date"
-                required
-                className="sn-input tabular-nums"
                 value={date}
-                onChange={(e) => setDate(e.target.value)}
+                onChange={setDate}
               />
             </div>
 
             <div>
-              <label htmlFor={timeId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+              <label htmlFor={timeId} className="block section-lbl mb-1">
                 Time (optional)
               </label>
               <SmartTimeInput
@@ -1405,7 +1385,7 @@ function AddQuickTaskPanel({
         </div>
 
         <div className="sn-split-pane-right flex flex-col justify-between gap-4">
-          <div className="text-[0.8125rem] text-[var(--muted)] space-y-2">
+          <div className="text-[0.8125rem] text-[var(--text-secondary)] space-y-2">
             <p>
               Tasks created for today automatically appear in the <strong>Tasks</strong> section
               of your Today&apos;s Plan rail.
@@ -1460,7 +1440,6 @@ function CalendarSourcesPanel({
   const urlNameId = useId();
   const urlInputId = useId();
   const fileNameId = useId();
-  const filePickerId = useId();
 
   async function handleUrlSubscribe(e: FormEvent) {
     e.preventDefault();
@@ -1568,18 +1547,17 @@ function CalendarSourcesPanel({
 
   return (
     <section className="pt-1">
-      <div className="mb-5">
-        <h2 className="sn-section-label">Calendar sources (.ics)</h2>
-        <p className="text-[0.8125rem] text-[var(--muted)] mt-1">
-          Feeds are cached locally in SQLite so recurring events stay visible offline.
-        </p>
-      </div>
-
       <div className="sn-split-2col-wide">
         {/* LEFT: ACTIVE FEEDS LIST */}
         <div className="min-w-0">
+          <div className="mb-4">
+            <h2 className="sn-section-label">Calendar sources (.ics)</h2>
+            <p className="text-[0.8125rem] text-[var(--text-secondary)] mt-1">
+              Feeds are cached locally in SQLite so recurring events stay visible offline.
+            </p>
+          </div>
           {sources.length === 0 ? (
-            <div className="sn-empty-block text-[0.8125rem] text-[var(--muted)]">
+            <div className="sn-empty-block text-[0.8125rem] text-[var(--text-secondary)]">
               No external calendars imported yet. Add a URL subscription or upload a `.ics` file on the right.
             </div>
           ) : (
@@ -1684,7 +1662,7 @@ function CalendarSourcesPanel({
                         }}
                       >
                         <div>
-                          <label className="block text-[0.75rem] text-[var(--muted)] mb-1">Name</label>
+                          <label className="block section-lbl mb-1">Name</label>
                           <input
                             autoComplete="off"
                             type="text"
@@ -1696,7 +1674,7 @@ function CalendarSourcesPanel({
                         </div>
                         {src.sourceKind === "url" && (
                           <div>
-                            <label className="block text-[0.75rem] text-[var(--muted)] mb-1">URL</label>
+                            <label className="block section-lbl mb-1">URL</label>
                             <input
                               autoComplete="off"
                               type="url"
@@ -1764,7 +1742,7 @@ function CalendarSourcesPanel({
               >
                 <div className="grid grid-cols-1 gap-3">
                   <div>
-                    <label htmlFor={urlNameId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                    <label htmlFor={urlNameId} className="block section-lbl mb-1">
                       Feed name
                     </label>
                     <input
@@ -1780,7 +1758,7 @@ function CalendarSourcesPanel({
                   </div>
 
                   <div>
-                    <label htmlFor={urlInputId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                    <label htmlFor={urlInputId} className="block section-lbl mb-1">
                       iCalendar URL
                     </label>
                     <input
@@ -1813,7 +1791,7 @@ function CalendarSourcesPanel({
                   <div>
                     <label
                       htmlFor={fileNameId}
-                      className="block text-[0.75rem] text-[var(--muted)] mb-1"
+                      className="block section-lbl mb-1"
                     >
                       Label (optional)
                     </label>
@@ -1829,21 +1807,14 @@ function CalendarSourcesPanel({
                   </div>
 
                   <div>
-                    <label
-                      htmlFor={filePickerId}
-                      className="block text-[0.75rem] text-[var(--muted)] mb-1"
-                    >
-                      Choose .ics file
-                    </label>
-                    <input
-                      ref={fileInputRef}
-                      id={filePickerId}
-                      type="file"
+                    <FileButton
+                      inputRef={fileInputRef}
                       accept=".ics,text/calendar"
-                      className="sn-input py-2 text-[0.8125rem]"
                       disabled={importingFile}
                       onChange={(e) => void handleFileChange(e)}
-                    />
+                    >
+                      {importingFile ? "Importing…" : "Choose .ics file…"}
+                    </FileButton>
                   </div>
                 </div>
 

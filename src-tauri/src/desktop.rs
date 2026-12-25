@@ -1164,15 +1164,15 @@ pub fn starter_theme_template_json() -> String {
     let mut colors = std::collections::BTreeMap::new();
     colors.insert("--topbar-bg".to_string(), "#060607".to_string());
     colors.insert("--canvas-bg".to_string(), "#161615".to_string());
-    colors.insert("--sidebar-bg".to_string(), "#1F1F1D".to_string());
-    colors.insert("--sidebar-active".to_string(), "#2A2A27".to_string());
-    colors.insert("--surface".to_string(), "#1C1C1A".to_string());
-    colors.insert("--surface-hover".to_string(), "#252522".to_string());
-    colors.insert("--border-subtle".to_string(), "#282825".to_string());
-    colors.insert("--border-strong".to_string(), "#383834".to_string());
+    colors.insert("--sidebar-bg".to_string(), "#1C1C1B".to_string());
+    colors.insert("--sidebar-active".to_string(), "#30302C".to_string());
+    colors.insert("--surface".to_string(), "#232321".to_string());
+    colors.insert("--surface-hover".to_string(), "#2B2B28".to_string());
+    colors.insert("--border-subtle".to_string(), "#33332F".to_string());
+    colors.insert("--border-strong".to_string(), "#474741".to_string());
     colors.insert("--text-primary".to_string(), "#ECEAE4".to_string());
-    colors.insert("--text-secondary".to_string(), "#B5B2A8".to_string());
-    colors.insert("--text-muted".to_string(), "#85827A".to_string());
+    colors.insert("--text-secondary".to_string(), "#BBB8AE".to_string());
+    colors.insert("--text-muted".to_string(), "#9E9B91".to_string());
     colors.insert("--accent".to_string(), "#DF7443".to_string());
 
     let mut swatches = std::collections::BTreeMap::new();

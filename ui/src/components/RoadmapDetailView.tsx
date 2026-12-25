@@ -279,7 +279,7 @@ export function RoadmapDetailView({
   };
 
   if (loading && !detail) {
-    return <p className="text-sm text-[var(--muted)]">Loading roadmap…</p>;
+    return <p className="text-sm text-[var(--text-secondary)]">Loading roadmap…</p>;
   }
 
   if (!detail) {
@@ -288,7 +288,7 @@ export function RoadmapDetailView({
         <button type="button" className="sn-btn-quiet mb-4 px-0" onClick={onBack}>
           ← All roadmaps
         </button>
-        <p className="text-sm text-[var(--muted)]">Roadmap not found.</p>
+        <p className="text-sm text-[var(--text-secondary)]">Roadmap not found.</p>
       </div>
     );
   }
@@ -438,7 +438,7 @@ export function RoadmapDetailView({
       onSubmit={(e) => void handleSaveMilestone(e)}
       className="mb-6 space-y-3 border border-[var(--border)] p-4"
     >
-      <h3 id={msFormId} className="section-lbl">
+      <h3 id={msFormId} className="sn-section-label">
         {msForm.id === null ? "New milestone" : "Edit milestone"}
       </h3>
       <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_140px]">
@@ -693,13 +693,13 @@ export function RoadmapDetailView({
             {roadmap.status !== "active" && <span className="section-lbl capitalize">{roadmap.status}</span>}
             {roadmap.archivedAt && <span className="section-lbl">Archived</span>}
           </div>
-          <p className="mt-1.5 text-[0.8125rem] text-[var(--muted)] tabular">
+          <p className="mt-1.5 text-[0.8125rem] text-[var(--text-secondary)] tabular">
             {roadmap.completedTopics}/{roadmap.totalTopics} topics ·{" "}
             {roadmap.completedMilestones}/{roadmap.totalMilestones} milestones ·{" "}
             {formatDuration(roadmap.totalMinutes)} studied · {roadmap.targetDays}d target
           </p>
           {roadmap.description && (
-            <p className="mt-1.5 max-w-2xl text-sm text-[var(--muted)]">
+            <p className="mt-1.5 max-w-2xl text-sm text-[var(--text-secondary)]">
               {roadmap.description}
             </p>
           )}
@@ -783,7 +783,7 @@ export function RoadmapDetailView({
                 value={targetDaysDraft}
                 onChange={(e) => setTargetDaysDraft(Number(e.target.value))}
               />
-              <p className="mt-1 text-[0.75rem] text-[var(--muted)]">
+              <p className="mt-1 text-[0.8125rem] text-[var(--text-secondary)]">
                 Auto-recalculates from milestone durations when milestones change.
               </p>
             </div>
@@ -844,7 +844,7 @@ export function RoadmapDetailView({
       {detailTab === "study-sheet" && (
         <div className="space-y-8 pb-8">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
-            <p className="text-xs text-[var(--muted)] tabular-nums">
+            <p className="text-[0.8125rem] text-[var(--text-secondary)] tabular-nums">
               {milestones.length} milestones · {topicsWithNotesCount} topic note
               {topicsWithNotesCount === 1 ? "" : "s"} · {topicResourcesCount} topic link
               {topicResourcesCount === 1 ? "" : "s"}
@@ -887,7 +887,7 @@ export function RoadmapDetailView({
           )}
 
           {milestones.length === 0 ? (
-            <p className="text-sm text-[var(--muted)]">
+            <p className="text-sm text-[var(--text-secondary)]">
               No milestones or topic notes yet. Switch to List to add milestones and open topic drawers.
             </p>
           ) : (
@@ -900,7 +900,7 @@ export function RoadmapDetailView({
                   <span className="text-[0.75rem] text-[var(--muted)]">
                     Milestone {msIdx + 1}
                   </span>
-                  <h2 className="text-base font-semibold tracking-tight text-[var(--text-primary)]">
+                  <h2 className="text-sm font-semibold tracking-tight text-[var(--text-primary)]">
                     {ms.title}
                   </h2>
                   {ms.objective && (
@@ -915,7 +915,7 @@ export function RoadmapDetailView({
                       className="border-l-2 border-[var(--border-strong)] pl-4"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <h3 className="text-[0.9375rem] font-medium text-[var(--text-primary)]">
+                        <h3 className="text-sm font-medium text-[var(--text-primary)]">
                           <span className="mr-2 text-xs text-[var(--muted)]">
                             {topic.done ? "✓" : "○"}
                           </span>
@@ -941,7 +941,7 @@ export function RoadmapDetailView({
                           <MarkdownMath content={topic.notesMarkdown} />
                         </div>
                       ) : (
-                        <p className="mt-1 text-xs text-[var(--muted)]">No notes recorded.</p>
+                        <p className="mt-1 text-[0.8125rem] text-[var(--text-secondary)]">No notes recorded.</p>
                       )}
 
                       {topic.resources.length > 0 && (
@@ -973,7 +973,7 @@ export function RoadmapDetailView({
       {detailTab === "list" && (
       <div className="mb-6 border-b border-[var(--border)] pb-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="section-lbl">Milestones &amp; Topics</h2>
+          <h2 className="sn-section-label">Milestones &amp; Topics</h2>
           <button
             type="button"
             className="sn-btn"
@@ -986,7 +986,7 @@ export function RoadmapDetailView({
         {addingMilestone && milestoneForm}
 
         {milestones.length === 0 ? (
-          <p className="py-3 text-sm text-[var(--muted)]">
+          <p className="py-3 text-sm text-[var(--text-secondary)]">
             No milestones yet. Add a milestone to track topics.
           </p>
         ) : (
@@ -1004,14 +1004,14 @@ export function RoadmapDetailView({
                     <div>
                       <div className="flex flex-wrap items-baseline gap-2.5">
                         <span className="section-lbl tabular">Milestone {msIdx + 1}</span>
-                        <h3 className="text-base font-semibold">{ms.title}</h3>
+                        <h3 className="text-sm font-semibold">{ms.title}</h3>
                         <span className="text-xs text-[var(--muted)] tabular">
                           {ms.status} · {doneCount}/{ms.topics.length} topics · {ms.durationDays}d
                           {ms.loggedMinutes > 0 ? ` · ${formatDuration(ms.loggedMinutes)} logged` : ""}
                         </span>
                       </div>
                       {ms.objective && (
-                        <p className="mt-0.5 text-xs text-[var(--muted)]">{ms.objective}</p>
+                        <p className="mt-0.5 text-[0.8125rem] text-[var(--text-secondary)]">{ms.objective}</p>
                       )}
                     </div>
 
@@ -1056,7 +1056,7 @@ export function RoadmapDetailView({
                   )}
 
                   {ms.topics.length === 0 ? (
-                    <p className="py-2 text-xs text-[var(--muted)]">No topics in this milestone.</p>
+                    <p className="py-2 text-[0.8125rem] text-[var(--text-secondary)]">No topics in this milestone.</p>
                   ) : (
                     <ul>
                       {ms.topics.map((topic, tIdx) => (
@@ -1356,7 +1356,7 @@ export function RoadmapDetailView({
       <div className="border-b border-[var(--border)] pb-6">
         <div className="mb-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-3">
-            <label htmlFor={scratchpadId} className="section-lbl">
+            <label htmlFor={scratchpadId} className="sn-section-label">
               Roadmap Scratchpad
             </label>
             <div role="tablist" aria-label="Scratchpad mode" className="sn-mode-bar border-b-0">
@@ -1402,7 +1402,7 @@ export function RoadmapDetailView({
             {scratchpad.trim() ? (
               <MarkdownMath content={scratchpad} />
             ) : (
-              <p className="text-sm text-[var(--muted)]">
+              <p className="text-sm text-[var(--text-secondary)]">
                 Nothing in the roadmap scratchpad yet.
               </p>
             )}
@@ -1412,9 +1412,9 @@ export function RoadmapDetailView({
 
       {/* ROADMAP RESOURCES */}
       <div>
-        <h2 className="section-lbl mb-3">Roadmap Resources</h2>
+        <h2 className="sn-section-label mb-3">Roadmap Resources</h2>
         {resources.length === 0 ? (
-          <p className="py-2 text-sm text-[var(--muted)]">No roadmap resources added yet.</p>
+          <p className="py-2 text-sm text-[var(--text-secondary)]">No roadmap resources added yet.</p>
         ) : (
           <ul>
             {resources.map((r) => (
@@ -1550,7 +1550,7 @@ export function RoadmapDetailView({
           onSubmit={(e) => void handleAddResource(e)}
           className="mt-4 space-y-3 border-t border-[var(--border)] pt-4"
         >
-          <h3 id={resFormId} className="section-lbl">
+          <h3 id={resFormId} className="sn-section-label">
             Add resource link
           </h3>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-[1.2fr_2fr_150px_auto]">

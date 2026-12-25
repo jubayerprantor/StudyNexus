@@ -278,7 +278,7 @@ export function RoadmapsScreen({
             className="space-y-5 pb-6"
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 id={createFormId} className="section-lbl">
+              <h2 id={createFormId} className="sn-section-label">
                 New roadmap
               </h2>
               <div className="inline-flex items-center gap-1.5">
@@ -337,7 +337,7 @@ export function RoadmapsScreen({
                   </div>
 
                   {createMode === "markdown" ? (
-                    <p className="text-[0.75rem] text-[var(--muted)] -mt-2">
+                    <p className="text-[0.8125rem] text-[var(--text-secondary)] -mt-2">
                       Target days auto-calculate from the table&apos;s <code>Duration</code> column.
                     </p>
                   ) : (
@@ -394,13 +394,13 @@ export function RoadmapsScreen({
                           Copy Prompt
                         </button>
                       </div>
-                      <p className="mb-2.5 text-xs leading-relaxed text-[var(--muted)]">
+                      <p className="mb-2.5 text-[0.8125rem] leading-relaxed text-[var(--text-secondary)]">
                         Columns: Day · Milestone · Objective · Topics ([ ] / [x]) · Duration
                       </p>
                       <textarea
                         autoComplete="off"
                         id={mdId}
-                        className="sn-textarea text-[13px] leading-6 p-3.5"
+                        className="sn-textarea text-[0.875rem] leading-6 p-3.5"
                         placeholder={
                           "| Day | Milestone   | Objective   | Topics                       | Duration |\n" +
                           "| --- | ----------- | ----------- | ---------------------------- | -------- |\n" +
@@ -477,7 +477,7 @@ export function RoadmapsScreen({
                         </table>
                       </div>
                     ) : (
-                      <p className="text-xs text-[var(--muted)] border border-dashed border-[var(--border)] rounded-[var(--radius-md)] p-4">
+                      <p className="text-[0.8125rem] text-[var(--text-secondary)] border border-dashed border-[var(--border)] rounded-[var(--radius-md)] p-4">
                         Paste a Markdown roadmap table or click &ldquo;Copy Prompt&rdquo; to generate one, then click Preview to inspect milestones here.
                       </p>
                     )}
@@ -521,13 +521,13 @@ export function RoadmapsScreen({
       ) : (
         <div className="sn-screen-scroll-pane">
           {loading ? (
-            <p className="text-sm text-[var(--muted)]">Loading roadmaps…</p>
+            <p className="text-sm text-[var(--text-secondary)]">Loading roadmaps…</p>
           ) : roadmaps.length === 0 ? (
             <div className="sn-empty-block">
-              <h2 className="mb-1.5 text-base font-semibold">
+              <h2 className="mb-1.5 text-sm font-semibold">
                 {tab === "archived" ? "No archived roadmaps." : "No active roadmaps yet."}
               </h2>
-              <p className="text-sm text-[var(--muted)]">
+              <p className="text-sm text-[var(--text-secondary)]">
                 {tab === "archived"
                   ? "Archived roadmaps preserve their completed topics and milestones in all-time stats."
                   : "Switch to Create to organize milestones, topics, scratchpad notes, and resources."}

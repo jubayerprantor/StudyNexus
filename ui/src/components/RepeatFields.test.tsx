@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -56,15 +56,16 @@ it("opens a saved custom repeat in its own unit", () => {
   render(<Harness initial={{ unit: "day", every: 28, until: "2031-06-30" }} />);
   expect(screen.getByLabelText("Every")).toHaveValue(4);
   expect(screen.getByLabelText("Repeat unit")).toHaveValue("weeks");
-  expect(screen.getByLabelText(/Ends/)).toHaveValue("2031-06-30");
+  expect(screen.getByLabelText(/Ends/)).toHaveAccessibleDescription("30 Jun 2031");
 });
 
 it("asks for no preview while the end is before the start", async () => {
-  render(<Harness initial={{ unit: "month", every: 1, until: null }} />);
+  render(<Harness initial={{ unit: "month", every: 1, until: "2030-12-30" }} />);
+  expect(previewRepeatDates).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByLabelText(/Ends/));
+  await userEvent.click(screen.getByRole("button", { name: "5 Jan 2031" }));
+  expect(saved?.until).toBe("2031-01-05");
   await waitFor(() => expect(previewRepeatDates).toHaveBeenCalledTimes(1));
-  fireEvent.change(screen.getByLabelText(/Ends/), { target: { value: "2030-01-01" } });
-  expect(saved?.until).toBe("2030-01-01");
-  expect(previewRepeatDates).toHaveBeenCalledTimes(1);
 });
 
 it.each([

@@ -338,7 +338,7 @@ export function FocusSanctuary({
           </div>
         )}
 
-        <p className="mt-6 text-[0.75rem] text-[var(--muted)] tabular">
+        <p className="mt-6 text-[0.8125rem] text-[var(--text-secondary)] tabular">
           {settings?.strictFocus
             ? `Strict focus active · Leaving this window logs an interruption (${timer?.interruptions ?? 0} recorded)`
             : "Press Esc to exit fullscreen without stopping the timer."}

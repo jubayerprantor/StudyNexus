@@ -222,7 +222,7 @@ export function AnalyticsScreen({
             Study pace &amp; consistency
           </h1>
         </header>
-        <div className="sn-empty-block text-[0.875rem] text-[var(--muted)]">
+        <div className="sn-empty-block text-[0.875rem] text-[var(--text-secondary)]">
           Loading analytics…
         </div>
       </section>
@@ -300,8 +300,8 @@ export function AnalyticsScreen({
 
       {isEmpty || !stats ? (
         <div className="sn-empty-block">
-          <h2 className="text-[1rem] font-semibold">No study history yet.</h2>
-          <p className="mt-1 text-[0.875rem] text-[var(--muted)]">
+          <h2 className="text-sm font-semibold">No study history yet.</h2>
+          <p className="mt-1 text-[0.875rem] text-[var(--text-secondary)]">
             Complete your first focus session (60 seconds or longer) to populate rhythm,
             patterns, and roadmap velocity.
           </p>
@@ -315,7 +315,7 @@ export function AnalyticsScreen({
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
                   <div>
                     <h2 className="sn-section-label">Focus rhythm</h2>
-                    <p className="text-[0.75rem] text-[var(--muted)] mt-0.5">
+                    <p className="text-[0.8125rem] text-[var(--text-secondary)] mt-0.5">
                       {derived.weeks}-week activity scaled to{" "}
                       {formatDuration(stats.dailyGoalMinutes)} daily goal
                     </p>
@@ -390,19 +390,19 @@ export function AnalyticsScreen({
 
                 <div className="mt-4 pt-3 border-t border-[var(--border)] grid grid-cols-3 gap-4">
                   <div>
-                    <div className="sn-section-label">Active days (30d)</div>
+                    <div className="section-lbl">Active days (30d)</div>
                     <div className="mt-1 text-base font-semibold tabular-nums">
                       {data.activeDaysLast30} / 30
                     </div>
                   </div>
                   <div>
-                    <div className="sn-section-label">Best month</div>
+                    <div className="section-lbl">Best month</div>
                     <div className="mt-1 text-base font-semibold tabular-nums">
                       {derived.bestMonthLabel} ({formatHours(derived.bestMonthMins)})
                     </div>
                   </div>
                   <div>
-                    <div className="sn-section-label">Momentum</div>
+                    <div className="section-lbl">Momentum</div>
                     <div className="mt-1 text-base font-semibold tabular-nums">
                       {data.consistencyPercent}% consistency
                     </div>
@@ -417,7 +417,7 @@ export function AnalyticsScreen({
                   <div className="space-y-3">
                     <div>
                       <div className="flex justify-between text-xs mb-1">
-                        <span className="text-[var(--muted)]">Daily</span>
+                        <span className="text-[var(--text-secondary)]">Daily</span>
                         <span className="tabular-nums">
                           {formatDuration(stats.todayMinutes)} /{" "}
                           {formatDuration(stats.dailyGoalMinutes)} ({dailyGoalPct}%)
@@ -429,7 +429,7 @@ export function AnalyticsScreen({
                     </div>
                     <div>
                       <div className="flex justify-between text-xs mb-1">
-                        <span className="text-[var(--muted)]">Yearly</span>
+                        <span className="text-[var(--text-secondary)]">Yearly</span>
                         <span className="tabular-nums">
                           {formatHours(stats.yearMinutes)} / {stats.yearlyGoalHours}h (
                           {yearlyGoalPct}%)
@@ -445,7 +445,7 @@ export function AnalyticsScreen({
                 <div className="sn-card p-4 flex flex-col justify-between gap-3">
                   <div className="sn-section-label">Comparative analysis</div>
                   <div>
-                    <div className="text-2xl font-semibold tabular-nums">
+                    <div className="text-xl font-semibold tabular-nums">
                       {formatHours(derived.thisMonthMins)}
                     </div>
                     <div className="text-xs text-[var(--muted)] mt-1 tabular-nums">
@@ -462,7 +462,7 @@ export function AnalyticsScreen({
                 </div>
 
                 <div className="sn-card p-4 flex flex-col justify-between gap-3">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="sn-section-label">All-time completion</span>
                     <div className="inline-flex border border-[var(--border)] rounded-[var(--radius-sm)] overflow-hidden">
                       {(["roadmaps", "milestones", "topics"] as const).map((k, idx) => (
@@ -485,7 +485,7 @@ export function AnalyticsScreen({
                   </div>
 
                   <div>
-                    <div className="text-2xl font-semibold tabular-nums">
+                    <div className="text-xl font-semibold tabular-nums">
                       {completionKind === "roadmaps"
                         ? `${completedRoadmapsCount} / ${activeRoadmaps.length}`
                         : completionKind === "milestones"
@@ -582,19 +582,19 @@ export function AnalyticsScreen({
                 <div className="sn-section-label">Session quality</div>
                 <div className="grid grid-cols-3 gap-3 pb-3 border-b border-[var(--border)]">
                   <div>
-                    <div className="text-[0.75rem] text-[var(--muted)]">Avg</div>
+                    <div className="section-lbl">Avg</div>
                     <div className="text-base font-semibold tabular-nums">
                       {formatDuration(derived.avgSessionMins)}
                     </div>
                   </div>
                   <div>
-                    <div className="text-[0.75rem] text-[var(--muted)]">Longest</div>
+                    <div className="section-lbl">Longest</div>
                     <div className="text-base font-semibold tabular-nums">
                       {formatDuration(derived.longestSessionMins)}
                     </div>
                   </div>
                   <div>
-                    <div className="text-[0.75rem] text-[var(--muted)]">Total</div>
+                    <div className="section-lbl">Total</div>
                     <div className="text-base font-semibold tabular-nums">
                       {derived.totalSessions}
                     </div>
@@ -616,7 +616,7 @@ export function AnalyticsScreen({
                         : 0;
                     return (
                       <div key={b.label} className="grid grid-cols-[56px_1fr_40px] items-center gap-2 text-xs">
-                        <span className="text-[var(--muted)]">{b.label}</span>
+                        <span className="text-[var(--text-secondary)]">{b.label}</span>
                         <div className="sn-meter">
                           <div className="sn-meter-fill" style={{ width: `${pct}%` }} />
                         </div>
@@ -632,13 +632,13 @@ export function AnalyticsScreen({
                 <div className="sn-section-label">Routine adherence &amp; workload</div>
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <div className="text-[0.75rem] text-[var(--muted)]">Planned weekly</div>
+                    <div className="section-lbl">Planned weekly</div>
                     <div className="text-xl font-semibold tabular-nums mt-0.5">
                       {formatHours(plannedWeekMins)}
                     </div>
                   </div>
                   <div>
-                    <div className="text-[0.75rem] text-[var(--muted)]">Actual this week</div>
+                    <div className="section-lbl">Actual this week</div>
                     <div className="text-xl font-semibold tabular-nums mt-0.5">
                       {formatHours(actualWeekMins)}
                     </div>
@@ -646,7 +646,7 @@ export function AnalyticsScreen({
                 </div>
                 <div>
                   <div className="flex justify-between text-xs mb-1">
-                    <span className="text-[var(--muted)]">Workload adherence</span>
+                    <span className="text-[var(--text-secondary)]">Workload adherence</span>
                     <span className="tabular-nums">{adherencePct}%</span>
                   </div>
                   <div className="sn-meter">
@@ -664,7 +664,7 @@ export function AnalyticsScreen({
               <div className="space-y-3">
                 <div className="sn-card overflow-hidden">
                   {roadmapRows.length === 0 ? (
-                    <p className="p-4 text-[0.875rem] text-[var(--muted)]">
+                    <p className="p-4 text-[0.875rem] text-[var(--text-secondary)]">
                       No active roadmaps yet.
                     </p>
                   ) : (

@@ -10,3 +10,8 @@ afterEach(() => {
 
 // jsdom has no layout, so it lacks this method. The command palette calls it.
 Element.prototype.scrollIntoView = () => {};
+
+// jsdom hides popovers but cannot show them. The calendar calls this method.
+HTMLElement.prototype.showPopover = function () {
+  this.style.display = "block";
+};

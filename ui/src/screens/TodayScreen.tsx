@@ -364,10 +364,10 @@ export function TodayScreen({
     <section className="sn-today-shell" aria-labelledby={headingId}>
       {overview?.isEmpty && (
         <div className="sn-empty-block mb-8">
-          <h2 className="mb-1.5 text-base font-semibold">
+          <h2 className="mb-1.5 text-sm font-semibold">
             Ready for your first study session.
           </h2>
-          <p className="mb-4 max-w-xl text-sm text-[var(--muted)]">
+          <p className="mb-4 max-w-xl text-sm text-[var(--text-secondary)]">
             Start a personal timer below, or create a roadmap to track milestones,
             topics, and weekly study time.
           </p>
@@ -492,7 +492,7 @@ export function TodayScreen({
             {showStreakProgress && stats && (
               <span
                 className="text-[0.75rem] tabular-nums"
-                style={{ color: stats.todayQualified ? "var(--swatch-5)" : "var(--text-muted)" }}
+                style={{ color: stats.todayQualified ? "var(--success)" : "var(--text-muted)" }}
               >
                 {stats.todayQualified
                   ? "Streak safe"
@@ -777,9 +777,9 @@ export function TodayScreen({
                             style={{ backgroundColor: entry.color }}
                             aria-hidden="true"
                           />
-                          <div className={`min-w-0 flex-1 ${isPast ? "opacity-55" : ""}`}>
+                          <div className="min-w-0 flex-1">
                             <div
-                              className={`text-[13px] font-medium leading-snug ${
+                              className={`text-[0.875rem] font-medium leading-snug ${
                                 isPast ? "line-through text-[var(--muted)]" : "text-[var(--ink)]"
                               }`}
                             >
@@ -803,9 +803,9 @@ export function TodayScreen({
                           style={entry.color ? { backgroundColor: entry.color } : undefined}
                           aria-hidden="true"
                         />
-                        <div className={`min-w-0 flex-1 ${isPast ? "opacity-55" : ""}`}>
+                        <div className="min-w-0 flex-1">
                           <div
-                            className={`text-[13px] font-medium leading-snug ${
+                            className={`text-[0.875rem] font-medium leading-snug ${
                               entry.done || isPast
                                 ? "line-through text-[var(--muted)]"
                                 : "text-[var(--ink)]"
@@ -855,7 +855,7 @@ export function TodayScreen({
                           />
                           <div className="min-w-0 flex-1">
                             <div
-                              className={`text-[13px] font-medium leading-snug ${
+                              className={`text-[0.875rem] font-medium leading-snug ${
                                 entry.done ? "line-through text-[var(--muted)]" : "text-[var(--ink)]"
                               }`}
                             >
@@ -930,7 +930,7 @@ export function TodayScreen({
                             onToggle={(done) => onToggleOneOff(entry.id, done, entry.title)}
                           />
                             <div className="min-w-0 flex-1">
-                              <div className="text-[13px] text-[var(--ink)] leading-snug">
+                              <div className="text-[0.875rem] text-[var(--ink)] leading-snug">
                                 {entry.title}
                               </div>
                               {(entry.time || entry.date < todayDate) && (
@@ -1015,14 +1015,14 @@ export function TodayScreen({
                     {showCompletedTasks && (
                       <ul className="mt-1">
                         {completedTasks.map((entry) => (
-                          <li key={`oneoff-done-${entry.id}`} className="sn-plan-row opacity-70">
+                          <li key={`oneoff-done-${entry.id}`} className="sn-plan-row">
                             <CheckButton
                             title={entry.title}
                             checked={entry.done}
                             onToggle={(done) => onToggleOneOff(entry.id, done, entry.title)}
                           />
                             <div className="min-w-0 flex-1">
-                              <div className="text-[12.5px] line-through text-[var(--muted)] leading-snug">
+                              <div className="text-[0.875rem] line-through text-[var(--muted)] leading-snug">
                                 {entry.title}
                               </div>
                             </div>
@@ -1061,7 +1061,7 @@ export function TodayScreen({
                           onToggle={(done) => onToggleTopic(entry.topicId, done, entry.title)}
                         />
                       <div className="min-w-0 flex-1">
-                        <div className="text-[13px] text-[var(--ink)] leading-snug">
+                        <div className="text-[0.875rem] text-[var(--ink)] leading-snug">
                           {entry.title}
                         </div>
                         <div className="mt-0.5 flex items-center gap-1.5 text-[0.75rem] text-[var(--muted)]">
@@ -1088,7 +1088,7 @@ export function TodayScreen({
               </div>
             )}
             {overview && !hasTasks && scheduleItems.length === 0 && topicGoalItems.length === 0 && (
-              <p className="text-[0.8125rem] text-[var(--muted)]">Nothing planned for today.</p>
+              <p className="text-[0.8125rem] text-[var(--text-secondary)]">Nothing planned for today.</p>
             )}
           </div>
         </section>

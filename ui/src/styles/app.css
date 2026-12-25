@@ -7,21 +7,21 @@
   /* Warm Obsidian / Matte Carbon (Dark) Tokens */
   --topbar-bg: #060607;
   --canvas-bg: #161615;
-  --sidebar-bg: #1F1F1D;
-  --sidebar-active: #2A2A27;
-  --surface: #1C1C1A;
-  --surface-hover: #252522;
+  --sidebar-bg: #1C1C1B;
+  --sidebar-active: #30302C;
+  --surface: #232321;
+  --surface-hover: #2B2B28;
   --surface-active: var(--sidebar-active);
-  --border-subtle: #282825;
-  --border: #282825;
-  --border-strong: #383834;
-  --border-dashed: #454540;
-  --chk-border: #60605A;
+  --border-subtle: #33332F;
+  --border: #33332F;
+  --border-strong: #474741;
+  --border-dashed: #55554E;
+  --chk-border: #7A7A71;
 
   --text-primary: #ECEAE4;
   --text-main: var(--text-primary);
-  --text-secondary: #B5B2A8;
-  --text-muted: #85827A;
+  --text-secondary: #BBB8AE;
+  --text-muted: #9E9B91;
 
   --accent: #DF7443;
   --accent-hover: #EA8556;
@@ -31,8 +31,9 @@
   --btn-primary-ink: #161615;
   --btn-primary-hover: #EA8556;
 
-  --danger: #D9534F;
-  --danger-soft: rgba(217, 83, 79, 0.14);
+  --danger: #E5645F;
+  --danger-soft: rgba(229, 100, 95, 0.14);
+  --success: #74AE8B;
   --amber: #E59A3E;
   --amber-soft: rgba(229, 154, 62, 0.14);
   --overlay: rgba(6, 6, 7, 0.68);
@@ -128,6 +129,7 @@
 
   --danger: #B03024;
   --danger-soft: rgba(176, 48, 36, 0.1);
+  --success: #3F6B4C;
   --amber: #9A5B13;
   --amber-soft: rgba(154, 91, 19, 0.12);
   --overlay: rgba(20, 20, 19, 0.35);
@@ -208,6 +210,10 @@
     font-family: inherit;
   }
 
+  strong, b {
+    font-weight: 600;
+  }
+
   select option {
     background-color: var(--surface);
     color: var(--text-primary);
@@ -248,12 +254,28 @@
   font-variant-numeric: tabular-nums;
 }
 
-.section-lbl,
+/*
+ * Text styles. Headings are 14px semibold in the main colour, labels and
+ * descriptions 13px in the second colour. The muted colour is only for details
+ * that nobody has to read, such as dates and counts, at 12px.
+ */
 .sn-section-label,
+.sn-settings-heading {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.section-lbl {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
 .sn-kicker {
   font-size: 0.75rem;
-  font-weight: 600;
-  color: var(--ink-muted);
+  font-weight: 500;
+  color: var(--text-muted);
 }
 
 .sn-page-title {
@@ -325,7 +347,7 @@
 }
 
 .sn-brand-name {
-  font-size: 0.84375rem;
+  font-size: 0.875rem;
   font-weight: 600;
   letter-spacing: -0.015em;
   color: var(--text-main);
@@ -859,9 +881,9 @@
 }
 
 .sn-plan-section-title {
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   font-weight: 600;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   margin-block-end: 0.5rem;
 }
 
@@ -895,7 +917,7 @@
   min-block-size: 44px;
   padding-block: 0.5rem;
   padding-inline: 0.125rem;
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   font-weight: 500;
   color: var(--text-muted);
   border: 0;
@@ -1131,7 +1153,7 @@
   gap: 1rem;
   min-block-size: 36px;
   padding-inline: 0.75rem;
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   color: var(--text-main);
   cursor: pointer;
 }
@@ -1271,7 +1293,7 @@
 .sn-btn-running {
   background-color: var(--accent);
   border-color: var(--accent);
-  color: var(--on-accent, #161615);
+  color: var(--btn-primary-ink);
 }
 
 .sn-btn-running:hover:not(:disabled) {
@@ -1299,8 +1321,8 @@
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
-  color: var(--ink-muted);
-  font-size: 0.75rem;
+  color: var(--ink-secondary);
+  font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
 }
@@ -1359,6 +1381,203 @@ select.sn-input {
   background-position: right 0.75rem center;
   background-size: 12px 12px;
   cursor: pointer;
+}
+
+/* The open list follows the theme where the web view can style it. Elsewhere the system draws it. */
+@supports (appearance: base-select) {
+  select.sn-input,
+  select.sn-input::picker(select) {
+    appearance: base-select;
+  }
+
+  select.sn-input {
+    display: block;
+    align-content: center;
+    white-space: nowrap;
+    /* Cuts a long name off before the arrow. */
+    overflow: clip;
+    overflow-clip-margin: content-box;
+  }
+
+  select.sn-input::picker-icon {
+    display: none;
+  }
+
+  select.sn-input::picker(select) {
+    max-block-size: min(18rem, 50vh);
+    position-try-order: normal; /* Opens upwards only when there is no room below. */
+    margin-block: 4px;
+    padding: 4px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    background-color: var(--canvas-bg);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.16);
+    /* The app's scrollbar rules do not reach inside this list. */
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+
+  select.sn-input option {
+    min-block-size: 36px;
+    padding-inline: 0.5rem;
+    border-radius: var(--radius-sm);
+    background-color: transparent;
+    font-size: 0.875rem;
+    outline: none;
+    cursor: pointer;
+  }
+
+  select.sn-input option:is(:hover, :focus) {
+    background-color: var(--surface-hover);
+  }
+
+  select.sn-input option:checked {
+    background-color: var(--sidebar-active);
+    font-weight: 600;
+  }
+
+  select.sn-input option:focus-visible {
+    box-shadow: inset 2px 0 0 var(--accent);
+  }
+
+  select.sn-input option::checkmark {
+    display: none;
+  }
+
+  select.sn-input optgroup {
+    padding-block-start: 0.5rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--text-muted);
+  }
+}
+
+/* Date field: a button that opens the app's own calendar. */
+.sn-date-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  text-align: start;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sn-date-field > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sn-date-field svg {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.sn-calendar {
+  position: fixed;
+  inset: auto;
+  z-index: 95;
+  margin: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--canvas-bg);
+  color: var(--text-primary);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.16);
+}
+
+.sn-calendar-head,
+.sn-calendar-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sn-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 34px);
+}
+
+.sn-calendar-weekday {
+  padding-block: 0.25rem;
+  text-align: center;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.sn-calendar :is(.sn-calendar-nav, .sn-calendar-day, .sn-calendar-link) {
+  block-size: 34px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.sn-calendar .sn-calendar-nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 34px;
+  color: var(--text-secondary);
+}
+
+.sn-calendar .sn-calendar-link {
+  padding-inline: 0.5rem;
+  color: var(--text-secondary);
+}
+
+.sn-calendar button:hover:not(:disabled) {
+  background-color: var(--surface-hover);
+}
+
+.sn-calendar button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.sn-calendar .sn-calendar-day[data-outside="true"] {
+  color: var(--text-muted);
+}
+
+.sn-calendar .sn-calendar-day[aria-current="date"] {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.sn-calendar .sn-calendar-day[aria-pressed="true"],
+.sn-calendar .sn-calendar-day[aria-pressed="true"]:hover {
+  background-color: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  font-weight: 600;
+}
+
+/* The real file input covers the button, so a dropped file works too. */
+.sn-file-btn {
+  position: relative;
+  overflow: hidden;
+}
+
+.sn-file-btn input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.sn-file-btn:hover:not(:has(input:disabled)) {
+  background-color: var(--hover-bg);
+}
+
+.sn-file-btn:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.sn-file-btn:has(input:disabled) {
+  opacity: 0.45;
 }
 
 .sn-input:user-invalid {
@@ -1617,7 +1836,7 @@ dialog.sn-cmd-dialog::backdrop {
 }
 
 .sn-tt-head-date {
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   color: var(--text-primary);
   line-height: 1.25;
@@ -1671,11 +1890,12 @@ dialog.sn-cmd-dialog::backdrop {
 }
 
 .sn-tt-entry[data-done="true"] {
-  opacity: 0.58;
+  opacity: 0.55;
 }
 
 .sn-tt-entry-title {
   color: var(--ink);
+  font-size: 0.8125rem;
   font-weight: 500;
   overflow-wrap: anywhere;
   line-height: 1.3;
@@ -1692,8 +1912,8 @@ dialog.sn-cmd-dialog::backdrop {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   background-color: var(--card-bg);
-  color: var(--ink-muted);
-  font-size: 0.75rem;
+  color: var(--ink-secondary);
+  font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
 }
@@ -1717,7 +1937,7 @@ dialog.sn-cmd-dialog::backdrop {
   grid-template-rows: repeat(7, 16px);
   gap: 0.375rem;
   align-items: center;
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   color: var(--ink-muted);
   line-height: 1;
 }
@@ -1776,9 +1996,9 @@ dialog.sn-cmd-dialog::backdrop {
 .sn-data-table th {
   text-align: start;
   padding: 0.625rem 0.75rem;
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   font-weight: 500;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   background-color: transparent;
   border-block-end: 1px solid var(--border);
 }
@@ -1895,9 +2115,6 @@ dialog.sn-cmd-dialog::backdrop {
 }
 
 .sn-settings-heading {
-  font-size: 0.75rem;
-  font-weight: 600;
-  color: var(--text-muted);
   margin-block-end: 0.5rem;
 }
 

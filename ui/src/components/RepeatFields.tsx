@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { api } from "../api";
 import type { ScheduleRepeat } from "../types";
 import { formatDay } from "../utils/repeat";
+import { DateField } from "./DateField";
 
 const PRESETS = [
   { label: "Every 2 weeks", unit: "day", every: 14 },
@@ -87,7 +88,7 @@ export function RepeatFields({
 
   const customCount = every / CUSTOM_UNITS[customUnit].size;
   const selected = repeat === null ? "never" : isCustom ? "custom" : String(presetIndex(repeat));
-  const labelClass = "block text-[0.75rem] text-[var(--muted)] mb-1";
+  const labelClass = "block section-lbl mb-1";
 
   return (
     <div className="flex flex-col gap-3">
@@ -96,13 +97,10 @@ export function RepeatFields({
           <label htmlFor={dateId} className={labelClass}>
             {repeat ? "Starts" : "Date"}
           </label>
-          <input
+          <DateField
             id={dateId}
-            type="date"
-            required
-            className="sn-input tabular-nums"
             value={date}
-            onChange={(e) => onDateChange(e.target.value)}
+            onChange={onDateChange}
           />
         </div>
         <div className="w-40">
@@ -161,19 +159,19 @@ export function RepeatFields({
             <label htmlFor={untilId} className={labelClass}>
               Ends (optional)
             </label>
-            <input
+            <DateField
               id={untilId}
-              type="date"
-              min={date}
-              className="sn-input tabular-nums"
               value={until ?? ""}
-              onChange={(e) => onRepeatChange({ ...repeat, until: e.target.value || null })}
+              min={date}
+              onChange={(date) => onRepeatChange({ ...repeat, until: date || null })}
+              allowEmpty
+              placeholder="Never"
             />
           </div>
         )}
       </div>
       {repeat && (
-        <p role="status" className="min-h-[1.25rem] text-[0.75rem] text-[var(--muted)]">
+        <p role="status" className="min-h-[1.25rem] text-[0.8125rem] text-[var(--text-secondary)]">
           {preview &&
             (preview.length > 0
               ? `Next: ${preview.map(formatDay).join(", ")}.`

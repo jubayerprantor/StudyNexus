@@ -413,7 +413,7 @@ export function CompanionWidget({
           {scheduleItems.length === 0 &&
           oneOffItems.length === 0 &&
           topicGoalItems.length === 0 ? (
-            <p className="text-[0.75rem] text-[var(--text-muted)] py-2">
+            <p className="text-[0.8125rem] text-[var(--text-secondary)] py-2">
               Nothing scheduled for today.
             </p>
           ) : (
