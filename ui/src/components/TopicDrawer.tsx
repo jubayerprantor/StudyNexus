@@ -5,6 +5,7 @@ import type { TopicRecord, TopicResource } from "../types";
 import { formatError } from "../utils/format";
 import { openExternalLink } from "../utils/runtime";
 import { MarkdownMath } from "./MarkdownMath";
+import { Segmented } from "./Segmented";
 
 interface TopicDrawerProps {
   topic: TopicRecord | null;
@@ -260,31 +261,21 @@ export function TopicDrawer({
           {/* NOTES SECTION */}
           <section aria-label="Topic notes">
             <div className="flex items-center justify-between gap-2 mb-2">
-              <div role="tablist" aria-label="Notes mode" className="sn-mode-bar border-b-0">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={notesTab === "write"}
-                  className="sn-mode-tab"
-                  onClick={() => setNotesTab("write")}
-                >
-                  Write
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={notesTab === "preview"}
-                  className="sn-mode-tab"
-                  onClick={() => {
-                    if (dirtyRef.current) {
-                      void flushNotes(topic.id, notesDraft);
-                    }
-                    setNotesTab("preview");
-                  }}
-                >
-                  Preview
-                </button>
-              </div>
+              <Segmented
+                small
+                label="Notes mode"
+                options={[
+                  { id: "write", label: "Write" },
+                  { id: "preview", label: "Preview" },
+                ]}
+                value={notesTab}
+                onChange={(mode) => {
+                  if (mode === "preview" && dirtyRef.current) {
+                    void flushNotes(topic.id, notesDraft);
+                  }
+                  setNotesTab(mode);
+                }}
+              />
               <span className="text-[0.75rem] text-[var(--muted)]">{saveState}</span>
             </div>
 
@@ -297,7 +288,7 @@ export function TopicDrawer({
                   autoComplete="off"
                   id={notesInputId}
                   className="sn-textarea text-[0.8125rem] min-h-[14rem]"
-                  placeholder="Write Markdown notes... Supports headings, lists, `code`, [links](https://...), $inline$, and $$block$$ math."
+                  placeholder="Your notes. Markdown works here, and math between $ signs."
                   value={notesDraft}
                   onChange={(e) => handleNotesChange(e.target.value)}
                   onBlur={() => void flushNotes(topic.id, notesDraft)}
@@ -309,7 +300,7 @@ export function TopicDrawer({
                   <MarkdownMath content={notesDraft} />
                 ) : (
                   <p className="text-[0.8125rem] text-[var(--text-secondary)]">
-                    No notes yet. Switch to Write to add Markdown or KaTeX math.
+                    No notes yet. Switch to Write to add some.
                   </p>
                 )}
               </div>
@@ -336,10 +327,10 @@ export function TopicDrawer({
                     <button
                       type="button"
                       className="min-w-0 flex-1 text-left cursor-pointer group/link"
-                      title={res.url}
+                      data-tip={res.url}
                       onClick={() => handleOpenResource(res.url)}
                     >
-                      <span className="block text-[0.875rem] font-medium text-[var(--accent)] group-hover/link:underline truncate">
+                      <span className="block text-[0.875rem] font-medium text-[var(--text-primary)] group-hover/link:underline truncate">
                         {res.title}
                       </span>
                       <span className="block text-[0.75rem] text-[var(--muted)] truncate">

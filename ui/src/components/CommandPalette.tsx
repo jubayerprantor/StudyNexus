@@ -238,7 +238,7 @@ export function CommandPalette({
     >
       <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-2">
         <h1 id={titleId} className="sn-section-label">
-          Command Palette
+          Search
         </h1>
         <form method="dialog">
           <button type="submit" className="sn-btn-quiet">

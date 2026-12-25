@@ -26,8 +26,10 @@ import type {
 } from "../types";
 import { ConfirmButton } from "../components/ConfirmButton";
 import { FileButton } from "../components/FileButton";
+import { Details } from "../components/Details";
+import { Segmented } from "../components/Segmented";
 import { SmartTimeInput } from "../components/SmartTimeInput";
-import { formatClockTime, formatError, formatImportSummary, formatTimestamp } from "../utils/format";
+import { formatError, formatImportSummary, formatTimestamp } from "../utils/format";
 import { isTauriRuntime } from "../utils/runtime";
 import { TIMER_MODES } from "../utils/sessions";
 import {
@@ -95,6 +97,15 @@ function getAvailableTimezones(currentTz: string): string[] {
 function keepSpaces(draft: string, saved: string | null): string {
   return draft.trim() === (saved ?? "") ? draft : (saved ?? "");
 }
+
+const STREAK_MODES = [
+  { id: "standard", label: "Standard", detail: "Freezes and one rest day a week." },
+  { id: "strict", label: "Strict", detail: "No freezes and no rest days." },
+  { id: "flexible", label: "Flexible", detail: "One freeze and up to two rest days a week." },
+] as const;
+
+/** How many rest days a week each mode allows. */
+const MAX_REST_DAYS = { standard: 1, strict: 0, flexible: 2 } as const;
 
 export function SettingsScreen({
   settings,
@@ -541,7 +552,7 @@ export function SettingsScreen({
       setMinDailyMinutes(String(nextPolicy.minDailyMinutes));
       setRestWeekdays(nextPolicy.restWeekdays);
       await onSaved();
-      onNotify("Streak policy updated.");
+      onNotify("Streak rules updated.");
       return true;
     } catch (err) {
       onError(formatError(err));
@@ -568,12 +579,11 @@ export function SettingsScreen({
     <section className="sn-screen-fit" aria-labelledby={headingId}>
       <header className="pb-2 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="sn-kicker">Settings</p>
-          <h1 id={headingId} className="sn-page-title mt-0.5">
-            Preferences &amp; defaults
+          <h1 id={headingId} className="sn-page-title">
+            Settings
           </h1>
           <p className="mt-0.5 text-[0.8125rem] text-[var(--text-secondary)]">
-            Stored on this device (SQLite). Settings auto-save; Streak Policy changes use Apply.
+            Changes save by themselves. Only streak rules need Apply.
           </p>
         </div>
         <span
@@ -644,7 +654,7 @@ export function SettingsScreen({
                         id={nickId}
                         type="text"
                         className="sn-input"
-                        placeholder="Shown on Today screen"
+                        placeholder="Shown on Home"
                         value={nickname}
                         onChange={(e) => setNickname(e.target.value)}
                       />
@@ -663,7 +673,7 @@ export function SettingsScreen({
                       />
                       <span className="sn-chk-box" aria-hidden="true" />
                     </span>
-                    <span className="text-[0.875rem]">Show daily quote on Today screen</span>
+                    <span className="text-[0.875rem]">Show a daily quote on Home</span>
                   </label>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -679,7 +689,7 @@ export function SettingsScreen({
                         id={quoteTextId}
                         type="text"
                         className="sn-input"
-                        placeholder="Leave blank to rotate bundled quotes"
+                        placeholder="Leave empty to use the app's quotes"
                         value={customQuoteText}
                         onChange={(e) => setCustomQuoteText(e.target.value)}
                       />
@@ -863,8 +873,9 @@ export function SettingsScreen({
                       <span className="text-[0.8125rem]">{APP_DISPLAY_VERSION}</span>
                     </div>
                     <p className="text-[0.8125rem] text-[var(--text-secondary)]">
-                      Signed desktop updates from GitHub Releases. Linux in-app updates apply to
-                      .AppImage (.deb / .rpm update via package download).
+                      {/Linux/.test(navigator.userAgent)
+                        ? "Only the AppImage updates itself. For .deb and .rpm, download the new version."
+                        : "New versions install from here."}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -876,7 +887,7 @@ export function SettingsScreen({
                       }
                       onClick={() => void handleCheckForUpdates()}
                     >
-                      {updateState.status === "checking" ? "Checking…" : "Check Updates"}
+                      {updateState.status === "checking" ? "Checking…" : "Check for updates"}
                     </button>
 
                     {updateState.status === "available" && (
@@ -896,7 +907,7 @@ export function SettingsScreen({
                         onClick={() => void handleInstallUpdate()}
                       >
                         {timerActive
-                          ? `Checkpoint & restart (v${updateState.version})`
+                          ? `Save session and restart (v${updateState.version})`
                           : `Restart to install v${updateState.version}`}
                       </button>
                     )}
@@ -947,7 +958,7 @@ export function SettingsScreen({
                   <p className="text-[0.8125rem] text-[var(--text-primary)] mt-2">
                     v{updateState.version} downloaded.{" "}
                     {timerActive
-                      ? "A study timer is currently active — restarting will checkpoint your session and relaunch."
+                      ? "A timer is running. Restarting saves your session first."
                       : <>Click <strong>Restart to install</strong> to apply.</>}
                   </p>
                 )}
@@ -985,7 +996,7 @@ export function SettingsScreen({
                       void api.openExternalUrl("https://github.com/jubayerprantor/StudyNexus")
                     }
                   >
-                    Source (Desktop)
+                    Desktop source code
                   </button>
                   <button
                     type="button"
@@ -994,7 +1005,7 @@ export function SettingsScreen({
                       void api.openExternalUrl("https://github.com/jubayerprantor/StudyNexus-mobile")
                     }
                   >
-                    Source (Mobile)
+                    Phone source code
                   </button>
                 </div>
               </section>
@@ -1014,14 +1025,14 @@ export function SettingsScreen({
                       htmlFor={themeSelectId}
                       className="block section-lbl"
                     >
-                      Active color theme
+                      Theme in use
                     </label>
                     <button
                       type="button"
                       className="text-[0.75rem] text-[var(--accent)] hover:underline cursor-pointer"
                       onClick={() => void handleRefreshThemes()}
                     >
-                      Refresh list
+                      Look for new themes
                     </button>
                   </div>
                   <select
@@ -1033,7 +1044,7 @@ export function SettingsScreen({
                     <option value="dark">Warm Carbon (Dark)</option>
                     <option value="light">Warm Alabaster (Light)</option>
                     {customThemes.length > 0 && (
-                      <optgroup label="Custom (.sntheme)">
+                      <optgroup label="Custom">
                         {customThemes.map((t) => (
                           <option key={t.id} value={t.id}>
                             {t.name}
@@ -1115,9 +1126,9 @@ export function SettingsScreen({
               <section className="sn-settings-divider" aria-label="Interface zoom">
                 <h2 className="sn-settings-heading">Interface zoom</h2>
                 <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <span className="text-[0.75rem] text-[var(--muted)]">Scale UI</span>
+                  <span className="section-lbl">Size of text and buttons</span>
                   <span className="text-[0.75rem] text-[var(--muted)]">
-                    Ctrl/Cmd + / - / 0 · Scroll
+                    Ctrl and + or −
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1177,8 +1188,8 @@ export function SettingsScreen({
             <div className="sn-vertical-rule" aria-hidden="true" />
 
             {/* RIGHT COLUMN: CUSTOM THEME PACKS */}
-            <section className="min-w-0" aria-label="Custom theme packs">
-              <h2 className="sn-settings-heading">Custom theme packs</h2>
+            <section className="min-w-0" aria-label="Custom themes">
+              <h2 className="sn-settings-heading">Custom themes</h2>
               <input
                 ref={themeInputRef}
                 type="file"
@@ -1194,7 +1205,7 @@ export function SettingsScreen({
                   disabled={busyDesktop}
                   onClick={() => themeInputRef.current?.click()}
                 >
-                  Load .sntheme
+                  Add theme file
                 </button>
                 <button
                   type="button"
@@ -1217,7 +1228,7 @@ export function SettingsScreen({
               {customThemes.length > 0 ? (
                 <div className="mt-3 space-y-1.5">
                   <div className="text-[0.75rem] text-[var(--muted)]">
-                    Installed custom packs
+                    Installed
                   </div>
                   <ul className="max-h-72 overflow-y-auto divide-y divide-[var(--border)] rounded-[var(--radius-md)] border border-[var(--border)]">
                     {customThemes.map((t) => {
@@ -1251,7 +1262,7 @@ export function SettingsScreen({
                 </div>
               ) : (
                 <p className="mt-3 text-[0.8125rem] text-[var(--text-secondary)]">
-                  No custom <code>.sntheme</code> packs installed yet. Export the starter template or drop a theme file into your themes folder.
+                  None yet. The starter template is a file you can edit to make your own.
                 </p>
               )}
             </section>
@@ -1285,7 +1296,7 @@ export function SettingsScreen({
 
                   <div>
                     <label htmlFor={incId} className="block section-lbl mb-1">
-                      Quick increment (+minutes)
+                      Minutes per “+” press
                     </label>
                     <input
                       autoComplete="off"
@@ -1358,12 +1369,9 @@ export function SettingsScreen({
                       <span className="sn-chk-box" aria-hidden="true" />
                     </span>
                     <span className="text-[0.875rem]">
-                      Auto-start next Focus after Break
+                      Start the next focus round when a break ends
                     </span>
                   </label>
-                  <p className="pl-6 -mt-1 mb-1 text-[0.8125rem] text-[var(--text-secondary)]">
-                    Focus → Break always starts automatically; toggle this to auto-start the next Focus phase when Break ends.
-                  </p>
 
                   <label className="flex items-center gap-2 cursor-pointer min-h-[40px]">
                     <span className="sn-chk">
@@ -1375,7 +1383,7 @@ export function SettingsScreen({
                       <span className="sn-chk-box" aria-hidden="true" />
                     </span>
                     <span className="text-[0.875rem]">
-                      Strict focus mode (fullscreen + track window focus losses)
+                      Strict focus: fullscreen, and counts when you leave the app
                     </span>
                   </label>
                 </div>
@@ -1385,7 +1393,7 @@ export function SettingsScreen({
 
               {/* RIGHT COLUMN: FOCUS AUDIO & SCREEN */}
               <section className="min-w-0" aria-label="Focus audio and screen">
-                <h2 className="sn-settings-heading">Focus audio &amp; screen</h2>
+                <h2 className="sn-settings-heading">Sound &amp; screen</h2>
                 <div className="flex flex-col gap-0.5">
                   <label className="flex items-center gap-2 cursor-pointer min-h-[40px]">
                     <span className="sn-chk">
@@ -1399,7 +1407,7 @@ export function SettingsScreen({
                       />
                       <span className="sn-chk-box" aria-hidden="true" />
                     </span>
-                    <span className="text-[0.875rem]">Keep display awake in Fullscreen Focus</span>
+                    <span className="text-[0.875rem]">Keep the screen on in fullscreen focus</span>
                   </label>
 
                   <label className="flex items-center gap-2 cursor-pointer min-h-[40px]">
@@ -1414,7 +1422,7 @@ export function SettingsScreen({
                       />
                       <span className="sn-chk-box" aria-hidden="true" />
                     </span>
-                    <span className="text-[0.875rem]">Completion chime on focus/break end</span>
+                    <span className="text-[0.875rem]">Play a sound when a round ends</span>
                   </label>
 
                   <label className="flex items-center gap-2 cursor-pointer min-h-[40px]">
@@ -1429,12 +1437,9 @@ export function SettingsScreen({
                       />
                       <span className="sn-chk-box" aria-hidden="true" />
                     </span>
-                    <span className="text-[0.875rem]">Pomodoro Focus ↔ Break notifications</span>
+                    <span className="text-[0.875rem]">Notify me when Pomodoro switches between focus and break</span>
                   </label>
                 </div>
-                <p className="mt-2 text-[0.8125rem] text-[var(--text-secondary)]">
-                  Fullscreen Pomodoro transitions also display a subtle in-app banner so Focus Assist never hides a break or focus switch.
-                </p>
               </section>
             </div>
           </div>
@@ -1459,7 +1464,7 @@ export function SettingsScreen({
                       />
                       <span className="sn-chk-box" aria-hidden="true" />
                     </span>
-                    <span className="text-[0.875rem]">Launch StudyNexus at OS startup</span>
+                    <span className="text-[0.875rem]">Open StudyNexus when the computer starts</span>
                   </label>
 
                   <label className="flex items-center gap-2 cursor-pointer min-h-[36px]">
@@ -1474,7 +1479,7 @@ export function SettingsScreen({
                       />
                       <span className="sn-chk-box" aria-hidden="true" />
                     </span>
-                    <span className="text-[0.875rem]">Start minimized to system tray</span>
+                    <span className="text-[0.875rem]">Start hidden in the tray</span>
                   </label>
 
                   <label className="flex items-center gap-2 cursor-pointer min-h-[36px]">
@@ -1489,13 +1494,13 @@ export function SettingsScreen({
                       />
                       <span className="sn-chk-box" aria-hidden="true" />
                     </span>
-                    <span className="text-[0.875rem]">Minimize to tray on close</span>
+                    <span className="text-[0.875rem]">Keep running in the tray when closed</span>
                   </label>
                 </div>
               </section>
 
               <section className="sn-settings-divider space-y-2.5" aria-label="Schedule reminders">
-                <h2 className="sn-settings-heading">Schedule reminders</h2>
+                <h2 className="sn-settings-heading">Reminders</h2>
 
                 <label className="flex items-center gap-2 cursor-pointer min-h-[36px]">
                   <span className="sn-chk">
@@ -1509,7 +1514,7 @@ export function SettingsScreen({
                     />
                     <span className="sn-chk-box" aria-hidden="true" />
                   </span>
-                  <span className="text-[0.875rem]">Task and study block reminders</span>
+                  <span className="text-[0.875rem]">Remind me about tasks and study blocks</span>
                 </label>
 
                 <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
@@ -1518,7 +1523,7 @@ export function SettingsScreen({
                       htmlFor="sn-pre-reminder"
                       className="block section-lbl mb-1"
                     >
-                      Class &amp; .ics event pre-reminder
+                      Remind me before classes and events
                     </label>
                     <select
                       id="sn-pre-reminder"
@@ -1541,7 +1546,7 @@ export function SettingsScreen({
                     disabled={busyDesktop}
                     onClick={() => void handleTestNotification()}
                   >
-                    Test Notification
+                    Send a test
                   </button>
                 </div>
               </section>
@@ -1552,10 +1557,10 @@ export function SettingsScreen({
             {/* RIGHT COLUMN: COMPANION WIDGET + DIAGNOSTICS */}
             <div className="min-w-0 space-y-4">
               <section className="min-w-0 space-y-2" aria-label="Companion widget">
-                <h2 className="sn-settings-heading">Companion widget</h2>
+                <h2 className="sn-settings-heading">Widget</h2>
                 <div>
                   <div className="block section-lbl mb-1">
-                    Global toggle shortcut
+                    Shortcut to show or hide it
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {(() => {
@@ -1660,10 +1665,10 @@ export function SettingsScreen({
               </section>
 
               <section className="sn-settings-divider space-y-2.5" aria-label="Diagnostics">
-                <h2 className="sn-settings-heading">Diagnostics</h2>
+                <h2 className="sn-settings-heading">If something goes wrong</h2>
                 <p className="text-[0.8125rem] text-[var(--text-secondary)]">
-                  Sanitized panic dumps (OS, version, backtrace only — zero study data) in app-data logs.
-                  {diagnostics ? ` Recorded: ${diagnostics.crashCount}.` : ""}
+                  Crash reports stay on this device and hold no study data.
+                  {diagnostics ? ` Saved so far: ${diagnostics.crashCount}.` : ""}
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -1678,7 +1683,7 @@ export function SettingsScreen({
                     className="sn-btn"
                     onClick={() => void handleExportDiagnosticLogs()}
                   >
-                    Export diagnostic logs
+                    Export logs
                   </button>
                   {diagnostics?.latestCrashPreview && (
                     <button
@@ -1686,7 +1691,7 @@ export function SettingsScreen({
                       className="sn-btn"
                       onClick={() => void handleCopyLatestCrash()}
                     >
-                      Copy latest crash report
+                      Copy last crash report
                     </button>
                   )}
                 </div>
@@ -1699,7 +1704,7 @@ export function SettingsScreen({
           <form onSubmit={(e) => handleApplyPolicy(e)} className="sn-settings-form">
             <div className="sn-settings-grid">
               <div className="min-w-0">
-                <h2 className="sn-settings-heading">Titlebar visibility</h2>
+                <h2 className="sn-settings-heading">Shown in the title bar</h2>
                 <div className="flex flex-col gap-0.5">
                   <label className="flex items-center gap-2 cursor-pointer min-h-[44px]">
                     <span className="sn-chk">
@@ -1716,7 +1721,7 @@ export function SettingsScreen({
                       <span className="sn-chk-box" aria-hidden="true" />
                     </span>
                     <span className="text-[0.875rem]">
-                      Show streak counter in the titlebar
+                      Streak
                     </span>
                   </label>
 
@@ -1735,16 +1740,12 @@ export function SettingsScreen({
                       <span className="sn-chk-box" aria-hidden="true" />
                     </span>
                     <span className="text-[0.875rem]">
-                      Show earned freeze bank in the titlebar
+                      Freezes
                     </span>
                   </label>
                 </div>
-                <p className="mt-2 text-[0.8125rem] text-[var(--text-secondary)]">
-                  Visibility toggles apply immediately without affecting streak rules.
-                </p>
-
                 <div className="sn-settings-divider space-y-1">
-                  <h3 className="sn-settings-heading">Daily streak reminder</h3>
+                  <h2 className="sn-settings-heading">Reminder</h2>
                   <label className="flex items-center gap-2 cursor-pointer min-h-[36px]">
                     <span className="sn-chk">
                       <input
@@ -1757,12 +1758,8 @@ export function SettingsScreen({
                       />
                       <span className="sn-chk-box" aria-hidden="true" />
                     </span>
-                    <span className="text-[0.875rem]">Daily streak reminder</span>
+                    <span className="text-[0.875rem]">Remind me when today&apos;s minimum isn&apos;t met</span>
                   </label>
-                  <p className="pl-6 text-[0.8125rem] text-[var(--text-secondary)]">
-                    Desktop notification at{" "}
-                    {formatClockTime(desktopPrefs?.streakNudgeTime ?? "20:00", timeFormat)} if today&apos;s streak minimum isn&apos;t met.
-                  </p>
                   {(desktopPrefs?.streakNudgeEnabled ?? false) && (
                     <div className="pl-6 pt-1 flex items-center gap-2">
                       <label htmlFor="sn-nudge-time" className="section-lbl">
@@ -1780,28 +1777,19 @@ export function SettingsScreen({
                   )}
                 </div>
 
-                <div className="mt-3 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg-subtle)] p-3 space-y-1 text-[0.8125rem]">
-                  <h3 className="sn-section-label">How Streaks &amp; Freezes Work</h3>
-                  <ul className="space-y-1 text-[var(--text-secondary)] list-disc pl-4">
+                <div className="sn-settings-divider">
+                  <Details summary="How streaks and freezes work">
+                    <li>A day counts once you reach your minimum daily minutes.</li>
                     <li>
-                      A day qualifies once logged focus time reaches your{" "}
-                      <strong className="text-[var(--text-primary)]">minimum daily minutes</strong> (floor{" "}
-                      <code>10m</code>).
+                      A freeze covers a missed day. With Standard you earn one for every 7 days in
+                      a row and can hold 3. They cover up to 2 missed days in a row.
                     </li>
+                    <li>Rest days don&apos;t break your streak.</li>
                     <li>
-                      <strong className="text-[var(--text-primary)]">Standard:</strong> earn 1 freeze per 7
-                      consecutive qualified days (up to 3 banked), bridging up to 2 missed non-rest
-                      days.
+                      Stricter rules start now. Looser ones start tomorrow, so they can&apos;t save a
+                      day you already missed.
                     </li>
-                    <li>
-                      <strong className="text-[var(--text-primary)]">Strict / Flexible:</strong> Strict uses
-                      0 freezes &amp; 0 rest days; Flexible allows up to 2 scheduled rest days/week
-                      and 1 freeze.
-                    </li>
-                    <li>
-                      Loosening policy rules takes effect tomorrow so past streaks stay tamper-proof.
-                    </li>
-                  </ul>
+                  </Details>
                 </div>
               </div>
 
@@ -1809,38 +1797,24 @@ export function SettingsScreen({
 
               <div className="min-w-0 space-y-4">
                 <div>
-                  <h2 className="sn-settings-heading">Streak policy</h2>
-                  <div className="flex flex-wrap gap-2">
-                    {(
-                      [
-                        { id: "standard", label: "Standard", hint: "1 freeze / 7d (max 3), 1 rest day" },
-                        { id: "strict", label: "Strict", hint: "0 freezes, 0 rest days" },
-                        { id: "flexible", label: "Flexible", hint: "Up to 2 rest days/wk, max 1 freeze" },
-                      ] as const
-                    ).map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        aria-pressed={streakMode === m.id}
-                        className={`sn-btn ${streakMode === m.id ? "sn-btn-primary" : ""}`}
-                        title={m.hint}
-                        onClick={() => {
-                          setStreakMode(m.id);
-                          const cap = m.id === "strict" ? 0 : m.id === "standard" ? 1 : 2;
-                          if (restWeekdays.length > cap) {
-                            setRestWeekdays(restWeekdays.slice(0, cap));
-                          }
-                        }}
-                      >
-                        {m.label}
-                      </button>
-                    ))}
-                  </div>
+                  <h2 className="sn-settings-heading">Streak rules</h2>
+                  <Segmented
+                    label="Streak rules"
+                    options={STREAK_MODES}
+                    value={streakMode}
+                    onChange={(mode) => {
+                      setStreakMode(mode);
+                      setRestWeekdays(restWeekdays.slice(0, MAX_REST_DAYS[mode]));
+                    }}
+                  />
+                  <p className="mt-1.5 text-[0.8125rem] text-[var(--text-secondary)]">
+                    {STREAK_MODES.find((mode) => mode.id === streakMode)?.detail}
+                  </p>
                 </div>
 
                 <div className="max-w-xs">
                   <label htmlFor={freezeCapId} className="block section-lbl mb-1">
-                    Minimum daily minutes (floor 10m)
+                    Minimum daily minutes (10 or more)
                   </label>
                   <input
                     autoComplete="off"
@@ -1861,21 +1835,20 @@ export function SettingsScreen({
 
                 <div>
                   <div className="section-lbl mb-1.5">
-                    Scheduled rest days (max {streakMode === "strict" ? 0 : streakMode === "standard" ? 1 : 2})
+                    Rest days (up to {MAX_REST_DAYS[streakMode]} a week)
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((label, idx) => {
                       const activeDay = restWeekdays.includes(idx);
-                      const maxDays = streakMode === "strict" ? 0 : streakMode === "standard" ? 1 : 2;
+                      const maxDays = MAX_REST_DAYS[streakMode];
                       const disabled = !activeDay && restWeekdays.length >= maxDays;
                       return (
                         <button
                           key={label}
                           type="button"
                           disabled={disabled}
-                          className={`sn-btn px-2.5 py-1 text-[0.75rem] ${
-                            activeDay ? "sn-btn-primary" : ""
-                          }`}
+                          className="sn-tt-day-toggle"
+                          aria-pressed={activeDay}
                           onClick={() => {
                             if (activeDay) {
                               setRestWeekdays(restWeekdays.filter((d) => d !== idx));
@@ -1891,20 +1864,13 @@ export function SettingsScreen({
                   </div>
                 </div>
 
-                <p className="text-[0.8125rem] text-[var(--text-secondary)] leading-relaxed">
-                  <strong>Why changes wait until tomorrow:</strong> Tightening rules takes effect
-                  immediately, while loosening rules (lower daily minimum, looser mode, or extra
-                  rest days) waits until tomorrow so you cannot retroactively rescue a streak after
-                  a missed day.
-                  {policyState?.pendingPolicy ? (
-                    <span className="block mt-1 text-[0.75rem] text-[var(--amber)]">
-                      Pending from {policyState.pendingPolicy.effectiveFrom}:{" "}
-                      {policyState.pendingPolicy.streakMode} (
-                      {policyState.pendingPolicy.minDailyMinutes}m). Tightening back today clears
-                      this pending change.
-                    </span>
-                  ) : null}
-                </p>
+                {policyState?.pendingPolicy && (
+                  <p className="text-[0.8125rem] text-[var(--amber)]">
+                    From {policyState.pendingPolicy.effectiveFrom}:{" "}
+                    {policyState.pendingPolicy.streakMode}, {policyState.pendingPolicy.minDailyMinutes}{" "}
+                    minutes a day. Applying stricter rules today cancels this.
+                  </p>
+                )}
 
                 <div className="pt-2 flex flex-wrap items-center gap-3">
                   <button
@@ -1912,7 +1878,7 @@ export function SettingsScreen({
                     className="sn-btn sn-btn-primary"
                     disabled={saving || !isPolicyDirty}
                   >
-                    {saving ? "Applying…" : "Apply streak policy"}
+                    {saving ? "Applying…" : "Apply"}
                   </button>
                   {isPolicyDirty && policyState && (
                     <button
@@ -1938,11 +1904,11 @@ export function SettingsScreen({
           <div className="sn-settings-grid">
             {/* LEFT: MANUAL EXPORT/IMPORT + CRASH LOGS */}
             <div className="min-w-0">
-              <section aria-label="Export local database">
-                <h2 className="sn-settings-heading">Export snapshot</h2>
+              <section aria-label="Export a backup">
+                <h2 className="sn-settings-heading">Export a backup</h2>
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <p className="text-[0.8125rem] text-[var(--text-secondary)]">
-                    Download a portable JSON snapshot of your local SQLite database.
+                    Everything in the app, in one file.
                   </p>
                   <button
                     type="button"
@@ -1950,24 +1916,20 @@ export function SettingsScreen({
                     disabled={busyBackup}
                     onClick={() => void handleExportBackup()}
                   >
-                    {busyBackup ? "Working…" : "Export JSON backup"}
+                    {busyBackup ? "Working…" : "Export backup"}
                   </button>
                 </div>
               </section>
 
-              <section className="sn-settings-divider" aria-label="Import and restore">
-                <h2 className="sn-settings-heading">Import &amp; restore</h2>
-                <p className="text-[0.8125rem] text-[var(--text-secondary)] mb-2.5">
-                  Restore a StudyNexus JSON backup to merge with or replace your local data.
-                </p>
-
+              <section className="sn-settings-divider" aria-label="Import a backup">
+                <h2 className="sn-settings-heading">Import a backup</h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                   <div>
                     <label
                       htmlFor={importModeId}
                       className="block section-lbl mb-1"
                     >
-                      Import mode
+                      How to import
                     </label>
                     <select
                       id={importModeId}
@@ -1975,8 +1937,8 @@ export function SettingsScreen({
                       value={importMode}
                       onChange={(e) => setImportMode(e.target.value as "merge" | "replace")}
                     >
-                      <option value="merge">Merge with existing data</option>
-                      <option value="replace">Replace all local data</option>
+                      <option value="merge">Merge with my data</option>
+                      <option value="replace">Replace my data</option>
                     </select>
                   </div>
 
@@ -2004,11 +1966,11 @@ export function SettingsScreen({
                       <div className="text-[0.8125rem] min-w-0 break-words">
                         {pendingImport.mode === "replace" ? (
                           <>
-                            <strong>Replace all local data</strong> with &ldquo;{pendingImport.fileName}&rdquo;?
+                            <strong>Replace all your data</strong> with &ldquo;{pendingImport.fileName}&rdquo;?
                           </>
                         ) : (
                           <>
-                            <strong>Merge backup</strong> &ldquo;{pendingImport.fileName}&rdquo;?
+                            <strong>Merge the backup</strong> &ldquo;{pendingImport.fileName}&rdquo;?
                           </>
                         )}
                       </div>
@@ -2045,12 +2007,12 @@ export function SettingsScreen({
                       <div className="space-y-1.5 border-t border-[var(--border)] pt-2">
                         {pendingImport.preview.warnsFewerData && (
                           <div className="rounded-[var(--radius-sm)] border border-[var(--amber)] bg-[var(--surface)] px-2.5 py-1.5 text-[0.75rem] text-[var(--amber)]">
-                            Warning: This backup has fewer roadmaps or study sessions than your local database.
+                            This backup has fewer roadmaps or sessions than you have now.
                           </div>
                         )}
                         <div className="grid grid-cols-3 gap-1 text-[0.75rem] tabular-nums">
-                          <span className="text-[var(--muted)]">Entity</span>
-                          <span className="text-[var(--muted)]">Local</span>
+                          <span />
+                          <span className="text-[var(--muted)]">Now</span>
                           <span className="text-[var(--muted)]">Backup</span>
                           <span>Roadmaps</span>
                           <span>{pendingImport.preview.local.roadmaps}</span>
@@ -2069,7 +2031,7 @@ export function SettingsScreen({
 
                 {lastImport && (
                   <div className="mt-2.5 text-[0.75rem] text-[var(--muted)] border-t border-[var(--border)] pt-2 tabular-nums">
-                    Imported ({lastImport.format}, {lastImport.mode}): {lastImport.roadmapsImported}{" "}
+                    Last import: {lastImport.roadmapsImported}{" "}
                     roadmaps, {lastImport.milestonesImported} milestones, {lastImport.topicsImported}{" "}
                     topics, {lastImport.sessionsImported} sessions.
                     {lastImport.rowsUpdated > 0 &&
@@ -2079,16 +2041,10 @@ export function SettingsScreen({
               </section>
 
               <section className="sn-settings-divider" aria-label="Clear all local data">
-                <h2 className="sn-settings-heading">Clear all local data</h2>
+                <h2 className="sn-settings-heading">Clear all data</h2>
                 <p className="text-[0.8125rem] text-[var(--text-secondary)] mb-2">
-                  <strong className="text-[var(--text-primary)]">Deletes</strong> roadmaps, sessions,
-                  timetable, tasks, calendars, streaks, your name and timer settings. Also disconnects
-                  Google Drive.
-                </p>
-                <p className="text-[0.8125rem] text-[var(--text-secondary)] mb-2">
-                  <strong className="text-[var(--text-primary)]">Keeps</strong> themes, reminder and
-                  window settings, and the backups you already have. Automatic folder backup is paused
-                  so new backups don&rsquo;t replace them.
+                  Deletes your study data on this device. A safety copy is saved first. Type{" "}
+                  <code className="text-[var(--text-primary)]">DELETE</code> to confirm.
                 </p>
                 {customThemes.length > 0 && (
                   <div className="mb-2">
@@ -2112,10 +2068,6 @@ export function SettingsScreen({
                     )}
                   </div>
                 )}
-                <p className="text-[0.8125rem] text-[var(--text-secondary)] mb-2">
-                  A safety copy is saved first, so you can use Undo last replace. Type{" "}
-                  <code className="text-[var(--text-primary)]">DELETE</code> to confirm.
-                </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <input
                     autoComplete="off"
@@ -2132,8 +2084,25 @@ export function SettingsScreen({
                     disabled={clearDataConfirm.trim() !== "DELETE" || busyClearData}
                     onClick={() => void handleClearAllLocalData()}
                   >
-                    {busyClearData ? "Clearing…" : "Clear All Local Data"}
+                    {busyClearData ? "Clearing…" : "Clear all data"}
                   </button>
+                </div>
+                <div className="mt-3">
+                  <Details summary="What gets deleted and what stays">
+                    <li>
+                      <strong>Deleted:</strong> roadmaps, sessions, timetable, tasks, calendars,
+                      streaks, your name and timer settings. Google Drive is disconnected.
+                    </li>
+                    <li>
+                      <strong>Kept:</strong> themes, reminder and window settings, and the backups you
+                      already have.
+                    </li>
+                    <li>
+                      Automatic folder backup is paused, so new backups don&rsquo;t replace the ones you
+                      have.
+                    </li>
+                    <li>To bring your data back, use Undo last replace.</li>
+                  </Details>
                 </div>
               </section>
             </div>
@@ -2144,7 +2113,7 @@ export function SettingsScreen({
             <section className="min-w-0" aria-label="Automatic backup">
               <h2 className="sn-settings-heading">Automatic backup</h2>
               <p className="text-[0.8125rem] text-[var(--text-secondary)] mb-2">
-                Compressed snapshots run on exit and daily after sessions — restores are always explicit.
+                Saved when you quit, and once a day after studying.
               </p>
 
               <div className="mb-3">
@@ -2164,19 +2133,16 @@ export function SettingsScreen({
                     <span className="sn-chk-box" aria-hidden="true" />
                   </span>
                   <span className="text-[0.8125rem]">
-                    Include custom themes &amp; appearance in backups/sync
+                    Include my themes
                   </span>
                 </label>
-                <p className="text-[0.8125rem] text-[var(--text-secondary)] mt-0.5">
-                  Device-specific settings like local sync paths and window positions always stay local.
-                </p>
               </div>
 
               {/* Destination 1: Local Sync Folder */}
               <div className="border-t border-[var(--border-subtle)] pt-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                   <div className="flex items-center gap-2">
-                    <span className="text-[0.875rem] font-medium">Local sync folder</span>
+                    <span className="text-[0.875rem] font-medium">Folder on this computer</span>
                     {syncStatus?.localSyncDir && (
                       <label className="inline-flex items-center gap-1.5 cursor-pointer text-[0.75rem] text-[var(--muted)]">
                         <span className="sn-chk">
@@ -2190,29 +2156,29 @@ export function SettingsScreen({
                           />
                           <span className="sn-chk-box" aria-hidden="true" />
                         </span>
-                        <span>Auto</span>
+                        <span>Automatic</span>
                       </label>
                     )}
                   </div>
                   <span className="text-[0.75rem] text-[var(--muted)] tabular-nums">
                     {syncStatus?.lastLocalSyncedAt
-                      ? `Synced ${formatTimestamp(new Date(syncStatus.lastLocalSyncedAt), timeFormat)}`
-                      : "Never synced"}
-                    {syncStatus?.localSyncDir ? ` · ${syncStatus.localSnapshotCount}/7` : ""}
+                      ? `Saved ${formatTimestamp(new Date(syncStatus.lastLocalSyncedAt), timeFormat)}`
+                      : "No backup yet"}
+                    {syncStatus?.localSyncDir ? ` · ${syncStatus.localSnapshotCount} of 7 kept` : ""}
                   </span>
                 </div>
 
                 {syncStatus?.localSyncDir ? (
                   <p
                     className="text-[0.75rem] text-[var(--text-secondary)] truncate mb-2"
-                    title={syncStatus.localSyncDir}
+                    data-tip={syncStatus.localSyncDir}
                   >
                     {syncStatus.localSyncDir}
                   </p>
                 ) : (
                   <div className="mb-2">
                     <p className="text-[0.8125rem] text-[var(--text-secondary)] mb-1.5">
-                      Pick any folder (keeps latest 7 snapshots).
+                      Keeps the last 7 backups.
                     </p>
                     {syncStatus && syncStatus.suggestedFolders.length > 0 && (
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -2222,7 +2188,7 @@ export function SettingsScreen({
                             type="button"
                             className="sn-btn text-[0.75rem] py-1 px-2.5 min-h-[32px]"
                             disabled={busySync}
-                            title={s.path}
+                            data-tip={s.path}
                             onClick={() => void handleSelectSuggestedFolder(s.path, s.label)}
                           >
                             Use {s.label}
@@ -2261,14 +2227,25 @@ export function SettingsScreen({
                   </button>
                   {syncStatus?.localSyncDir && (
                     <>
-                      <button
-                        type="button"
-                        className="sn-btn"
-                        disabled={busySync}
-                        onClick={() => void handleSyncTarget("local")}
-                      >
-                        Sync now
-                      </button>
+                      {syncStatus.localPausedAfterClear && syncStatus.localSnapshotCount >= 7 ? (
+                        <ConfirmButton
+                          className="min-w-[7.5rem]"
+                          label="Sync now"
+                          confirmLabel="Sync anyway?"
+                          confirmDetail="This replaces your oldest backup with your data as it is now."
+                          disabled={busySync}
+                          onConfirm={() => void handleSyncTarget("local")}
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          className="sn-btn"
+                          disabled={busySync}
+                          onClick={() => void handleSyncTarget("local")}
+                        >
+                          Sync now
+                        </button>
+                      )}
                       {syncStatus.localSnapshotCount > 0 && (
                         <button
                           type="button"
@@ -2285,7 +2262,7 @@ export function SettingsScreen({
                         disabled={busySync}
                         onClick={() => void handleOpenLocalSyncFolder()}
                       >
-                        Open
+                        Open folder
                       </button>
                     </>
                   )}
@@ -2296,7 +2273,7 @@ export function SettingsScreen({
               <div className="sn-settings-divider">
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                   <div className="min-w-0">
-                    <span className="text-[0.875rem] font-medium">Google Drive (hidden app folder)</span>
+                    <span className="text-[0.875rem] font-medium">Google Drive</span>
                     {syncStatus?.gdriveConnected && syncStatus.gdriveAccountEmail && (
                       <span className="ml-2 text-[0.75rem] text-[var(--muted)] truncate">
                         {syncStatus.gdriveAccountEmail}
@@ -2306,29 +2283,25 @@ export function SettingsScreen({
                   <span className="text-[0.75rem] text-[var(--muted)] tabular-nums">
                     {syncStatus?.gdriveConnected
                       ? syncStatus.lastGdriveSyncedAt
-                        ? `Synced ${formatTimestamp(new Date(syncStatus.lastGdriveSyncedAt), timeFormat)}`
-                        : "Connected · Not synced yet"
+                        ? `Saved ${formatTimestamp(new Date(syncStatus.lastGdriveSyncedAt), timeFormat)}`
+                        : "No backup yet"
                       : syncStatus?.gdriveCredentialsConfigured
                         ? "Not connected"
-                        : "OAuth unconfigured"}
+                        : "Not available in this build"}
                   </span>
                 </div>
                 <p className="mb-2 text-[0.8125rem] text-[var(--text-secondary)]">
-                  Manual restore only (no cloud server) — click <strong>Sync now</strong> before
-                  switching devices.
+                  {syncStatus?.gdriveConnected
+                    ? "Press Sync now before you switch devices."
+                    : "Keeps backups in a private app folder. StudyNexus can't see your other files."}
                 </p>
 
                 <div className="flex flex-wrap items-center gap-1.5">
                   {!syncStatus?.gdriveConnected ? (
                     <button
                       type="button"
-                      className="sn-btn sn-btn-primary"
+                      className="sn-btn"
                       disabled={busySync || !syncStatus?.gdriveCredentialsConfigured}
-                      title={
-                        syncStatus?.gdriveCredentialsConfigured
-                          ? "Sign in with Google (StudyNexus can only open its own hidden app folder)"
-                          : "Configure STUDYNEXUS_GDRIVE_CLIENT_ID and STUDYNEXUS_GDRIVE_CLIENT_SECRET in .env or build secrets to enable."
-                      }
                       onClick={() => void handleConnectGoogleDrive()}
                     >
                       {busySync ? "Connecting…" : "Connect Google Drive"}
@@ -2337,7 +2310,7 @@ export function SettingsScreen({
                     <>
                       <button
                         type="button"
-                        className="sn-btn sn-btn-primary px-2.5 text-[0.75rem]"
+                        className="sn-btn"
                         disabled={busySync}
                         onClick={() => void handleSyncTarget("gdrive")}
                       >
@@ -2345,14 +2318,9 @@ export function SettingsScreen({
                       </button>
                       <button
                         type="button"
-                        className="sn-btn px-2.5 text-[0.75rem]"
+                        className="sn-btn"
                         disabled={busySync}
                         aria-expanded={Boolean(pendingGdrivePreview)}
-                        title={
-                          pendingGdrivePreview
-                            ? "Close snapshot preview"
-                            : "Preview & restore latest Google Drive snapshot"
-                        }
                         onClick={() => {
                           if (pendingGdrivePreview) {
                             setPendingGdrivePreview(null);
@@ -2365,7 +2333,7 @@ export function SettingsScreen({
                       </button>
                       <button
                         type="button"
-                        className="sn-btn px-2.5 text-[0.75rem]"
+                        className="sn-btn"
                         disabled={busySync || loadingGdriveSnapshots}
                         aria-expanded={showGdriveHistory}
                         onClick={() => void handleToggleGdriveHistory()}
@@ -2377,7 +2345,6 @@ export function SettingsScreen({
                             : "History"}
                       </button>
                       <ConfirmButton
-                        className="px-2.5 text-[0.75rem]"
                         label="Disconnect"
                         confirmLabel="Confirm disconnect"
                         disabled={busySync}
@@ -2429,24 +2396,24 @@ export function SettingsScreen({
                   ref={gdrivePreviewRef}
                   role="dialog"
                   aria-modal="true"
-                  aria-label="Pre-restore snapshot comparison"
+                  aria-label="Compare before restoring"
                   className="mt-3 border border-[var(--border-strong)] bg-[var(--bg-subtle)] p-3.5 rounded-[var(--radius-sm)] space-y-2.5"
                 >
                   <div className="text-[0.8125rem] font-medium">
                     Restore preview:{" "}
                     <span className="text-[0.75rem]">
-                      {pendingGdrivePreview.preview.snapshotName ?? "Google Drive snapshot"}
+                      {pendingGdrivePreview.preview.snapshotName ?? "Google Drive backup"}
                     </span>
                   </div>
                   {pendingGdrivePreview.preview.warnsFewerData && (
                     <div className="rounded-[var(--radius-sm)] border border-[var(--amber)] bg-[var(--surface)] px-2.5 py-1.5 text-[0.75rem] text-[var(--amber)]">
-                      Warning: This snapshot has fewer roadmaps or study sessions than your local database.
+                      This backup has fewer roadmaps or sessions than you have now.
                     </div>
                   )}
                   <div className="grid grid-cols-3 gap-1.5 text-[0.75rem] tabular-nums">
-                    <span className="text-[var(--muted)]">Entity</span>
-                    <span className="text-[var(--muted)]">Local</span>
-                    <span className="text-[var(--muted)]">Snapshot</span>
+                    <span />
+                    <span className="text-[var(--muted)]">Now</span>
+                    <span className="text-[var(--muted)]">Backup</span>
                     <span>Roadmaps</span>
                     <span>{pendingGdrivePreview.preview.local.roadmaps}</span>
                     <span>{pendingGdrivePreview.preview.snapshot.roadmaps}</span>
@@ -2511,7 +2478,7 @@ export function SettingsScreen({
               {syncStatus?.hasPreRestoreSafetyBackup && (
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border border-[var(--border)] rounded-[var(--radius-sm)] px-3 py-2">
                   <span className="text-[0.75rem] text-[var(--muted)]">
-                    Safety copy saved before your last Replace all or Clear all.
+                    A safety copy from before your last replace or clear.
                   </span>
                   <ConfirmButton
                     label="Undo last replace"
@@ -2522,58 +2489,39 @@ export function SettingsScreen({
                 </div>
               )}
 
-              <details className="mt-3 border border-[var(--border)] rounded-[var(--radius-sm)] px-3 py-2 text-[0.75rem] text-[var(--muted)]">
-                <summary className="cursor-pointer font-medium text-[var(--text-primary)]">
-                  How sync &amp; privacy work
-                </summary>
-                <ul className="mt-2 list-disc pl-4 space-y-1.5 leading-relaxed">
+              <div className="mt-3">
+                <Details summary="How backups work">
                   <li>
-                    <strong className="text-[var(--text-primary)]">What&apos;s automatic:</strong>{" "}
-                    Desktop uploads a compressed snapshot on a full quit (not when minimized to the
-                    tray) and once daily after a completed session. Restores <em>never</em> run
-                    automatically on startup, so your local database is never silently overwritten.
+                    Backups are saved when you quit the app fully, not when it stays in the tray.
+                    Nothing is restored until you choose to.
                   </li>
                   <li>
-                    <strong className="text-[var(--text-primary)]">Best multi-device habit:</strong>{" "}
-                    Use one device as your primary hub (usually Desktop). Before switching, fully
-                    quit Desktop (or click <strong>Sync now</strong> if kept in the tray, or sync
-                    from Android), then run <strong>Preview latest</strong> (or{" "}
-                    <strong>History → Preview → Replace all</strong>) on the other device so edits
-                    and deletions stay 1:1.
+                    <strong>Moving to another device:</strong> press Sync now here, then Preview
+                    latest and Replace all there.
                   </li>
                   <li>
-                    <strong className="text-[var(--text-primary)]">
-                      Studied offline on both devices?
-                    </strong>{" "}
-                    Choose <strong>Merge</strong> instead of <em>Replace all</em> to combine
-                    roadmaps, sessions, and tasks from both devices. If both devices changed the
-                    same item, the newer change is kept. Items deleted on only one device come back.
+                    <strong>Studied on both devices?</strong> Choose Merge. The newer change wins,
+                    but things you deleted on only one of them come back.
                   </li>
                   <li>
-                    <strong className="text-[var(--text-primary)]">Built-in safety net:</strong>{" "}
-                    Every <em>Replace all</em> automatically saves a local pre-restore backup first (
-                    <strong>Undo last replace</strong>), and <strong>History</strong> keeps up to{" "}
-                    <strong>7 snapshots per device</strong> labeled by{" "}
-                    <code>Desktop</code> /{" "}
-                    <code>Android</code>.
+                    Replace all saves a safety copy first, so you can undo it. Google Drive keeps 7
+                    backups for each device.
                   </li>
                   <li>
-                    <strong className="text-[var(--text-primary)]">What backups contain:</strong>{" "}
-                    Backups are not encrypted and include the full web address of each calendar
-                    feed. Anyone with a private calendar link can read that calendar, so don&apos;t
-                    share backup files that contain one.
+                    Backups are not encrypted and include your calendar links. Don&apos;t share a
+                    file with a private calendar in it.
                   </li>
-                </ul>
-              </details>
+                </Details>
+              </div>
 
               {pendingCloudRestore && (
                 <div className="mt-3 border border-[var(--border)] bg-[var(--bg-subtle)] p-3 flex flex-wrap items-center justify-between gap-2.5 rounded-[var(--radius-sm)]">
                   <span className="text-[0.8125rem]">
-                    Restore latest{" "}
+                    Restore the latest{" "}
                     <strong>
-                      {pendingCloudRestore === "local" ? "local folder" : "Google Drive"}
+                      {pendingCloudRestore === "local" ? "folder" : "Google Drive"}
                     </strong>{" "}
-                    snapshot?
+                    backup?
                   </span>
                   <div className="flex flex-wrap gap-2 shrink-0">
                     <button
@@ -2615,7 +2563,7 @@ export function SettingsScreen({
       setBusyDesktop(true);
       const next = await api.updateDesktopPrefs(patch);
       setDesktopPrefs(next);
-      onNotify("Desktop preference updated.");
+      onNotify("Setting saved.");
     } catch (err) {
       onError(formatError(err));
     } finally {
@@ -2687,7 +2635,7 @@ export function SettingsScreen({
       setGdriveSnapshots(list);
       if (list.length === 0) {
         setShowGdriveHistory(false);
-        onNotify("No StudyNexus snapshots found in Google Drive.");
+        onNotify("No StudyNexus backups found in Google Drive.");
       } else {
         setShowGdriveHistory(true);
       }
@@ -2838,7 +2786,7 @@ export function SettingsScreen({
       if (!picked) return;
       const next = await api.configureLocalSync(true, picked);
       setSyncStatus(next);
-      onNotify("Local sync folder enabled.");
+      onNotify("Backup folder set.");
     } catch (err) {
       onError(formatError(err));
     } finally {
@@ -2851,7 +2799,7 @@ export function SettingsScreen({
       setBusySync(true);
       const next = await api.configureLocalSync(true, path);
       setSyncStatus(next);
-      onNotify(`Local sync set to ${label}.`);
+      onNotify(`Backups now go to ${label}.`);
     } catch (err) {
       onError(formatError(err));
     } finally {
@@ -2864,7 +2812,7 @@ export function SettingsScreen({
       setBusySync(true);
       const next = await api.configureLocalSync(enabled, syncStatus?.localSyncDir);
       setSyncStatus(next);
-      onNotify(enabled ? "Automatic local sync enabled." : "Automatic local sync paused.");
+      onNotify(enabled ? "Automatic folder backup is on." : "Automatic folder backup is off.");
     } catch (err) {
       onError(formatError(err));
     } finally {
@@ -2895,8 +2843,8 @@ export function SettingsScreen({
       }
       onNotify(
         target === "local"
-          ? "Saved compressed snapshot to local folder."
-          : "Uploaded compressed snapshot to Google Drive.",
+          ? "Saved a backup to your folder."
+          : "Saved a backup to Google Drive.",
       );
     } catch (err) {
       onError(formatError(err));
@@ -3059,7 +3007,7 @@ export function SettingsScreen({
         fileName,
         raw,
         "json",
-        "Export JSON Backup",
+        "Export backup",
       );
       if (savedPath) {
         onNotify(`Saved backup to ${savedPath}`);

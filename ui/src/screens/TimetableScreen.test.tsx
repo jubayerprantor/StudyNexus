@@ -97,11 +97,11 @@ it("names an imported calendar after the file's own calendar name", async () => 
     addIcsFileSource: addIcsFileSource as never,
   });
   await userEvent.click(await screen.findByRole("tab", { name: /feeds|calendars/i }));
-  await userEvent.click(screen.getByRole("tab", { name: /file/i }));
+  await userEvent.click(screen.getByRole("button", { name: "From a file" }));
   const ics = "BEGIN:VCALENDAR\r\nX-WR-CALNAME:Fall Routine\r\nEND:VCALENDAR\r\n";
   const file = new File([ics], "export.ics", { type: "text/calendar" });
   file.text = async () => ics; // jsdom's File has no text().
-  await userEvent.upload(screen.getByLabelText(/Choose .ics file/), file);
+  await userEvent.upload(screen.getByLabelText(/Choose calendar file/), file);
   expect(addIcsFileSource).toHaveBeenCalledWith(expect.objectContaining({ name: "Fall Routine" }));
 });
 
@@ -130,12 +130,12 @@ it("edits how a dated routine repeats", async () => {
   );
 });
 
-it("keeps a Sunday with classes in the 5-Day view", async () => {
+it("keeps a Sunday with classes in the 5-day view", async () => {
   const [day] = week(0).days;
   const sunday = { ...day, date: "2026-12-27", weekdayLabel: "Sun", isToday: false };
   const saturday = { ...sunday, date: "2026-12-26", weekdayLabel: "Sat", entries: [] };
   renderTimetable(async (offset = 0) => ({ ...week(offset), days: [day, saturday, sunday] }));
-  await userEvent.click(await screen.findByRole("button", { name: "5-Day" }));
+  await userEvent.click(await screen.findByRole("button", { name: "5 days" }));
   expect(screen.getByText("Sun")).toBeInTheDocument();
   expect(screen.queryByText("Sat")).not.toBeInTheDocument();
 });

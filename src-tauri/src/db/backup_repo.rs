@@ -405,8 +405,12 @@ pub fn import_backup_json_guarded(
 }
 
 /// Exports a single roadmap's milestones and topics as a Markdown table compatible
-/// with `parse_markdown_table`.
-pub fn export_roadmap_markdown(conn: &Connection, roadmap_id: &str) -> Result<String, DbError> {
+/// with `parse_markdown_table`. Without `with_progress` every topic is left unticked.
+pub fn export_roadmap_markdown(
+    conn: &Connection,
+    roadmap_id: &str,
+    with_progress: bool,
+) -> Result<String, DbError> {
     let detail = get_roadmap(conn, roadmap_id)?;
     let mut out = format!("# {}\n\n", detail.roadmap.name);
     if let Some(ref desc) = detail.roadmap.description {
@@ -425,7 +429,11 @@ pub fn export_roadmap_markdown(conn: &Connection, roadmap_id: &str) -> Result<St
             ms.topics
                 .iter()
                 .map(|t| {
-                    let prefix = if t.done { "[x]" } else { "[ ]" };
+                    let prefix = if t.done && with_progress {
+                        "[x]"
+                    } else {
+                        "[ ]"
+                    };
                     format!("{prefix} {}", escape_topic_cell(&t.title))
                 })
                 .collect::<Vec<_>>()

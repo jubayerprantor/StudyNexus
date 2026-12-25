@@ -149,7 +149,7 @@ export function CompanionWidget({
           role="alert"
           className="absolute inset-x-0 top-0 z-10 flex items-start gap-1.5 border-b border-[var(--danger)] bg-[var(--surface)] px-3 py-1.5 text-[0.75rem] leading-snug text-[var(--danger)]"
         >
-          <span className="min-w-0 flex-1 line-clamp-2 break-words" title={error}>
+          <span className="min-w-0 flex-1 line-clamp-2 break-words" data-tip={error}>
             {error}
           </span>
           <button

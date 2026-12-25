@@ -7,6 +7,7 @@ import type {
   TodayOverview,
 } from "../types";
 import { formatDuration, formatError, formatHours } from "../utils/format";
+import { Segmented } from "../components/Segmented";
 import { formatDay } from "../utils/repeat";
 import { listAllSessions } from "../utils/sessions";
 
@@ -217,9 +218,8 @@ export function AnalyticsScreen({
     return (
       <section className="sn-screen-fit" aria-labelledby={headingId}>
         <header className="pb-3">
-          <p className="sn-kicker">Analytics</p>
-          <h1 id={headingId} className="sn-page-title mt-1">
-            Study pace &amp; consistency
+          <h1 id={headingId} className="sn-page-title">
+            Analytics
           </h1>
         </header>
         <div className="sn-empty-block text-[0.875rem] text-[var(--text-secondary)]">
@@ -264,15 +264,14 @@ export function AnalyticsScreen({
     <section className="sn-screen-fit" aria-labelledby={headingId}>
       <header className="flex flex-wrap items-end justify-between gap-4 pb-3">
         <div>
-          <p className="sn-kicker">Analytics</p>
-          <h1 id={headingId} className="sn-page-title mt-1">
-            Study pace &amp; consistency
+          <h1 id={headingId} className="sn-page-title">
+            Analytics
           </h1>
         </div>
         {stats && (
           <div className="text-[0.75rem] text-[var(--muted)] tabular-nums">
-            {formatHours(stats.totalMinutes)} lifetime · {stats.displayStreak}d streak (best{" "}
-            {stats.longestStreak}d) · {stats.consistency30dPct}% 30d consistency
+            {formatHours(stats.totalMinutes)} in total · {stats.displayStreak}-day streak (best{" "}
+            {stats.longestStreak})
           </div>
         )}
       </header>
@@ -302,8 +301,7 @@ export function AnalyticsScreen({
         <div className="sn-empty-block">
           <h2 className="text-sm font-semibold">No study history yet.</h2>
           <p className="mt-1 text-[0.875rem] text-[var(--text-secondary)]">
-            Complete your first focus session (60 seconds or longer) to populate rhythm,
-            patterns, and roadmap velocity.
+            Finish a focus session of a minute or more and your charts start here.
           </p>
         </div>
       ) : (
@@ -316,30 +314,23 @@ export function AnalyticsScreen({
                   <div>
                     <h2 className="sn-section-label">Focus rhythm</h2>
                     <p className="text-[0.8125rem] text-[var(--text-secondary)] mt-0.5">
-                      {derived.weeks}-week activity scaled to{" "}
-                      {formatDuration(stats.dailyGoalMinutes)} daily goal
+                      The strongest color means you reached your goal of{" "}
+                      {formatDuration(stats.dailyGoalMinutes)}
                     </p>
                   </div>
 
                   <div className="flex items-center gap-4">
-                    <div className="inline-flex items-center border border-[var(--border)] rounded-[var(--radius-md)] overflow-hidden">
-                      {(["3M", "6M", "1Y"] as const).map((r, idx) => (
-                        <button
-                          key={r}
-                          type="button"
-                          className={`px-2.5 min-h-[34px] text-[0.75rem] cursor-pointer ${
-                            idx > 0 ? "border-l border-[var(--border)]" : ""
-                          } ${
-                            heatRange === r
-                              ? "bg-[var(--surface-active)] text-[var(--text-main)]"
-                              : "text-[var(--muted)] hover:text-[var(--text-main)]"
-                          }`}
-                          onClick={() => setHeatRange(r)}
-                        >
-                          {r}
-                        </button>
-                      ))}
-                    </div>
+                    <Segmented
+                      small
+                      label="Range"
+                      options={[
+                        { id: "3M", label: "3M", tip: "3 months" },
+                        { id: "6M", label: "6M", tip: "6 months" },
+                        { id: "1Y", label: "1Y", tip: "1 year" },
+                      ]}
+                      value={heatRange}
+                      onChange={setHeatRange}
+                    />
 
                     <div className="hidden sm:flex items-center gap-1 text-[0.75rem] text-[var(--muted)]">
                       <span>Less</span>
@@ -380,7 +371,7 @@ export function AnalyticsScreen({
                           className="sn-heat-cell"
                           data-level={day.level}
                           data-future={day.isFuture}
-                          title={label}
+                          data-tip={label}
                           aria-label={label}
                         />
                       );
@@ -402,9 +393,9 @@ export function AnalyticsScreen({
                     </div>
                   </div>
                   <div>
-                    <div className="section-lbl">Momentum</div>
+                    <div className="section-lbl">Consistency (30d)</div>
                     <div className="mt-1 text-base font-semibold tabular-nums">
-                      {data.consistencyPercent}% consistency
+                      {data.consistencyPercent}% of planned days
                     </div>
                   </div>
                 </div>
@@ -443,7 +434,7 @@ export function AnalyticsScreen({
                 </div>
 
                 <div className="sn-card p-4 flex flex-col justify-between gap-3">
-                  <div className="sn-section-label">Comparative analysis</div>
+                  <div className="sn-section-label">This month</div>
                   <div>
                     <div className="text-xl font-semibold tabular-nums">
                       {formatHours(derived.thisMonthMins)}
@@ -463,25 +454,18 @@ export function AnalyticsScreen({
 
                 <div className="sn-card p-4 flex flex-col justify-between gap-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="sn-section-label">All-time completion</span>
-                    <div className="inline-flex border border-[var(--border)] rounded-[var(--radius-sm)] overflow-hidden">
-                      {(["roadmaps", "milestones", "topics"] as const).map((k, idx) => (
-                        <button
-                          key={k}
-                          type="button"
-                          className={`px-2 py-1 text-[0.75rem] capitalize cursor-pointer ${
-                            idx > 0 ? "border-l border-[var(--border)]" : ""
-                          } ${
-                            completionKind === k
-                              ? "bg-[var(--surface-active)] text-[var(--text-main)]"
-                              : "text-[var(--muted)]"
-                          }`}
-                          onClick={() => setCompletionKind(k)}
-                        >
-                          {k}
-                        </button>
-                      ))}
-                    </div>
+                    <span className="sn-section-label">Completed</span>
+                    <Segmented
+                      small
+                      label="What to count"
+                      options={[
+                        { id: "roadmaps", label: "Roadmaps" },
+                        { id: "milestones", label: "Milestones" },
+                        { id: "topics", label: "Topics" },
+                      ]}
+                      value={completionKind}
+                      onChange={setCompletionKind}
+                    />
                   </div>
 
                   <div>
@@ -494,10 +478,10 @@ export function AnalyticsScreen({
                     </div>
                     <div className="text-xs text-[var(--muted)] mt-1">
                       {completionKind === "roadmaps"
-                        ? "Completed roadmaps"
+                        ? "Roadmaps finished"
                         : completionKind === "milestones"
-                          ? "Milestones reached"
-                          : "Topics completed all-time"}
+                          ? "Milestones finished"
+                          : "Topics finished"}
                     </div>
                   </div>
                 </div>
@@ -520,7 +504,7 @@ export function AnalyticsScreen({
                       <div
                         key={hr}
                         className="sn-stem-col"
-                        title={`${String(hr).padStart(2, "0")}:00 — ${formatDuration(mins)}`}
+                        data-tip={`${String(hr).padStart(2, "0")}:00 — ${formatDuration(mins)}`}
                       >
                         {mins > 0 && (
                           <>
@@ -564,7 +548,7 @@ export function AnalyticsScreen({
                                 mins > 0 ? "var(--accent)" : "var(--border)",
                               opacity: mins > 0 ? 0.35 + ratio * 0.65 : 1,
                             }}
-                            title={`${label}: ${formatDuration(mins)}`}
+                            data-tip={`${label}: ${formatDuration(mins)}`}
                           />
                         </div>
                         <span className="text-[0.75rem] text-[var(--muted)]">{label}</span>
@@ -629,16 +613,16 @@ export function AnalyticsScreen({
 
               {/* Routine Adherence & Workload */}
               <div className="sn-card p-4 flex flex-col justify-between gap-3">
-                <div className="sn-section-label">Routine adherence &amp; workload</div>
+                <div className="sn-section-label">Planned and studied</div>
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <div className="section-lbl">Planned weekly</div>
+                    <div className="section-lbl">Planned this week</div>
                     <div className="text-xl font-semibold tabular-nums mt-0.5">
                       {formatHours(plannedWeekMins)}
                     </div>
                   </div>
                   <div>
-                    <div className="section-lbl">Actual this week</div>
+                    <div className="section-lbl">Studied this week</div>
                     <div className="text-xl font-semibold tabular-nums mt-0.5">
                       {formatHours(actualWeekMins)}
                     </div>
@@ -646,7 +630,7 @@ export function AnalyticsScreen({
                 </div>
                 <div>
                   <div className="flex justify-between text-xs mb-1">
-                    <span className="text-[var(--text-secondary)]">Workload adherence</span>
+                    <span className="text-[var(--text-secondary)]">Of your plan</span>
                     <span className="tabular-nums">{adherencePct}%</span>
                   </div>
                   <div className="sn-meter">
@@ -676,7 +660,7 @@ export function AnalyticsScreen({
                             <th scope="col">Progress</th>
                             <th scope="col">Duration</th>
                             <th scope="col">Topics</th>
-                            <th scope="col">Velocity / Est.</th>
+                            <th scope="col">Pace</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -695,7 +679,7 @@ export function AnalyticsScreen({
                                 <td>
                                   <button
                                     type="button"
-                                    className="sn-btn-quiet px-0 text-[var(--ink)] font-medium gap-2"
+                                    className="sn-btn-quiet px-0 text-left text-[var(--ink)] font-medium gap-2"
                                     onClick={() => onOpenRoadmap(row.roadmapId!)}
                                   >
                                     <span
@@ -731,7 +715,7 @@ export function AnalyticsScreen({
                                     : "—"}
                                 </td>
                                 <td
-                                  className={`text-xs ${
+                                  className={`text-xs whitespace-nowrap ${
                                     row.paceLabel === "Behind pace"
                                       ? "text-[var(--amber)] font-medium"
                                       : "text-[var(--muted)]"
@@ -749,7 +733,7 @@ export function AnalyticsScreen({
                 </div>
                 {personalRow && personalRow.sessionCount > 0 && (
                   <p className="text-[0.75rem] text-[var(--muted)] tabular-nums px-1">
-                    Personal / Unlinked: {formatHours(personalRow.totalMinutes)} across{" "}
+                    Personal sessions: {formatHours(personalRow.totalMinutes)} across{" "}
                     {personalRow.sessionCount} session{personalRow.sessionCount === 1 ? "" : "s"}
                   </p>
                 )}

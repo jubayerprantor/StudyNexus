@@ -586,7 +586,7 @@ export function App() {
     [isFloatWindow, pushToast],
   );
 
-  // Bind Ctrl+K / Cmd+K for Command Palette, [ for sidebar collapse, and Ctrl/Cmd + / - / 0 for native zoom.
+  // Bind Ctrl+K / Cmd+K for search, [ for sidebar collapse, and Ctrl/Cmd + / - / 0 for native zoom.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!isFloatWindow && (e.ctrlKey || e.metaKey) && !e.altKey) {

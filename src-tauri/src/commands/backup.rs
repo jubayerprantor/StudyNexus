@@ -114,11 +114,13 @@ pub fn import_backup_json<R: Runtime>(
 pub fn export_roadmap_markdown(
     state: State<'_, AppState>,
     roadmap_id: String,
+    with_progress: bool,
 ) -> Result<String, CommandError> {
     let db = state.lock_db()?;
     Ok(backup_repo::export_roadmap_markdown(
         db.conn(),
         &roadmap_id,
+        with_progress,
     )?)
 }
 

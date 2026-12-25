@@ -70,3 +70,11 @@ export const EditIcon = lineIcon("M4 20l1-4L16 5l3 3L8 19zM13.5 7.5l3 3");
 export const ArrowUpIcon = lineIcon("M12 19V5M6 11l6-6 6 6");
 export const ArrowDownIcon = lineIcon("M12 5v14M6 13l6 6 6-6");
 export const ChevronDownIcon = lineIcon("M6 9l6 6 6-6");
+
+export function MoreIcon() {
+  return (
+    <svg width={16} height={16} {...BASE_SVG_PROPS} strokeWidth={3}>
+      <path d="M5 12h.01M12 12h.01M19 12h.01" />
+    </svg>
+  );
+}

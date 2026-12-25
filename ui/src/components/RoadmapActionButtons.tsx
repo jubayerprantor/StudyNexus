@@ -2,6 +2,7 @@ import type { RoadmapSummary } from "../types";
 import { describeDeletion, type RoadmapActions } from "../utils/roadmapActions";
 import { ConfirmButton } from "./ConfirmButton";
 import { IconButton } from "./IconButton";
+import { MenuButton } from "./MenuButton";
 import { ArchiveIcon, ExportIcon, PinIcon, RestoreIcon, TrashIcon } from "./Icons";
 
 interface RoadmapActionButtonsProps {
@@ -15,11 +16,22 @@ interface RoadmapActionButtonsProps {
 export function RoadmapActionButtons({ roadmap, actions, onGone }: RoadmapActionButtonsProps) {
   const { name, isPinned } = roadmap;
   const exportButton = (
-    <IconButton
+    <MenuButton
       icon={<ExportIcon />}
-      tip="Export as Markdown"
-      label={`Export ${name} as Markdown`}
-      onClick={() => void actions.exportMarkdown(roadmap)}
+      label="Export"
+      name={`Export ${name}`}
+      items={[
+        {
+          label: "Fresh copy",
+          detail: "Nothing ticked, ready to share or start again",
+          onSelect: () => void actions.exportMarkdown(roadmap, false),
+        },
+        {
+          label: "With my progress",
+          detail: "Keeps the topics you have ticked",
+          onSelect: () => void actions.exportMarkdown(roadmap, true),
+        },
+      ]}
     />
   );
 

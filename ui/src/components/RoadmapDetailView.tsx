@@ -18,6 +18,8 @@ import { MarkdownMath } from "./MarkdownMath";
 import { RoadmapActionButtons } from "./RoadmapActionButtons";
 import { IconButton } from "./IconButton";
 import { ArrowDownIcon, ArrowUpIcon, EditIcon, TrashIcon } from "./Icons";
+import { Segmented } from "./Segmented";
+import { TopicActions } from "./TopicActions";
 import { TopicDrawer } from "./TopicDrawer";
 
 interface RoadmapDetailViewProps {
@@ -131,7 +133,6 @@ export function RoadmapDetailView({
 }: RoadmapDetailViewProps) {
   const [detail, setDetail] = useState<RoadmapDetail | null>(null);
   const [loading, setLoading] = useState(true);
-  const [expandedTopicMenuId, setExpandedTopicMenuId] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<"list" | "notes" | "study-sheet">("list");
   const [scratchpadMode, setScratchpadMode] = useState<"write" | "preview">("write");
   const [drawerState, setDrawerState] = useState<{
@@ -176,7 +177,6 @@ export function RoadmapDetailView({
   const { hiddenKeys, scheduleDelete } = pendingDeletes;
 
   const headingId = useId();
-  const [moveMenuTopicId, setMoveMenuTopicId] = useState<string | null>(null);
   const scratchpadId = useId();
   const resFormId = useId();
   const resTitleId = useId();
@@ -665,9 +665,8 @@ export function RoadmapDetailView({
     if (!targetMilestoneId) return;
     try {
       await api.moveTopicToMilestone(topicId, targetMilestoneId);
-      setExpandedTopicMenuId(null);
       await Promise.all([loadDetail(), onDataChanged()]);
-      onNotify("Moved topic to selected milestone");
+      onNotify("Moved topic to the other milestone");
     } catch (err) {
       onError(formatError(err));
     }
@@ -784,14 +783,14 @@ export function RoadmapDetailView({
                 onChange={(e) => setTargetDaysDraft(Number(e.target.value))}
               />
               <p className="mt-1 text-[0.8125rem] text-[var(--text-secondary)]">
-                Auto-recalculates from milestone durations when milestones change.
+                Updates by itself when you change milestones.
               </p>
             </div>
           </div>
 
           <div className="border-t border-[var(--border)] pt-4">
             <fieldset className="border-0 p-0">
-              <legend className="section-lbl mb-2.5">Roadmap color</legend>
+              <legend className="section-lbl mb-1">Color</legend>
               <ColorSwatches value={roadmap.color.toUpperCase()} onChange={(hex) => void handlePickSwatch(hex)} />
             </fieldset>
           </div>
@@ -854,7 +853,7 @@ export function RoadmapDetailView({
               className="sn-btn sn-btn-primary"
               onClick={() => void handleExportStudySheet()}
             >
-              Export Study Sheet (.md)
+              Export study sheet
             </button>
           </div>
 
@@ -874,8 +873,8 @@ export function RoadmapDetailView({
                       <ResourceTypeBadge type={r.type} />
                       <button
                         type="button"
-                        className="text-[var(--accent)] hover:underline cursor-pointer text-left"
-                        title={r.url}
+                        className="text-[var(--text-primary)] hover:underline cursor-pointer text-left"
+                        data-tip={r.url}
                         onClick={() => handleOpenExternal(r.url)}
                       >
                         ↗ {r.title}
@@ -888,7 +887,7 @@ export function RoadmapDetailView({
 
           {milestones.length === 0 ? (
             <p className="text-sm text-[var(--text-secondary)]">
-              No milestones or topic notes yet. Switch to List to add milestones and open topic drawers.
+              No milestones or topic notes yet. Switch to List to add milestones and open their notes.
             </p>
           ) : (
             milestones.map((ms, msIdx) => (
@@ -950,8 +949,8 @@ export function RoadmapDetailView({
                             <li key={`${res.url}-${idx}`}>
                               <button
                                 type="button"
-                                className="text-xs text-[var(--accent)] hover:underline cursor-pointer"
-                                title={res.url}
+                                className="text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline cursor-pointer"
+                                data-tip={res.url}
                                 onClick={() => handleOpenExternal(res.url)}
                               >
                                 ↗ {res.title}
@@ -1058,7 +1057,7 @@ export function RoadmapDetailView({
                   {ms.topics.length === 0 ? (
                     <p className="py-2 text-[0.8125rem] text-[var(--text-secondary)]">No topics in this milestone.</p>
                   ) : (
-                    <ul>
+                    <ul className="sn-topic-rows">
                       {ms.topics.map((topic, tIdx) => (
                         <li key={topic.id} className="sn-nextup-row">
                           <CheckButton
@@ -1114,7 +1113,21 @@ export function RoadmapDetailView({
                             )}
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-1">
+                          <TopicActions
+                            title={topic.title}
+                            isFirst={tIdx === 0}
+                            isLast={tIdx === ms.topics.length - 1}
+                            otherMilestones={milestones.flatMap((m, mIdx) =>
+                              m.id === ms.id ? [] : [{ id: m.id, label: `${mIdx + 1}. ${m.title}` }],
+                            )}
+                            onRename={() => {
+                              setRenamingTopicId(topic.id);
+                              setRenameTopicDraft(topic.title);
+                            }}
+                            onMove={(delta) => void handleMoveTopic(ms.id, topicIds, tIdx, delta)}
+                            onMoveToMilestone={(id) => void handleMoveTopicToMilestone(topic.id, id)}
+                            onRemove={() => void handleDeleteTopic(topic.id, topic.title)}
+                          >
                             <div className="sn-topic-tray" role="group" aria-label="Topic notes and resources">
                               <button
                                 type="button"
@@ -1208,91 +1221,7 @@ export function RoadmapDetailView({
                                 Focus
                               </button>
                             )}
-                            {expandedTopicMenuId === topic.id && (
-                              <>
-                                <button
-                                  type="button"
-                                  className="sn-btn-quiet"
-                                  onClick={() => {
-                                    setRenamingTopicId(topic.id);
-                                    setRenameTopicDraft(topic.title);
-                                  }}
-                                >
-                                  Rename
-                                </button>
-                                <button
-                                  type="button"
-                                  className="sn-btn-quiet"
-                                  disabled={tIdx === 0}
-                                  onClick={() => void handleMoveTopic(ms.id, topicIds, tIdx, -1)}
-                                >
-                                  Up
-                                </button>
-                                <button
-                                  type="button"
-                                  className="sn-btn-quiet"
-                                  disabled={tIdx === ms.topics.length - 1}
-                                  onClick={() => void handleMoveTopic(ms.id, topicIds, tIdx, 1)}
-                                >
-                                  Down
-                                </button>
-                                {milestones.length > 1 && (
-                                  <div className="relative">
-                                    <button
-                                      type="button"
-                                      className="sn-btn-quiet"
-                                      aria-expanded={moveMenuTopicId === topic.id}
-                                      onClick={() =>
-                                        setMoveMenuTopicId((prev) =>
-                                          prev === topic.id ? null : topic.id,
-                                        )
-                                      }
-                                    >
-                                      Move to Milestone…
-                                    </button>
-                                    {moveMenuTopicId === topic.id && (
-                                      <div className="absolute right-0 top-full z-30 mt-1 w-56 max-h-56 overflow-y-auto rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] shadow-lg p-1 space-y-0.5">
-                                        {milestones
-                                          .map((m, mIdx) => ({ m, mIdx }))
-                                          .filter(({ m }) => m.id !== ms.id)
-                                          .map(({ m, mIdx }) => (
-                                            <button
-                                              key={m.id}
-                                              type="button"
-                                              className="w-full text-left px-2.5 py-1.5 rounded-[var(--radius-sm)] text-xs truncate hover:bg-[var(--surface-hover)] text-[var(--text-primary)] cursor-pointer"
-                                              onClick={() => {
-                                                setMoveMenuTopicId(null);
-                                                void handleMoveTopicToMilestone(topic.id, m.id);
-                                              }}
-                                            >
-                                              Milestone {mIdx + 1} · {m.title}
-                                            </button>
-                                          ))}
-                                      </div>
-                                    )}
-                                  </div>
-                                )}
-                                <ConfirmButton
-                                  quiet
-                                  label="Remove"
-                                  confirmLabel="Confirm remove"
-                                  onConfirm={() => void handleDeleteTopic(topic.id, topic.title)}
-                                />
-                              </>
-                            )}
-                            <button
-                              type="button"
-                              className="sn-btn-quiet"
-                              aria-expanded={expandedTopicMenuId === topic.id}
-                              onClick={() => {
-                                setExpandedTopicMenuId((prev) =>
-                                  prev === topic.id ? null : topic.id,
-                                );
-                              }}
-                            >
-                              {expandedTopicMenuId === topic.id ? "Less" : "More"}
-                            </button>
-                          </div>
+                          </TopicActions>
                         </li>
                       ))}
                     </ul>
@@ -1359,31 +1288,21 @@ export function RoadmapDetailView({
             <label htmlFor={scratchpadId} className="sn-section-label">
               Roadmap Scratchpad
             </label>
-            <div role="tablist" aria-label="Scratchpad mode" className="sn-mode-bar border-b-0">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={scratchpadMode === "write"}
-                className="sn-mode-tab"
-                onClick={() => setScratchpadMode("write")}
-              >
-                Write
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={scratchpadMode === "preview"}
-                className="sn-mode-tab"
-                onClick={() => {
-                  if (scratchpadDirtyRef.current) {
-                    void flushScratchpad(scratchpad);
-                  }
-                  setScratchpadMode("preview");
-                }}
-              >
-                Preview
-              </button>
-            </div>
+            <Segmented
+              small
+              label="Scratchpad mode"
+              options={[
+                { id: "write", label: "Write" },
+                { id: "preview", label: "Preview" },
+              ]}
+              value={scratchpadMode}
+              onChange={(mode) => {
+                if (mode === "preview" && scratchpadDirtyRef.current) {
+                  void flushScratchpad(scratchpad);
+                }
+                setScratchpadMode(mode);
+              }}
+            />
           </div>
           <span className="text-xs text-[var(--muted)]">{scratchpadStatus}</span>
         </div>
@@ -1392,7 +1311,7 @@ export function RoadmapDetailView({
             autoComplete="off"
             id={scratchpadId}
             className="sn-textarea min-h-[12rem]"
-            placeholder="Notes, key concepts, or formulas for this roadmap (Markdown & KaTeX supported)..."
+            placeholder="Notes, key ideas or formulas for this roadmap. Markdown and math work here."
             value={scratchpad}
             onChange={(e) => handleScratchpadChange(e.target.value)}
             onBlur={() => void flushScratchpad(scratchpad)}
@@ -1501,17 +1420,18 @@ export function RoadmapDetailView({
                         <button
                           type="button"
                           onClick={() => handleOpenExternal(r.url)}
-                          className="block max-w-full truncate text-left text-sm font-medium text-[var(--accent)] hover:underline cursor-pointer"
-                          title={r.url}
+                          className="block max-w-full truncate text-left text-sm font-medium text-[var(--text-primary)] hover:underline cursor-pointer"
+                          data-tip={r.url}
                         >
                           {r.title}
                         </button>
                         <p className="truncate text-xs text-[var(--muted)]">{r.url}</p>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          className="sn-btn"
+                      <div className="sn-row-icons">
+                        <IconButton
+                          icon={<EditIcon />}
+                          tip="Edit"
+                          label={`Edit ${r.title}`}
                           onClick={() => {
                             const lower = r.type.trim().toLowerCase();
                             setEditingResId(r.id);
@@ -1525,18 +1445,16 @@ export function RoadmapDetailView({
                               setEditResCustomType(r.type);
                             }
                           }}
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          className="sn-btn sn-btn-danger"
+                        />
+                        <IconButton
+                          icon={<TrashIcon />}
+                          tip="Remove"
+                          label={`Remove ${r.title}`}
+                          className="sn-btn-quiet-danger"
                           onClick={() =>
                             scheduleDelete(`resource:${r.id}`, r.title, () => api.deleteResource(r.id))
                           }
-                        >
-                          Remove
-                        </button>
+                        />
                       </div>
                     </>
                   )}

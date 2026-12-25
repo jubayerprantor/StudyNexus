@@ -226,7 +226,7 @@ export function Sidebar({
 
       <div className="sn-sidebar-footer">
         <div className="flex items-center justify-between px-2.5 py-1 text-[0.75rem] text-[var(--sidebar-muted)]">
-          <span>Local SQLite</span>
+          <span>Saved on this device</span>
           <button
             type="button"
             className="hover:text-[var(--sidebar-ink)] hover:underline cursor-pointer transition-colors"

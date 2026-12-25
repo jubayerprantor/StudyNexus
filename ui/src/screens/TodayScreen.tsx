@@ -434,7 +434,7 @@ export function TodayScreen({
               </div>
 
               <div>
-                <div className="section-lbl mb-2">Color swatch</div>
+                <div className="section-lbl mb-1">Color</div>
                 <ColorSwatches value={newRmColor} onChange={setNewRmColor} />
               </div>
 
@@ -862,9 +862,16 @@ export function TodayScreen({
                               {entry.title}
                             </div>
                             <div className="mt-0.5 text-[0.75rem] text-[var(--muted)] tabular">
-                              {entry.date !== todayDate && `${formatDay(entry.date)} · `}
-                              {formatClockTime(entry.startTime, timeFormat)}–
-                              {formatClockTime(entry.endTime, timeFormat)}
+                              {entry.date !== todayDate && (
+                                <>
+                                  <span className="whitespace-nowrap">{formatDay(entry.date)}</span>
+                                  {" · "}
+                                </>
+                              )}
+                              <span className="whitespace-nowrap">
+                                {formatClockTime(entry.startTime, timeFormat)}–
+                                {formatClockTime(entry.endTime, timeFormat)}
+                              </span>
                               {entry.roadmapName ? ` · ${entry.roadmapName}` : ""}
                               {lateLabel && (
                                 <>

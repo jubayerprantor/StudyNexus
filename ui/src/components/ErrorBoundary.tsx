@@ -72,11 +72,10 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       >
         <div className="w-full max-w-lg space-y-4">
           <div className="space-y-1">
-            <p className="section-lbl text-[var(--danger)]">Unexpected interface error</p>
-            <h2 className="text-sm font-semibold">Something went wrong rendering this view.</h2>
+            <p className="section-lbl text-[var(--danger)]">Error</p>
+            <h2 className="text-sm font-semibold">This screen stopped working.</h2>
             <p className="text-sm text-[var(--text-secondary)]">
-              Your study data in SQLite is safe. You can reload this view or open the logs folder
-              to share details.
+              Your study data is safe. Reload the screen, or open the logs folder to share details.
             </p>
           </div>
 

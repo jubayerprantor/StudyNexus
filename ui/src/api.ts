@@ -317,8 +317,8 @@ export const api = {
   exportBackupJson: () => invoke<string>("export_backup_json"),
   importBackupJson: (rawJson: string, mode: "merge" | "replace") =>
     invoke<BackupImportSummary>("import_backup_json", { rawJson, mode }),
-  exportRoadmapMarkdown: (roadmapId: string) =>
-    invoke<string>("export_roadmap_markdown", { roadmapId }),
+  exportRoadmapMarkdown: (roadmapId: string, withProgress: boolean) =>
+    invoke<string>("export_roadmap_markdown", { roadmapId, withProgress }),
   saveMarkdownFile: (defaultName: string, content: string) =>
     invoke<string | null>("save_markdown_file", { defaultName, content }),
   saveJsonFile: (

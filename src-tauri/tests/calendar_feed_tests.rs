@@ -158,7 +158,8 @@ fn an_exported_roadmap_imports_unchanged() {
                     ('t2', 'm1', 'C', 0, 1, '2026', '2026');",
         )
         .unwrap();
-    let rows = parse_markdown_table(&export_roadmap_markdown(db.conn(), "r").unwrap()).unwrap();
+    let rows =
+        parse_markdown_table(&export_roadmap_markdown(db.conn(), "r", true).unwrap()).unwrap();
     assert_eq!(rows.len(), 2);
     assert_eq!(
         (rows[0].title.as_str(), rows[0].objective.as_str()),

@@ -114,7 +114,13 @@ it("treats an invalid value as unsaved and does not leave with it", async () => 
 });
 
 it("clears data, keeps themes unless asked, and offers to resume folder backup", async () => {
-  const status = { localSyncEnabled: false, localSyncDir: "D:/Backups", suggestedFolders: [] };
+  const status = {
+    localSyncEnabled: false,
+    localSyncDir: "D:/Backups",
+    localSnapshotCount: 7,
+    suggestedFolders: [],
+  };
+  const syncBackupsNow = vi.fn();
   const clearAllLocalData = vi.fn(async () => {});
   const configureLocalSync = vi.fn(async () => ({ ...status, localSyncEnabled: true }));
   const onNotify = vi.fn();
@@ -126,19 +132,26 @@ it("clears data, keeps themes unless asked, and offers to resume folder backup",
   });
   mockApi({
     clearAllLocalData,
+    syncBackupsNow,
     configureLocalSync: configureLocalSync as never,
     getBackupSyncStatus: (async () => ({ ...status, localPausedAfterClear: true })) as never,
   });
   fireEvent.click(screen.getByRole("tab", { name: /backup/i }));
   const clear = async () => {
     fireEvent.change(screen.getByLabelText(/type delete/i), { target: { value: "DELETE" } });
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: /clear all local/i })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /clear all data/i })));
   };
   await clear();
   fireEvent.click(screen.getByLabelText(/also delete custom themes/i));
   await clear();
   expect(clearAllLocalData.mock.calls).toEqual([[false], [true]]);
   expect(onNotify).toHaveBeenLastCalledWith(expect.stringContaining("Folder backup is paused"));
+
+  // Seven backups are kept, so another one replaces the oldest.
+  expect(syncBackupsNow).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
+  expect(screen.getByRole("button", { name: "Sync anyway?" })).toBeInTheDocument();
+  expect(syncBackupsNow).not.toHaveBeenCalled();
 
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Turn back on" })));
   expect(configureLocalSync).toHaveBeenCalledWith(true, "D:/Backups");

@@ -1,10 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { addDays, addMonths, formatFullDate, monthGrid, todayIso } from "../utils/calendar";
+import { placePopover, useClosePopover } from "../utils/popover";
 import { ChevronDownIcon } from "./Icons";
 
 const WEEKDAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
-const GAP_PX = 4;
-const EDGE_PX = 8;
 
 interface DateFieldProps {
   id?: string;
@@ -34,21 +33,7 @@ export function DateField({
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const valueId = useId();
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const closeOutside = (e: Event) => {
-      if (!rootRef.current?.contains(e.target as Node)) setIsOpen(false);
-    };
-    const close = () => setIsOpen(false);
-    window.addEventListener("pointerdown", closeOutside);
-    window.addEventListener("scroll", close, true);
-    window.addEventListener("resize", close);
-    return () => {
-      window.removeEventListener("pointerdown", closeOutside);
-      window.removeEventListener("scroll", close, true);
-      window.removeEventListener("resize", close);
-    };
-  }, [isOpen]);
+  useClosePopover(isOpen, [rootRef], () => setIsOpen(false));
 
   const closeAndReturn = () => {
     setIsOpen(false);
@@ -115,17 +100,7 @@ function Calendar({ anchor, value, min = "", allowEmpty, onChoose, onClose }: Ca
   const month = activeDay.slice(0, 7);
 
   useLayoutEffect(() => {
-    const box = boxRef.current;
-    const at = anchor.current?.getBoundingClientRect();
-    if (!box || !at) return;
-    // The top layer keeps scroll areas and other panels from cutting it off.
-    box.showPopover?.();
-    const below = at.bottom + GAP_PX;
-    const fitsBelow = below + box.offsetHeight <= window.innerHeight - EDGE_PX;
-    const top = fitsBelow ? below : at.top - box.offsetHeight - GAP_PX;
-    const maxLeft = window.innerWidth - box.offsetWidth - EDGE_PX;
-    box.style.top = `${Math.max(EDGE_PX, top)}px`;
-    box.style.left = `${Math.max(EDGE_PX, Math.min(at.left, maxLeft))}px`;
+    if (boxRef.current && anchor.current) placePopover(boxRef.current, anchor.current, "start");
   }, [anchor]);
 
   // The arrow keys move the focus along. The month buttons keep it.

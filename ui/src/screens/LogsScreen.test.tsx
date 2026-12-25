@@ -66,7 +66,8 @@ it("searches and exports every session, not only the rows on screen", async () =
   expect(await screen.findByText("Session 0.")).toBeInTheDocument();
   expect(screen.queryByText("Session 200.")).not.toBeInTheDocument();
 
-  await userEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+  await userEvent.click(screen.getByRole("button", { name: "Export" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: /Spreadsheet/ }));
   await waitFor(() => expect(saveLogsFile).toHaveBeenCalled());
   expect(saveLogsFile.mock.calls[0][1].split("\n")).toHaveLength(2501);
 
@@ -82,10 +83,10 @@ it("clears the selection when the search changes", async () => {
   await screen.findByText("Trees");
   await userEvent.click(screen.getByRole("button", { name: "Select" }));
   await userEvent.click(screen.getByRole("button", { name: "Select all" }));
-  await userEvent.click(screen.getAllByRole("button", { name: "Delete" })[0]);
+  await userEvent.click(screen.getByRole("button", { name: "Delete" }));
 
   await userEvent.type(search(), "Trees");
   expect(screen.queryByRole("button", { name: "Delete 2?" })).not.toBeInTheDocument();
-  expect(screen.getAllByRole("button", { name: "Delete" })[0]).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
   expect(bulkDeleteSessions).not.toHaveBeenCalled();
 });

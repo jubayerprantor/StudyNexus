@@ -2,6 +2,9 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEven
 import { api } from "../api";
 import { ConfirmButton } from "../components/ConfirmButton";
 import { DateField } from "../components/DateField";
+import { IconButton } from "../components/IconButton";
+import { EditIcon, TrashIcon } from "../components/Icons";
+import { MenuButton } from "../components/MenuButton";
 import { SelectionControls } from "../components/SelectionControls";
 import type { RoadmapSummary, SessionRecord, TimerMode } from "../types";
 import type { PendingDeletes } from "../utils/delayedDelete";
@@ -297,11 +300,10 @@ export function LogsScreen({
 
   return (
     <section className="sn-screen-fit" aria-labelledby={headingId}>
-      <header className="flex flex-wrap items-end justify-between gap-4 pb-3">
+      <header className="flex flex-wrap items-start justify-between gap-4 pb-3">
         <div>
-          <p className="sn-kicker">Logs</p>
-          <h1 id={headingId} className="sn-page-title mt-1">
-            Session history
+          <h1 id={headingId} className="sn-page-title">
+            Logs
           </h1>
           <p className="mt-1 text-[0.8125rem] text-[var(--text-secondary)] tabular-nums">
             {filteredSessions.length} session{filteredSessions.length === 1 ? "" : "s"} &middot;{" "}
@@ -313,7 +315,7 @@ export function LogsScreen({
         <div className="flex items-center gap-5 border border-[var(--border)] rounded-[var(--radius-md)] px-4 py-2 bg-[var(--card-bg)]">
           <div>
             <div className="text-[0.75rem] text-[var(--muted)]">
-              Today&apos;s Total
+              Today
             </div>
             <div className="text-sm font-semibold tabular-nums">
               {formatDuration(summaryStats.todayMins)}
@@ -322,7 +324,7 @@ export function LogsScreen({
           <div className="w-px h-7 bg-[var(--border)]" aria-hidden="true" />
           <div>
             <div className="text-[0.75rem] text-[var(--muted)]">
-              Past 7 Days
+              Past 7 days
             </div>
             <div className="text-sm font-semibold tabular-nums">
               {formatDuration(summaryStats.weekMins)}
@@ -363,22 +365,22 @@ export function LogsScreen({
               >
                 {showAddForm ? "Close" : "+ Log session"}
               </button>
-              <button
-                type="button"
-                className="sn-btn"
+              <MenuButton
+                label="Export"
                 disabled={filteredSessions.length === 0}
-                onClick={() => void handleExportLogs("csv")}
-              >
-                Export CSV
-              </button>
-              <button
-                type="button"
-                className="sn-btn"
-                disabled={filteredSessions.length === 0}
-                onClick={() => void handleExportLogs("md")}
-              >
-                Export MD
-              </button>
+                items={[
+                  {
+                    label: "Spreadsheet",
+                    detail: "A CSV file for Excel or Google Sheets",
+                    onSelect: () => void handleExportLogs("csv"),
+                  },
+                  {
+                    label: "Document",
+                    detail: "A Markdown table for your notes",
+                    onSelect: () => void handleExportLogs("md"),
+                  },
+                ]}
+              />
             </>
           )}
           <SelectionControls
@@ -416,7 +418,7 @@ export function LogsScreen({
           onSubmit={(e) => void handleAddSession(e)}
           className="mb-4 space-y-3 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] p-4"
         >
-          <div className="sn-section-label">Log manual study session</div>
+          <div className="sn-section-label">Log a past session</div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-5">
             <div className="md:col-span-2">
               <label className="section-lbl mb-1 block">Title</label>
@@ -605,7 +607,7 @@ export function LogsScreen({
         </div>
       ) : (
         <div className="sn-table-scroll">
-          <table className="sn-data-table">
+          <table className="sn-data-table sn-log-table">
             <thead>
               <tr>
                 <th scope="col">Date</th>
@@ -613,7 +615,9 @@ export function LogsScreen({
                 <th scope="col">Session</th>
                 <th scope="col">Mode</th>
                 <th scope="col">Duration</th>
-                <th scope="col" className="text-right">{selectMode ? "Select" : "Action"}</th>
+                <th scope="col">
+                  <span className="visually-hidden">{selectMode ? "Select" : "Actions"}</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -769,25 +773,24 @@ export function LogsScreen({
                           <span className="sn-chk-box" aria-hidden="true" />
                         </label>
                       )}
-                      <div className={`inline-flex items-center gap-1 ${selectMode ? "invisible" : ""}`}>
-                        <button
-                          type="button"
-                          className="sn-btn-quiet"
+                      <div className={`sn-row-icons ${selectMode ? "invisible" : ""}`}>
+                        <IconButton
+                          icon={<EditIcon />}
+                          tip="Edit"
+                          label={`Edit ${session.title}`}
                           onClick={() => startEditSession(session)}
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          className="sn-btn-quiet sn-btn-quiet-danger"
+                        />
+                        <IconButton
+                          icon={<TrashIcon />}
+                          tip="Delete"
+                          label={`Delete ${session.title}`}
+                          className="sn-btn-quiet-danger"
                           onClick={() =>
                             scheduleDelete(`session:${session.id}`, session.title, () =>
                               api.deleteSession(session.id),
                             )
                           }
-                        >
-                          Delete
-                        </button>
+                        />
                       </div>
                     </td>
                   </tr>

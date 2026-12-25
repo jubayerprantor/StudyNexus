@@ -96,13 +96,13 @@ export function roadmapActions({ onDataChanged, onNotify, onError }: RoadmapActi
         onDone,
       ),
 
-    exportMarkdown: async (roadmap: RoadmapSummary) => {
+    exportMarkdown: async (roadmap: RoadmapSummary, withProgress: boolean) => {
       try {
-        const markdown = await api.exportRoadmapMarkdown(roadmap.id);
+        const markdown = await api.exportRoadmapMarkdown(roadmap.id, withProgress);
         const message = await saveMarkdown(
           `${fileSlug(roadmap.name)}.md`,
           markdown,
-          `${nameOf([roadmap])} Markdown`,
+          nameOf([roadmap]),
         );
         if (message) onNotify(message);
       } catch (err) {

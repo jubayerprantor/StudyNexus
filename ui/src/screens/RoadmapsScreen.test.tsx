@@ -166,3 +166,16 @@ it("keeps working when one of the selected roadmaps fails", async () => {
   expect(onNotify).toHaveBeenCalledWith('Archived "Algorithms"', expect.any(Function));
   expect(within(screen.getByRole("list")).getByText("Biology")).toBeInTheDocument();
 });
+
+it("exports a fresh copy or one with the ticked topics", async () => {
+  const exportRoadmapMarkdown = vi.fn(async (_id: string, _withProgress: boolean) => "# Biology");
+  mockApi({ exportRoadmapMarkdown, saveMarkdownFile: (async () => null) as never });
+  await press("Export Biology");
+  await userEvent.click(screen.getByRole("menuitem", { name: /Fresh copy/ }));
+  await press("Export Biology");
+  await userEvent.click(screen.getByRole("menuitem", { name: /With my progress/ }));
+  expect(exportRoadmapMarkdown.mock.calls).toEqual([
+    ["b", false],
+    ["b", true],
+  ]);
+});

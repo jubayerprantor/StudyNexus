@@ -853,9 +853,11 @@ fn backup_export_restore_legacy_v3_import_and_markdown_export() {
     assert_eq!(rms[0].total_topics, 2);
 
     // Export Markdown and ensure it parses cleanly.
-    let md = backup_repo::export_roadmap_markdown(db.conn(), &rms[0].id).unwrap();
+    let md = backup_repo::export_roadmap_markdown(db.conn(), &rms[0].id, true).unwrap();
     assert!(md.contains("Ownership"));
     assert!(md.contains("[x] Moves"));
+    let fresh_copy = backup_repo::export_roadmap_markdown(db.conn(), &rms[0].id, false).unwrap();
+    assert_eq!(fresh_copy, md.replace("[x]", "[ ]"));
     let reparsed = studynexus_core::parser::parse_markdown_table(&md).unwrap();
     assert_eq!(reparsed.len(), 1);
     assert_eq!(reparsed[0].topics.len(), 2);

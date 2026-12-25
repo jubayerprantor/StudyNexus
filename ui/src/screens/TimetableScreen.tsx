@@ -23,12 +23,14 @@ import {
   type TimetableWeekView,
 } from "../types";
 import type { PendingDeletes } from "../utils/delayedDelete";
+import { formatFullDate } from "../utils/calendar";
 import { formatClockTime, formatError } from "../utils/format";
 import { describeRepeat, formatDay } from "../utils/repeat";
 import { ColorSwatches } from "../components/ColorSwatches";
 import { ConfirmButton } from "../components/ConfirmButton";
 import { DateField } from "../components/DateField";
 import { FileButton } from "../components/FileButton";
+import { Segmented } from "../components/Segmented";
 import { SelectionControls } from "../components/SelectionControls";
 import { RepeatFields } from "../components/RepeatFields";
 import { SmartTimeInput } from "../components/SmartTimeInput";
@@ -342,9 +344,8 @@ export function TimetableScreen({
     <section className="sn-screen-fit" aria-labelledby={headingId}>
       <header className="flex flex-wrap items-end justify-between gap-4 pb-3">
         <div>
-          <p className="sn-kicker">Timetable</p>
-          <h1 id={headingId} className="sn-page-title mt-1">
-            Weekly schedule &amp; feeds
+          <h1 id={headingId} className="sn-page-title">
+            Timetable
           </h1>
           <p className="mt-1 text-[0.8125rem] text-[var(--text-secondary)]">
             {ttTab === "schedule" && selectMode
@@ -358,31 +359,19 @@ export function TimetableScreen({
         {ttTab === "schedule" && (
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2" role="group" aria-label="Week navigation">
             {!selectMode && (
-              <div className="inline-flex items-center border border-[var(--border)] rounded-[var(--radius-md)] overflow-hidden mr-1">
-                <button
-                  type="button"
-                  className={`px-2.5 min-h-[40px] text-xs font-medium cursor-pointer ${
-                    dayRange === "7"
-                      ? "bg-[var(--surface-active)] text-[var(--text-main)]"
-                      : "text-[var(--muted)] hover:text-[var(--text-main)]"
-                  }`}
-                  onClick={() => setDayRange("7")}
-                >
-                  7-Day
-                </button>
-                <button
-                  type="button"
-                  className={`px-2.5 min-h-[40px] text-xs font-medium cursor-pointer border-l border-[var(--border)] ${
-                    dayRange === "5"
-                      ? "bg-[var(--surface-active)] text-[var(--text-main)]"
-                      : "text-[var(--muted)] hover:text-[var(--text-main)]"
-                  }`}
-                  data-tip="Hides Saturday and Sunday when they are empty"
-                  onClick={() => setDayRange("5")}
-                >
-                  5-Day
-                </button>
-              </div>
+              <Segmented
+                label="Days to show"
+                options={[
+                  { id: "7", label: "7 days" },
+                  {
+                    id: "5",
+                    label: "5 days",
+                    tip: "Hides Saturday and Sunday when they are empty",
+                  },
+                ]}
+                value={dayRange}
+                onChange={setDayRange}
+              />
             )}
 
             <button
@@ -479,7 +468,7 @@ export function TimetableScreen({
           className="sn-mode-tab"
           onClick={() => setTtTab("feeds")}
         >
-          Feeds (.ics)
+          Calendars
         </button>
       </div>
 
@@ -646,7 +635,7 @@ export function TimetableScreen({
             {selectedItem.entry.itemType === "ics" && (
               <div className="text-xs text-[var(--muted)] break-words">
                 {selectedItem.entry.location ? `Location: ${selectedItem.entry.location} · ` : ""}
-                Synced from .ics feed (read-only)
+                From an imported calendar, so it can only be changed there
               </div>
             )}
             {selectedRepeat && (
@@ -814,7 +803,7 @@ export function TimetableScreen({
                     value={editSchedMode}
                     onChange={(e) => setEditSchedMode(e.target.value as "weekday" | "date")}
                   >
-                    <option value="weekday">Weekly repeat</option>
+                    <option value="weekday">Every week</option>
                     <option value="date">By date</option>
                   </select>
                 </div>
@@ -940,30 +929,15 @@ export function TimetableScreen({
       {ttTab === "add" && (
         <div className="sn-screen-scroll-pane">
           <div className="mb-5">
-            <div className="inline-flex items-center border border-[var(--border)] rounded-[var(--radius-md)] overflow-hidden">
-              <button
-                type="button"
-                className={`px-3.5 min-h-[44px] text-xs font-medium cursor-pointer ${
-                  addKind === "routine"
-                    ? "bg-[var(--surface-active)] text-[var(--text-main)]"
-                    : "text-[var(--muted)] hover:text-[var(--text-main)]"
-                }`}
-                onClick={() => setAddKind("routine")}
-              >
-                Routine
-              </button>
-              <button
-                type="button"
-                className={`px-3.5 min-h-[44px] text-xs font-medium cursor-pointer border-l border-[var(--border)] ${
-                  addKind === "task"
-                    ? "bg-[var(--surface-active)] text-[var(--text-main)]"
-                    : "text-[var(--muted)] hover:text-[var(--text-main)]"
-                }`}
-                onClick={() => setAddKind("task")}
-              >
-                One-off Task
-              </button>
-            </div>
+            <Segmented
+              label="What to add"
+              options={[
+                { id: "routine", label: "Routine" },
+                { id: "task", label: "One-off task" },
+              ]}
+              value={addKind}
+              onChange={setAddKind}
+            />
           </div>
 
           {addKind === "routine" ? (
@@ -1125,8 +1099,8 @@ function AddRoutinePanel({
               </select>
               <p className="mt-1 text-[0.8125rem] text-[var(--text-secondary)]">
                 {kind === "class" || kind === "event"
-                  ? "Timed block shown in Today's Schedule."
-                  : "Checkable item shown in Today's Tasks."}
+                  ? "Shown under Schedule on Home."
+                  : "Shown under Tasks on Home, to tick off."}
               </p>
             </div>
 
@@ -1205,23 +1179,16 @@ function AddRoutinePanel({
 
         <div className="sn-split-pane-right flex flex-col gap-4">
           <div className="flex flex-col gap-2">
-            <div className="flex flex-wrap items-center gap-4 border-b border-[var(--border)]">
-              <button
-                type="button"
-                className="sn-mode-tab"
-                aria-pressed={scheduleMode === "weekly"}
-                onClick={() => setScheduleMode("weekly")}
-              >
-                Weekly repeat
-              </button>
-              <button
-                type="button"
-                className="sn-mode-tab"
-                aria-pressed={scheduleMode === "date"}
-                onClick={() => setScheduleMode("date")}
-              >
-                By date
-              </button>
+            <div>
+              <Segmented
+                label="When"
+                options={[
+                  { id: "weekly", label: "Every week" },
+                  { id: "date", label: "By date" },
+                ]}
+                value={scheduleMode}
+                onChange={setScheduleMode}
+              />
             </div>
 
             {scheduleMode === "weekly" ? (
@@ -1255,7 +1222,7 @@ function AddRoutinePanel({
 
           {!roadmapId && (
             <div>
-              <span className="block section-lbl mb-1.5">Accent color</span>
+              <span className="block section-lbl mb-1">Color</span>
               <ColorSwatches value={color} onChange={setColor} />
             </div>
           )}
@@ -1386,13 +1353,10 @@ function AddQuickTaskPanel({
 
         <div className="sn-split-pane-right flex flex-col justify-between gap-4">
           <div className="text-[0.8125rem] text-[var(--text-secondary)] space-y-2">
-            <p>
-              Tasks created for today automatically appear in the <strong>Tasks</strong> section
-              of your Today&apos;s Plan rail.
-            </p>
+            <p>Tasks for today also show in Today&apos;s plan on Home.</p>
             <p className="text-xs">
-              Scheduled date: {date || "Select a date"}
-              {time ? ` at ${formatClockTime(time, timeFormat)}` : " (anytime)"}
+              {date ? formatFullDate(date) : "Choose a date"}
+              {time ? ` at ${formatClockTime(time, timeFormat)}` : ", any time"}
             </p>
           </div>
 
@@ -1446,7 +1410,7 @@ function CalendarSourcesPanel({
     const trimmedName = urlName.trim();
     const trimmedUrl = icalUrl.trim();
     if (!trimmedName || !trimmedUrl) {
-      onError("Provide both a calendar name and .ics URL.");
+      onError("Enter a calendar name and its link.");
       return;
     }
 
@@ -1460,7 +1424,7 @@ function CalendarSourcesPanel({
       setUrlName("");
       setIcalUrl("");
       await onUpdated();
-      onNotify(`Subscribed to "${created.name}" (${describeEvents(created)})`);
+      onNotify(`Added "${created.name}" (${describeEvents(created)})`);
     } catch (err) {
       onError(formatError(err));
     } finally {
@@ -1551,14 +1515,14 @@ function CalendarSourcesPanel({
         {/* LEFT: ACTIVE FEEDS LIST */}
         <div className="min-w-0">
           <div className="mb-4">
-            <h2 className="sn-section-label">Calendar sources (.ics)</h2>
+            <h2 className="sn-section-label">Your calendars</h2>
             <p className="text-[0.8125rem] text-[var(--text-secondary)] mt-1">
-              Feeds are cached locally in SQLite so recurring events stay visible offline.
+              Shown in your timetable, also when you are offline.
             </p>
           </div>
           {sources.length === 0 ? (
             <div className="sn-empty-block text-[0.8125rem] text-[var(--text-secondary)]">
-              No external calendars imported yet. Add a URL subscription or upload a `.ics` file on the right.
+              No calendars yet. Add one with a link or a file.
             </div>
           ) : (
             <ul className="sn-card divide-y divide-[var(--border)]">
@@ -1580,7 +1544,7 @@ function CalendarSourcesPanel({
                           {src.name}
                         </div>
                         <div className="text-[0.75rem] text-[var(--muted)] tabular-nums break-all">
-                          {src.sourceKind.toUpperCase()} &middot; {src.eventCount} base events
+                          {src.sourceKind === "url" ? "Link" : "File"} &middot; {src.eventCount} event{src.eventCount === 1 ? "" : "s"}
                           {src.icalUrl ? ` · ${src.icalUrl}` : ""}
                         </div>
                       </div>
@@ -1652,7 +1616,7 @@ function CalendarSourcesPanel({
                               });
                               setEditingSourceId(null);
                               await onUpdated();
-                              onNotify(`Updated feed "${trimmedName}"`);
+                              onNotify(`Updated calendar "${trimmedName}"`);
                             } catch (err) {
                               onError(formatError(err));
                             } finally {
@@ -1674,7 +1638,7 @@ function CalendarSourcesPanel({
                         </div>
                         {src.sourceKind === "url" && (
                           <div>
-                            <label className="block section-lbl mb-1">URL</label>
+                            <label className="block section-lbl mb-1">Link</label>
                             <input
                               autoComplete="off"
                               type="url"
@@ -1685,19 +1649,8 @@ function CalendarSourcesPanel({
                             />
                           </div>
                         )}
-                        <div className="flex items-center gap-2">
-                          <select
-                            aria-label="Feed color"
-                            className="sn-input"
-                            value={editSourceColor}
-                            onChange={(e) => setEditSourceColor(e.target.value)}
-                          >
-                            {CURATED_SWATCHES.map((sw) => (
-                              <option key={sw.hex} value={sw.hex}>
-                                {sw.name}
-                              </option>
-                            ))}
-                          </select>
+                        <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-3">
+                          <ColorSwatches value={editSourceColor} onChange={setEditSourceColor} />
                           <button type="submit" className="sn-btn sn-btn-primary" disabled={isBusy}>
                             Save
                           </button>
@@ -1714,26 +1667,15 @@ function CalendarSourcesPanel({
         {/* RIGHT: SUBSCRIBE / IMPORT FORM */}
         <div className="sn-split-pane-right">
           <div className="sn-card p-5 space-y-4">
-            <div className="sn-mode-bar" role="tablist" aria-label="Feed import method">
-              <button
-                type="button"
-                role="tab"
-                className="sn-mode-tab"
-                aria-selected={feedTab === "url"}
-                onClick={() => setFeedTab("url")}
-              >
-                Subscribe via URL
-              </button>
-              <button
-                type="button"
-                role="tab"
-                className="sn-mode-tab"
-                aria-selected={feedTab === "file"}
-                onClick={() => setFeedTab("file")}
-              >
-                Import .ics file
-              </button>
-            </div>
+            <Segmented
+              label="How to add a calendar"
+              options={[
+                { id: "url", label: "From a link" },
+                { id: "file", label: "From a file" },
+              ]}
+              value={feedTab}
+              onChange={setFeedTab}
+            />
 
             {feedTab === "url" ? (
               <form
@@ -1743,7 +1685,7 @@ function CalendarSourcesPanel({
                 <div className="grid grid-cols-1 gap-3">
                   <div>
                     <label htmlFor={urlNameId} className="block section-lbl mb-1">
-                      Feed name
+                      Calendar name
                     </label>
                     <input
                       autoComplete="off"
@@ -1759,7 +1701,7 @@ function CalendarSourcesPanel({
 
                   <div>
                     <label htmlFor={urlInputId} className="block section-lbl mb-1">
-                      iCalendar URL
+                      Calendar link
                     </label>
                     <input
                       autoComplete="off"
@@ -1781,7 +1723,7 @@ function CalendarSourcesPanel({
                   <ColorSwatches value={urlColor} onChange={setUrlColor} />
 
                   <button type="submit" className="sn-btn sn-btn-primary" disabled={subscribing}>
-                    {subscribing ? "Fetching…" : "Subscribe"}
+                    {subscribing ? "Adding…" : "Add calendar"}
                   </button>
                 </div>
               </form>
@@ -1793,14 +1735,14 @@ function CalendarSourcesPanel({
                       htmlFor={fileNameId}
                       className="block section-lbl mb-1"
                     >
-                      Label (optional)
+                      Calendar name (optional)
                     </label>
                     <input
                       autoComplete="off"
                       id={fileNameId}
                       type="text"
                       className="sn-input"
-                      placeholder="Defaults to filename"
+                      placeholder="Uses the name in the file"
                       value={fileName}
                       onChange={(e) => setFileName(e.target.value)}
                     />
@@ -1813,7 +1755,7 @@ function CalendarSourcesPanel({
                       disabled={importingFile}
                       onChange={(e) => void handleFileChange(e)}
                     >
-                      {importingFile ? "Importing…" : "Choose .ics file…"}
+                      {importingFile ? "Importing…" : "Choose calendar file…"}
                     </FileButton>
                   </div>
                 </div>

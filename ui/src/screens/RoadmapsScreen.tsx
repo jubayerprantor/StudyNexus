@@ -4,6 +4,7 @@ import { ColorSwatches } from "../components/ColorSwatches";
 import { ConfirmButton } from "../components/ConfirmButton";
 import { RoadmapDetailView } from "../components/RoadmapDetailView";
 import { RoadmapActionButtons } from "../components/RoadmapActionButtons";
+import { Segmented } from "../components/Segmented";
 import { SelectionControls } from "../components/SelectionControls";
 import {
   CURATED_SWATCHES,
@@ -184,11 +185,10 @@ export function RoadmapsScreen({
 
   return (
     <section className="sn-screen-fit" aria-labelledby={headingId}>
-      <header className="mb-3 flex flex-wrap items-end justify-between gap-4">
+      <header className="mb-3 flex min-h-[44px] flex-wrap items-start justify-between gap-4">
         <div>
-          <p className="sn-kicker">Roadmaps</p>
-          <h1 id={headingId} className="sn-page-title mt-1">
-            Learning roadmaps
+          <h1 id={headingId} className="sn-page-title">
+            Roadmaps
           </h1>
         </div>
         {tab !== "create" && (roadmaps.length > 0 || selectMode) && (
@@ -281,32 +281,15 @@ export function RoadmapsScreen({
               <h2 id={createFormId} className="sn-section-label">
                 New roadmap
               </h2>
-              <div className="inline-flex items-center gap-1.5">
-                <button
-                  type="button"
-                  aria-pressed={createMode === "quick"}
-                  className={`px-3.5 min-h-[38px] text-xs font-medium cursor-pointer rounded-[var(--radius-sm)] border ${
-                    createMode === "quick"
-                      ? "bg-[var(--surface-active)] border-[var(--accent)] text-[var(--text-main)]"
-                      : "border-[var(--border)] text-[var(--muted)] hover:text-[var(--text-main)]"
-                  }`}
-                  onClick={() => setCreateMode("quick")}
-                >
-                  Manual
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={createMode === "markdown"}
-                  className={`px-3.5 min-h-[38px] text-xs font-medium cursor-pointer rounded-[var(--radius-sm)] border ${
-                    createMode === "markdown"
-                      ? "bg-[var(--surface-active)] border-[var(--accent)] text-[var(--text-main)]"
-                      : "border-[var(--border)] text-[var(--muted)] hover:text-[var(--text-main)]"
-                  }`}
-                  onClick={() => setCreateMode("markdown")}
-                >
-                  Markdown Table
-                </button>
-              </div>
+              <Segmented
+                label="How to create it"
+                options={[
+                  { id: "quick", label: "Manual" },
+                  { id: "markdown", label: "From a table" },
+                ]}
+                value={createMode}
+                onChange={setCreateMode}
+              />
             </div>
 
             <div className={createMode === "markdown" ? "sn-split-2col-wide" : "sn-split-2col"}>
@@ -338,7 +321,7 @@ export function RoadmapsScreen({
 
                   {createMode === "markdown" ? (
                     <p className="text-[0.8125rem] text-[var(--text-secondary)] -mt-2">
-                      Target days auto-calculate from the table&apos;s <code>Duration</code> column.
+                      Target days are added up from the Duration column.
                     </p>
                   ) : (
                     <div>
@@ -391,7 +374,7 @@ export function RoadmapsScreen({
                               .catch(() => onError("Failed to copy prompt."));
                           }}
                         >
-                          Copy Prompt
+                          Copy AI prompt
                         </button>
                       </div>
                       <p className="mb-2.5 text-[0.8125rem] leading-relaxed text-[var(--text-secondary)]">
@@ -421,7 +404,7 @@ export function RoadmapsScreen({
                         className="sn-btn"
                         onClick={() => void handlePreviewMarkdown()}
                       >
-                        Preview parsed milestones
+                        Preview
                       </button>
                       {parseError && (
                         <span className="text-xs text-[var(--danger)]">{parseError}</span>
@@ -451,7 +434,7 @@ export function RoadmapsScreen({
                 ) : (
                   <div>
                     <div className="section-lbl mb-2">
-                      Parsed preview {parsedPreview ? `(${parsedPreview.length} milestones)` : ""}
+                      Preview {parsedPreview ? `(${parsedPreview.length} milestones)` : ""}
                     </div>
                     {parsedPreview ? (
                       <div className="max-h-48 overflow-y-auto border border-[var(--border)] rounded-[var(--radius-md)]">
@@ -478,14 +461,14 @@ export function RoadmapsScreen({
                       </div>
                     ) : (
                       <p className="text-[0.8125rem] text-[var(--text-secondary)] border border-dashed border-[var(--border)] rounded-[var(--radius-md)] p-4">
-                        Paste a Markdown roadmap table or click &ldquo;Copy Prompt&rdquo; to generate one, then click Preview to inspect milestones here.
+                        Paste a table and press Preview to check it here. No table yet? Copy the AI prompt and give it to any AI chat.
                       </p>
                     )}
                   </div>
                 )}
 
                 <fieldset className="border-0 p-0">
-                  <legend className="section-lbl mb-2">Color swatch</legend>
+                  <legend className="section-lbl mb-1">Color</legend>
                   <ColorSwatches value={color} onChange={setColor} />
                 </fieldset>
 
@@ -499,7 +482,7 @@ export function RoadmapsScreen({
                     />
                     <span className="sn-chk-box" aria-hidden="true" />
                   </span>
-                  <span>Pin to Top</span>
+                  <span>Pin to sidebar</span>
                 </label>
 
                 <div className="flex flex-wrap gap-2 pt-1">
@@ -529,8 +512,8 @@ export function RoadmapsScreen({
               </h2>
               <p className="text-sm text-[var(--text-secondary)]">
                 {tab === "archived"
-                  ? "Archived roadmaps preserve their completed topics and milestones in all-time stats."
-                  : "Switch to Create to organize milestones, topics, scratchpad notes, and resources."}
+                  ? "Roadmaps you archive are kept here, and still count in your totals."
+                  : "Open Create to make your first one."}
               </p>
             </div>
           ) : (
