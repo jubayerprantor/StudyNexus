@@ -33,20 +33,21 @@ Download the latest installers from **[GitHub Releases](https://github.com/jubay
 3. Requires Microsoft Edge WebView2 (pre-installed on Windows 10/11).
 
 ### macOS (`StudyNexus_*_universal.dmg`, macOS 11.0+)
-- **Homebrew (recommended):**
+- **Homebrew:**
   ```bash
-  brew install --cask --no-quarantine jubayerprantor/tap/studynexus
+  brew install --cask jubayerprantor/tap/studynexus
   ```
+  StudyNexus is not notarized by Apple, so macOS blocks the first launch. Follow step 2 below to open it.
 - **Manual `.dmg`:**
   1. Open the `.dmg` and drag **StudyNexus.app** into your **`Applications`** folder (required so signed in-app updates have permission to replace the app).
-  2. **If Gatekeeper blocks first launch** (*"cannot be verified"* or *"is damaged and can't be opened"*):
-     - **Option A:** Open **System Settings → Privacy & Security**, scroll down, and click **`Open Anyway`**.
-     - **Option B (Terminal):** Remove the browser quarantine flag:
+  2. **If macOS blocks the first launch** (*"cannot be verified"* or *"is damaged and can't be opened"*):
+     - **Option A:** Close the message, open **System Settings → Privacy & Security**, scroll down, and click **`Open Anyway`**.
+     - **Option B (Terminal):** Remove the download flag from StudyNexus:
        ```bash
-       xattr -cr /Applications/StudyNexus.app
+       xattr -dr com.apple.quarantine /Applications/StudyNexus.app
        ```
-     - *Why:* Apple requires paid notarization ($99/year Apple Developer Program) for apps downloaded outside the Mac App Store; without it, macOS flags downloaded `.dmg` files automatically.
-
+     - *Why:* Apple requires paid notarization ($99/year Apple Developer Program) for apps downloaded outside the Mac App Store. Without it, macOS blocks the app the first time you open it.
+     
 ### Linux (`.AppImage` / `.deb` / `.rpm`)
 - **`.AppImage` (Recommended for in-app updates):**
   ```bash
