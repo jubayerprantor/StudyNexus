@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { api } from "../api";
 import { ContrastThemeIcon } from "./Icons";
 import { formatClock, formatClockTime, groupTopicsByRoadmap } from "../utils/format";
+import { blockLateLabel, isTaskOverdue, useNowHhMm } from "../utils/lateness";
 import type {
   NextUpOneOffItem,
   NextUpScheduleItem,
@@ -18,6 +19,9 @@ interface CompanionWidgetProps {
   overview: TodayOverview | null;
   roadmaps: RoadmapSummary[];
   timeFormat?: "12h" | "24h";
+  timezone: string;
+  error: string | null;
+  onDismissError: () => void;
   theme: "light" | "dark";
   onToggleTheme: () => void;
   onStartOrPause: () => void;
@@ -34,6 +38,9 @@ export function CompanionWidget({
   overview,
   roadmaps,
   timeFormat = "12h",
+  timezone,
+  error,
+  onDismissError,
   theme,
   onToggleTheme,
   onStartOrPause,
@@ -43,6 +50,7 @@ export function CompanionWidget({
   onToggleTopic,
   onSelectTopic,
 }: CompanionWidgetProps) {
+  const nowHhMm = useNowHhMm(timezone);
   const [expanded, setExpanded] = useState(false);
   const [topicMenuOpen, setTopicMenuOpen] = useState(false);
   const [expandedRm, setExpandedRm] = useState<string | null>(null);
@@ -139,7 +147,26 @@ export function CompanionWidget({
   };
 
   return (
-    <main className="sn-widget-shell" data-expanded={expanded ? "true" : "false"}>
+    <main className="sn-widget-shell relative" data-expanded={expanded ? "true" : "false"}>
+      {/* Drawn over the header, because the compact widget has no free space. */}
+      {error && (
+        <div
+          role="alert"
+          className="absolute inset-x-0 top-0 z-10 flex items-start gap-1.5 border-b border-[var(--danger)] bg-[var(--surface)] px-3 py-1.5 text-[0.6875rem] leading-snug text-[var(--danger)]"
+        >
+          <span className="min-w-0 flex-1 line-clamp-2 break-words" title={error}>
+            {error}
+          </span>
+          <button
+            type="button"
+            className="sn-widget-icon-btn shrink-0"
+            aria-label="Dismiss error"
+            onClick={onDismissError}
+          >
+            ×
+          </button>
+        </div>
+      )}
       {/* Drag Header */}
       <header
         className="sn-widget-header"
@@ -409,7 +436,7 @@ export function CompanionWidget({
           ) : (
             <ul className="divide-y divide-[var(--border-subtle)]">
               {scheduleItems.map((entry) => {
-                const date = overview?.todayDate ?? "";
+                const lateLabel = blockLateLabel(entry, overview?.todayDate ?? "", nowHhMm);
                 return (
                   <li key={`w-sched-${entry.id}`} className="sn-widget-plan-row">
                     <button
@@ -417,7 +444,7 @@ export function CompanionWidget({
                       className="sn-widget-chk-btn"
                       aria-label={`Mark ${entry.title} ${entry.done ? "undone" : "done"}`}
                       aria-pressed={entry.done}
-                      onClick={() => onToggleSchedule(entry.id, date, !entry.done)}
+                      onClick={() => onToggleSchedule(entry.id, entry.date, !entry.done)}
                     >
                       <span className="sn-chk-box" />
                     </button>
@@ -433,6 +460,7 @@ export function CompanionWidget({
                       </span>
                       <span className="block font-mono text-[0.6875rem] text-[var(--text-muted)] tabular-nums">
                         {formatClockTime(entry.startTime, timeFormat)}–{formatClockTime(entry.endTime, timeFormat)}
+                        {lateLabel && ` · ${lateLabel}`}
                       </span>
                     </div>
                   </li>
@@ -459,6 +487,11 @@ export function CompanionWidget({
                   >
                     {entry.title}
                   </span>
+                  {isTaskOverdue(entry, overview?.todayDate ?? "", nowHhMm) && (
+                    <span className="font-mono text-[10px] uppercase tracking-[0.05em] text-[var(--danger)] shrink-0">
+                      Overdue
+                    </span>
+                  )}
                 </li>
               ))}
 

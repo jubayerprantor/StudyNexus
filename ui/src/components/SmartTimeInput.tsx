@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatClockTime, parseSmartTime } from "../utils/format";
 
 interface SmartTimeInputProps {
@@ -29,16 +29,19 @@ export function SmartTimeInput({
   const [focused, setFocused] = useState(false);
   const [draft, setDraft] = useState(() => (value ? formatClockTime(value, timeFormat) : ""));
   const [invalidHint, setInvalidHint] = useState(false);
+  const cancelledRef = useRef(false);
 
   useEffect(() => {
-    if (!focused) {
-      setDraft(value ? formatClockTime(value, timeFormat) : "");
-      setInvalidHint(false);
-    }
+    if (!focused) setDraft(value ? formatClockTime(value, timeFormat) : "");
   }, [value, timeFormat, focused]);
+
+  // A new value makes an earlier error obsolete.
+  useEffect(() => setInvalidHint(false), [value]);
 
   function commitDraft(raw: string) {
     const trimmed = raw.trim();
+    // Nothing was typed, so an empty field must not report an error.
+    if (!trimmed && !value) return;
     if (!trimmed && allowEmpty) {
       onChange("");
       setDraft("");
@@ -59,6 +62,7 @@ export function SmartTimeInput({
   return (
     <div className="inline-flex flex-col">
       <input
+        autoComplete="off"
         id={id}
         type="text"
         inputMode="text"
@@ -83,17 +87,19 @@ export function SmartTimeInput({
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();
-            commitDraft(draft);
-            e.currentTarget.blur();
+            e.currentTarget.blur(); // Blur commits the draft.
           } else if (e.key === "Escape") {
-            setDraft(value ? formatClockTime(value, timeFormat) : "");
-            setInvalidHint(false);
+            cancelledRef.current = true;
             e.currentTarget.blur();
           }
         }}
         onBlur={() => {
-          setFocused(false);
-          commitDraft(draft);
+          setFocused(false); // Also resets the draft to `value`.
+          if (cancelledRef.current) {
+            cancelledRef.current = false;
+          } else {
+            commitDraft(draft);
+          }
         }}
       />
       {invalidHint && (

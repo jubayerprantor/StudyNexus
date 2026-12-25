@@ -1,4 +1,4 @@
-import type { CommandError, NextUpTopicItem } from "../types";
+import type { BackupImportSummary, CommandError, NextUpTopicItem } from "../types";
 
 export function formatDuration(minutes: number): string {
   const hrs = Math.floor(minutes / 60);
@@ -129,4 +129,35 @@ export function groupTopicsByRoadmap(
     groups.set(topic.roadmapName, list);
   }
   return Array.from(groups.entries());
+}
+
+/** Describes an import, e.g. "2 roadmaps and 1 session, 3 existing items updated". */
+export function formatImportSummary(summary: BackupImportSummary): string {
+  const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+  const added = `${count(summary.roadmapsImported, "roadmap")} and ${count(summary.sessionsImported, "session")}`;
+  return summary.rowsUpdated > 0
+    ? `${added}, ${count(summary.rowsUpdated, "existing item")} updated`
+    : added;
+}
+
+const MAX_FOCUS_MINUTES = 360;
+
+export function clampFocusMinutes(minutes: number): number {
+  return Math.min(MAX_FOCUS_MINUTES, Math.max(1, Math.round(minutes)));
+}
+
+/**
+ * Reads a focus length typed into the timer. "1:30" is hours and minutes. A first number too big
+ * to be hours is minutes and seconds, so "30:00" is 30 minutes. Returns null if it is no duration.
+ */
+export function parseClockMinutes(raw: string): number | null {
+  const match = /^(\d+)(?::(\d{1,2}))?$/.exec(raw.trim());
+  if (!match) return null;
+  const first = Number(match[1]);
+  const second = Number(match[2] ?? 0);
+  let minutes = first;
+  if (match[2] !== undefined) {
+    minutes = first * 60 <= MAX_FOCUS_MINUTES ? first * 60 + second : first + second / 60;
+  }
+  return clampFocusMinutes(minutes);
 }

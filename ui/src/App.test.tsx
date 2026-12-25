@@ -1,0 +1,118 @@
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, expect, it, vi } from "vitest";
+import App from "./App";
+import { mockApi } from "./test/mockApi";
+import type { SettingsRecord, TimerSyncPayload, TodayOverview } from "./types";
+
+const idle: TimerSyncPayload = {
+  mode: "focus",
+  phase: "idle",
+  isRunning: false,
+  recovered: false,
+  focusDurationSecs: 1500,
+  breakDurationSecs: 300,
+  autoStartPomodoro: false,
+  phaseTargetSecs: 1500,
+  phaseElapsedMs: 0,
+  sessionFocusMs: 0,
+  interruptions: 0,
+  title: "",
+  roadmapId: null,
+  topicId: null,
+  serverMonoMs: 0,
+};
+
+beforeEach(() => {
+  localStorage.setItem("studynexus_seen_splash", "1");
+  window.history.replaceState(null, "", "/");
+});
+
+it("keeps live updates and the other data when one startup query fails", async () => {
+  let emitTimer: ((payload: TimerSyncPayload) => void) | undefined;
+  mockApi({
+    getTodayOverview: async () => {
+      throw { code: "internal", message: "overview is broken" };
+    },
+    getQuote: async () => ({ text: "Keep going", author: "Ada", isCustom: false }),
+    listRoadmaps: async () => [],
+    timerGetState: async () => idle,
+    onTimerState: async (cb) => {
+      emitTimer = cb;
+      return () => {};
+    },
+    onSessionLogged: async () => () => {},
+  });
+  render(<App />);
+
+  expect(await screen.findByText(/overview is broken/)).toBeInTheDocument();
+  expect(await screen.findByText(/Keep going/)).toBeInTheDocument();
+  await waitFor(() => expect(emitTimer).toBeDefined());
+  act(() => emitTimer?.({ ...idle, phase: "focus", recovered: true }));
+  expect(await screen.findByText(/Recovered Focus session/i)).toBeInTheDocument();
+});
+
+it("stops listening when it closes before a listener is ready", async () => {
+  const unlisten = vi.fn();
+  let ready: (fn: () => void) => void = () => {};
+  mockApi({
+    onTimerState: () => new Promise((resolve) => (ready = resolve)),
+    onSessionLogged: async () => () => {},
+  });
+  const { unmount } = render(<App />);
+  await act(async () => {});
+  unmount();
+  await act(async () => ready(unlisten));
+  expect(unlisten).toHaveBeenCalledTimes(1);
+});
+
+it("uses the chosen time format and shows errors in the companion widget", async () => {
+  window.history.replaceState(null, "", "/?window=float");
+  const overview: TodayOverview = {
+    todayDate: "2026-12-24",
+    dateLabel: "Thursday, Dec 24",
+    greetingPeriod: "morning",
+    isEmpty: false,
+    weekDays: [],
+    weekTotalMinutes: 0,
+    dailyGoalMinutes: 60,
+    nextUp: [
+      {
+        itemType: "schedule",
+        id: "a",
+        title: "OS lab",
+        date: "2026-12-24",
+        staysDue: false,
+        kind: "study",
+        startTime: "14:00",
+        endTime: "15:30",
+        roadmapId: null,
+        roadmapName: null,
+        color: null,
+        done: false,
+      },
+    ],
+    availableTopics: [],
+  };
+  mockApi({
+    getTodayOverview: async () => overview,
+    listRoadmaps: async () => [],
+    getSettings: async () => ({ timeFormat: "24h", focusDurationMins: 25 }) as SettingsRecord,
+    timerGetState: async () => idle,
+    timerStart: async () => {
+      throw { code: "internal", message: "database is locked" };
+    },
+    onTimerState: async () => () => {},
+    onSessionLogged: async () => () => {},
+  });
+  render(<App />);
+
+  await userEvent.click(await screen.findByRole("button", { name: "Expand Today's Plan" }));
+  expect(await screen.findByText(/14:00.15:30/)).toBeInTheDocument();
+
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: /^start/i }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("database is locked");
+  await userEvent.click(screen.getByRole("button", { name: "Dismiss error" }));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});

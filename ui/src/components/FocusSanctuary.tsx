@@ -76,7 +76,12 @@ export function FocusSanctuary({
       );
       first?.focus();
     }, 0);
+    return () => window.clearTimeout(focusTimer);
+  }, [open]);
 
+  // Separate from the effect above: this one reruns on every tick and must not move focus.
+  useEffect(() => {
+    if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (document.querySelector("dialog[open]")) {
         return;
@@ -109,10 +114,7 @@ export function FocusSanctuary({
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.clearTimeout(focusTimer);
-      window.removeEventListener("keydown", onKeyDown);
-    };
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, strictPrompt, handleRequestExit]);
 
   // Keep display awake only while fullscreen focus is open, enabled, and timer is running.

@@ -53,6 +53,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "0007_indexes",
         sql: include_str!("../../migrations/0007_indexes.sql"),
     },
+    Migration {
+        version: 8,
+        name: "0008_schedule_repeat",
+        sql: include_str!("../../migrations/0008_schedule_repeat.sql"),
+    },
 ];
 
 /// Returns the current `PRAGMA user_version` of `conn`.

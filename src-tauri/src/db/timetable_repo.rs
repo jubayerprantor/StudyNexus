@@ -11,12 +11,13 @@ use rusqlite::{params, Connection, OptionalExtension};
 use studynexus_core::calendar::{
     base_event_utc_bounds, expand_ics_for_range, parse_ics, ParsedIcsEvent,
 };
-use studynexus_core::streak::parse_timezone;
+use studynexus_core::repeat::RepeatRule;
+use studynexus_core::streak::{local_date_in_tz, parse_timezone};
 
 use super::models::{
     CalendarSourceRecord, CreateScheduleInput, NextUpOneOffItem, NextUpScheduleItem,
-    ScheduleRecord, TimetableDayColumn, TimetableDayEntry, TimetableIcsItem, TimetableWeekView,
-    UpdateCalendarSourceInput, UpdateScheduleInput,
+    ScheduleRecord, ScheduleRepeat, TimetableDayColumn, TimetableDayEntry, TimetableIcsItem,
+    TimetableWeekView, UpdateCalendarSourceInput, UpdateScheduleInput,
 };
 use super::settings_repo::get_settings;
 use super::{new_id, normalize_curated_color, now_utc_rfc3339, to_sqlite_bool, DbError};
@@ -29,7 +30,7 @@ pub fn list_schedules(conn: &Connection) -> Result<Vec<ScheduleRecord>, DbError>
     let mut stmt = conn.prepare(
         "SELECT sc.id, sc.roadmap_id, r.name, sc.title, sc.kind, sc.day_of_week,
                 sc.date, sc.start_time, sc.end_time, COALESCE(sc.color, r.color),
-                sc.created_at, sc.updated_at
+                sc.created_at, sc.updated_at, sc.repeat_unit, sc.repeat_every, sc.repeat_until
          FROM schedule sc
          LEFT JOIN roadmap r ON r.id = sc.roadmap_id
          ORDER BY CASE WHEN sc.day_of_week IS NULL THEN 1 ELSE 0 END,
@@ -41,7 +42,144 @@ pub fn list_schedules(conn: &Connection) -> Result<Vec<ScheduleRecord>, DbError>
     Ok(rows)
 }
 
-/// Creates one-time (`input.date`) or weekly recurring (`input.days_of_week`) schedule entries.
+/// The dates of a routine with a `date`. `None` for weekly routines.
+fn dated_rule(schedule: &ScheduleRecord) -> Option<RepeatRule> {
+    let start = NaiveDate::parse_from_str(schedule.date.as_deref()?, "%Y-%m-%d").ok()?;
+    let repeating = schedule.repeat.as_ref().and_then(|r| r.rule(start));
+    Some(repeating.unwrap_or_else(|| RepeatRule::once(start)))
+}
+
+/// Whether the routine falls on `day`.
+pub(super) fn occurs_on(schedule: &ScheduleRecord, day: NaiveDate) -> bool {
+    match dated_rule(schedule) {
+        Some(rule) => rule.occurs_on(day),
+        None => schedule.day_of_week == Some(i64::from(day.weekday().num_days_from_sunday())),
+    }
+}
+
+/// A dated task is due until it is done. Other routines are over when their day is.
+fn stays_due(schedule: &ScheduleRecord) -> bool {
+    schedule.kind == "task" && schedule.date.is_some()
+}
+
+/// The date for which the routine belongs on today's plan: today, or the last date of a task that
+/// stays due. Its next date replaces it.
+pub(super) fn due_date(schedule: &ScheduleRecord, today: NaiveDate, tz: Tz) -> Option<NaiveDate> {
+    if occurs_on(schedule, today) {
+        return Some(today);
+    }
+    if !stays_due(schedule) {
+        return None;
+    }
+    // A date before the routine was added was never missed.
+    let added = DateTime::parse_from_rfc3339(&schedule.created_at)
+        .map(|at| at.with_timezone(&tz).date_naive())
+        .ok();
+    dated_rule(schedule)?
+        .last_on_or_before(today)
+        .filter(|date| added.is_none_or(|added| *date >= added))
+}
+
+pub(super) fn schedule_item(
+    schedule: &ScheduleRecord,
+    date: String,
+    done: bool,
+) -> NextUpScheduleItem {
+    NextUpScheduleItem {
+        id: schedule.id.clone(),
+        title: schedule.title.clone(),
+        kind: schedule.kind.clone(),
+        date,
+        stays_due: stays_due(schedule),
+        start_time: schedule.start_time.clone(),
+        end_time: schedule.end_time.clone(),
+        roadmap_id: schedule.roadmap_id.clone(),
+        roadmap_name: schedule.roadmap_name.clone(),
+        color: schedule.color.clone(),
+        done,
+    }
+}
+
+/// Minutes of all routines in the seven days from `start`.
+pub(super) fn planned_minutes_in_week(conn: &Connection, start: NaiveDate) -> Result<i64, DbError> {
+    let minutes = |schedule: &ScheduleRecord| {
+        let time = |s: &str| NaiveTime::parse_from_str(s, "%H:%M").ok();
+        let length = time(&schedule.end_time)? - time(&schedule.start_time)?;
+        Some(length.num_minutes().max(0))
+    };
+    Ok(list_schedules(conn)?
+        .iter()
+        .map(|schedule| {
+            let days = start.iter_days().take(7);
+            let count = days.filter(|day| occurs_on(schedule, *day)).count() as i64;
+            count * minutes(schedule).unwrap_or(0)
+        })
+        .sum())
+}
+
+/// The next few dates of a routine as entered in the form, from today on.
+pub fn preview_repeat_dates(
+    conn: &Connection,
+    date: &str,
+    repeat: Option<ScheduleRepeat>,
+    now_utc: DateTime<Utc>,
+) -> Result<Vec<String>, DbError> {
+    const SHOWN: usize = 4;
+    let date = validate_date(date)?;
+    let start = NaiveDate::parse_from_str(&date, "%Y-%m-%d").unwrap_or_default();
+    let rule = match validate_repeat(repeat, Some(&date))? {
+        Some(repeat) => repeat.rule(start),
+        None => None,
+    }
+    .unwrap_or_else(|| RepeatRule::once(start));
+
+    let tz = parse_timezone(&get_settings(conn)?.timezone)?;
+    let mut from = Some(local_date_in_tz(now_utc, tz));
+    let mut dates = Vec::new();
+    while dates.len() < SHOWN {
+        let Some(next) = from.and_then(|day| rule.first_on_or_after(day)) else {
+            break;
+        };
+        dates.push(next.format("%Y-%m-%d").to_string());
+        from = next.succ_opt();
+    }
+    Ok(dates)
+}
+
+fn validate_date(date: &str) -> Result<String, DbError> {
+    let date = date.trim();
+    NaiveDate::parse_from_str(date, "%Y-%m-%d")
+        .map_err(|_| DbError::Validation(format!("invalid date '{date}' (expected YYYY-MM-DD)")))?;
+    Ok(date.to_string())
+}
+
+/// Drops the repeat of a weekly routine, and rejects one that does not work with `date`.
+fn validate_repeat(
+    repeat: Option<ScheduleRepeat>,
+    date: Option<&str>,
+) -> Result<Option<ScheduleRepeat>, DbError> {
+    let (Some(mut repeat), Some(date)) = (repeat, date) else {
+        return Ok(None);
+    };
+    repeat.until = match normalize_optional_id(repeat.until) {
+        Some(until) => Some(validate_date(&until)?),
+        None => None,
+    };
+    if repeat.until.as_deref().is_some_and(|until| until < date) {
+        return Err(DbError::Validation(
+            "the end date cannot be before the start date".into(),
+        ));
+    }
+    let start = NaiveDate::parse_from_str(date, "%Y-%m-%d").ok();
+    if start.and_then(|start| repeat.rule(start)).is_none() {
+        return Err(DbError::Validation(
+            "choose how often the routine repeats".into(),
+        ));
+    }
+    Ok(Some(repeat))
+}
+
+/// Creates dated (`input.date`, optionally repeating) or weekly (`input.days_of_week`) routines.
 pub fn create_schedule(
     conn: &Connection,
     input: CreateScheduleInput,
@@ -78,14 +216,10 @@ pub fn create_schedule(
     };
 
     let specific_date = match normalize_optional_id(input.date) {
-        Some(d) => {
-            NaiveDate::parse_from_str(&d, "%Y-%m-%d").map_err(|_| {
-                DbError::Validation(format!("invalid date '{d}' (expected YYYY-MM-DD)"))
-            })?;
-            Some(d)
-        }
+        Some(d) => Some(validate_date(&d)?),
         None => None,
     };
+    let repeat = validate_repeat(input.repeat, specific_date.as_deref())?;
 
     let mut days: Vec<i64> = Vec::new();
     let mut seen_days: HashSet<i64> = HashSet::new();
@@ -114,9 +248,23 @@ pub fn create_schedule(
         let id = new_id();
         tx.execute(
             "INSERT INTO schedule
-                (id, roadmap_id, title, kind, day_of_week, date, start_time, end_time, color, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, ?7, ?8, ?9, ?9)",
-            params![id, roadmap_id, title, kind, date, start_time, end_time, color, now],
+                (id, roadmap_id, title, kind, day_of_week, date, start_time, end_time, color,
+                 created_at, updated_at, repeat_unit, repeat_every, repeat_until)
+             VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11, ?12)",
+            params![
+                id,
+                roadmap_id,
+                title,
+                kind,
+                date,
+                start_time,
+                end_time,
+                color,
+                now,
+                repeat.as_ref().map(|r| &r.unit),
+                repeat.as_ref().map(|r| r.every),
+                repeat.as_ref().and_then(|r| r.until.as_ref()),
+            ],
         )?;
         created_ids.push(id);
     } else {
@@ -242,10 +390,7 @@ pub fn update_schedule(
             if trimmed.is_empty() {
                 None
             } else {
-                NaiveDate::parse_from_str(&trimmed, "%Y-%m-%d").map_err(|_| {
-                    DbError::Validation(format!("invalid date '{trimmed}' (expected YYYY-MM-DD)"))
-                })?;
-                Some(trimmed)
+                Some(validate_date(&trimmed)?)
             }
         }
         None => existing.date,
@@ -266,11 +411,17 @@ pub fn update_schedule(
         }
     };
 
+    let repeat = validate_repeat(
+        input.repeat.unwrap_or(existing.repeat),
+        final_date.as_deref(),
+    )?;
+
     let now = now_utc_rfc3339();
     conn.execute(
         "UPDATE schedule
          SET roadmap_id = ?2, title = ?3, kind = ?4, day_of_week = ?5, date = ?6,
-             start_time = ?7, end_time = ?8, color = ?9, updated_at = ?10
+             start_time = ?7, end_time = ?8, color = ?9, updated_at = ?10,
+             repeat_unit = ?11, repeat_every = ?12, repeat_until = ?13
          WHERE id = ?1",
         params![
             schedule_id,
@@ -282,7 +433,10 @@ pub fn update_schedule(
             start_time,
             end_time,
             color,
-            now
+            now,
+            repeat.as_ref().map(|r| &r.unit),
+            repeat.as_ref().map(|r| r.every),
+            repeat.as_ref().and_then(|r| r.until.as_ref()),
         ],
     )?;
 
@@ -631,15 +785,7 @@ pub fn get_timetable_week(
         })?
         .collect::<Result<HashSet<_>, _>>()?;
 
-    let schedules: Vec<ScheduleRecord> = list_schedules(conn)?
-        .into_iter()
-        .filter(|s| {
-            s.day_of_week.is_some()
-                || s.date
-                    .as_deref()
-                    .is_some_and(|d| d >= start_str.as_str() && d <= end_str.as_str())
-        })
-        .collect();
+    let schedules = list_schedules(conn)?;
 
     // Load one-off tasks within the visible 7-day range.
     let mut one_off_stmt = conn.prepare(
@@ -682,24 +828,13 @@ pub fn get_timetable_week(
         let mut entries: Vec<TimetableDayEntry> = Vec::new();
 
         for sc in &schedules {
-            let matches_day = match (&sc.date, sc.day_of_week) {
-                (Some(d), _) => d == &date_str,
-                (None, Some(dow)) => dow == weekday_idx,
-                (None, None) => false,
-            };
-            if matches_day {
+            if occurs_on(sc, day) {
                 let done = completions.contains(&(sc.id.clone(), date_str.clone()));
-                entries.push(TimetableDayEntry::Schedule(NextUpScheduleItem {
-                    id: sc.id.clone(),
-                    title: sc.title.clone(),
-                    kind: sc.kind.clone(),
-                    start_time: sc.start_time.clone(),
-                    end_time: sc.end_time.clone(),
-                    roadmap_id: sc.roadmap_id.clone(),
-                    roadmap_name: sc.roadmap_name.clone(),
-                    color: sc.color.clone(),
+                entries.push(TimetableDayEntry::Schedule(schedule_item(
+                    sc,
+                    date_str.clone(),
                     done,
-                }));
+                )));
             }
         }
 
@@ -806,7 +941,7 @@ fn get_schedule_by_id(conn: &Connection, id: &str) -> Result<ScheduleRecord, DbE
     conn.query_row(
         "SELECT sc.id, sc.roadmap_id, r.name, sc.title, sc.kind, sc.day_of_week,
                 sc.date, sc.start_time, sc.end_time, COALESCE(sc.color, r.color),
-                sc.created_at, sc.updated_at
+                sc.created_at, sc.updated_at, sc.repeat_unit, sc.repeat_every, sc.repeat_until
          FROM schedule sc
          LEFT JOIN roadmap r ON r.id = sc.roadmap_id
          WHERE sc.id = ?1",
@@ -841,6 +976,7 @@ fn map_schedule_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ScheduleRecord>
         kind: row.get(4)?,
         day_of_week: row.get(5)?,
         date: row.get(6)?,
+        repeat: ScheduleRepeat::from_columns(row.get(12)?, row.get(13)?, row.get(14)?),
         start_time: row.get(7)?,
         end_time: row.get(8)?,
         color: row.get(9)?,

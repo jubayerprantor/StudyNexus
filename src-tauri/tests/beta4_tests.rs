@@ -26,6 +26,7 @@ fn schedule_and_calendar_source_updates_and_bulk_delete() {
             kind: "event".into(),
             days_of_week: vec![1],
             date: None,
+            repeat: None,
             start_time: "06:15".into(),
             end_time: "07:15".into(),
             roadmap_id: None,
@@ -336,6 +337,8 @@ fn reminder_evaluator_dedups_by_trigger_time_and_respects_wake_window() {
         next_up: vec![
             NextUpEntry::Schedule(NextUpScheduleItem {
                 id: "s1".into(),
+                date: "2026-06-10".into(),
+                stays_due: false,
                 title: "Calculus".into(),
                 kind: "class".into(),
                 start_time: "09:00".into(),
@@ -350,6 +353,13 @@ fn reminder_evaluator_dedups_by_trigger_time_and_respects_wake_window() {
                 title: "Turn in homework".into(),
                 date: "2026-06-10".into(),
                 time: Some("14:00".into()),
+                done: false,
+            }),
+            NextUpEntry::OneOff(NextUpOneOffItem {
+                id: "t0".into(),
+                title: "Overdue task".into(),
+                date: "2026-06-09".into(),
+                time: Some("08:50".into()),
                 done: false,
             }),
         ],

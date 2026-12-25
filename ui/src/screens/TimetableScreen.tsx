@@ -17,15 +17,19 @@ import {
   type RoadmapSummary,
   type ScheduleKind,
   type ScheduleRecord,
+  type ScheduleRepeat,
   type SettingsRecord,
   type TimetableDayEntry,
   type TimetableWeekView,
 } from "../types";
-import { useDelayedDelete } from "../utils/delayedDelete";
+import type { PendingDeletes } from "../utils/delayedDelete";
 import { formatClockTime, formatError } from "../utils/format";
+import { describeRepeat } from "../utils/repeat";
+import { RepeatFields } from "../components/RepeatFields";
 import { SmartTimeInput } from "../components/SmartTimeInput";
 
 interface TimetableScreenProps {
+  pendingDeletes: PendingDeletes;
   settings: SettingsRecord | null;
   roadmaps: RoadmapSummary[];
   refreshSignal?: number;
@@ -58,6 +62,7 @@ interface SelectedTimetableItem {
 }
 
 export function TimetableScreen({
+  pendingDeletes,
   settings,
   roadmaps,
   refreshSignal = 0,
@@ -84,6 +89,7 @@ export function TimetableScreen({
   const [editSchedMode, setEditSchedMode] = useState<"weekday" | "date">("weekday");
   const [editSchedWeekday, setEditSchedWeekday] = useState(1);
   const [editSchedDate, setEditSchedDate] = useState("");
+  const [editRepeat, setEditRepeat] = useState<ScheduleRepeat | null>(null);
   const [editTaskDate, setEditTaskDate] = useState("");
   const [editTaskTime, setEditTaskTime] = useState("");
 
@@ -92,45 +98,46 @@ export function TimetableScreen({
   const [selectedBulkKeys, setSelectedBulkKeys] = useState<Set<string>>(() => new Set());
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
 
-  const { hiddenIds: hiddenEntryIds, scheduleDelete: scheduleEntryDelete } = useDelayedDelete(
-    onNotify,
-    onError,
-  );
+  const { hiddenKeys, scheduleDelete } = pendingDeletes;
 
-  const loadWeek = useCallback(
-    async (offset: number) => {
-      try {
-        setLoading(true);
-        const [data, allSchedules] = await Promise.all([
-          api.getTimetableWeek(offset),
-          api.listSchedules(),
-        ]);
-        setWeekView(data);
-        setSchedules(allSchedules);
-        setSelectedItem((prev) => {
-          if (!prev) return null;
-          const day = data.days.find((d) => d.date === prev.date);
-          const refreshed = day?.entries.find(
-            (e) => e.itemType === prev.entry.itemType && e.id === prev.entry.id,
-          );
-          return refreshed ? { entry: refreshed, date: prev.date } : null;
-        });
-      } catch (err) {
-        onError(formatError(err));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [onError],
-  );
+  const weekOffsetRef = useRef(weekOffset);
+  weekOffsetRef.current = weekOffset;
+  const loadSeqRef = useRef(0);
+
+  /** Loads the week being shown. Only the latest request counts, whatever order answers come in. */
+  const loadWeek = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
+    try {
+      setLoading(true);
+      const [data, allSchedules] = await Promise.all([
+        api.getTimetableWeek(weekOffsetRef.current),
+        api.listSchedules(),
+      ]);
+      if (seq !== loadSeqRef.current) return;
+      setWeekView(data);
+      setSchedules(allSchedules);
+      setSelectedItem((prev) => {
+        if (!prev) return null;
+        const day = data.days.find((d) => d.date === prev.date);
+        const refreshed = day?.entries.find(
+          (e) => e.itemType === prev.entry.itemType && e.id === prev.entry.id,
+        );
+        return refreshed ? { entry: refreshed, date: prev.date } : null;
+      });
+    } catch (err) {
+      if (seq === loadSeqRef.current) onError(formatError(err));
+    } finally {
+      if (seq === loadSeqRef.current) setLoading(false);
+    }
+  }, [onError]);
 
   useEffect(() => {
-    void loadWeek(weekOffset);
+    void loadWeek();
   }, [loadWeek, refreshSignal, weekOffset]);
 
   const reloadAll = useCallback(async () => {
-    await Promise.all([loadWeek(weekOffset), onDataChanged()]);
-  }, [loadWeek, onDataChanged, weekOffset]);
+    await Promise.all([loadWeek(), onDataChanged()]);
+  }, [loadWeek, onDataChanged]);
 
   const timeFormat = weekView?.timeFormat ?? settings?.timeFormat ?? "24h";
 
@@ -170,34 +177,6 @@ export function TimetableScreen({
     [onError, onNotify, reloadAll],
   );
 
-  const handleDeleteSchedule = useCallback(
-    async (item: NextUpScheduleItem) => {
-      try {
-        await api.deleteSchedule(item.id);
-        setSelectedItem(null);
-        setEditingSelected(false);
-        await reloadAll();
-      } catch (err) {
-        onError(formatError(err));
-      }
-    },
-    [onError, reloadAll],
-  );
-
-  const handleDeleteOneOff = useCallback(
-    async (item: NextUpOneOffItem) => {
-      try {
-        await api.deleteOneOffTask(item.id);
-        setSelectedItem(null);
-        setEditingSelected(false);
-        await reloadAll();
-      } catch (err) {
-        onError(formatError(err));
-      }
-    },
-    [onError, reloadAll],
-  );
-
   const startEditSelected = useCallback(() => {
     if (!selectedItem) return;
     if (selectedItem.entry.itemType === "schedule") {
@@ -207,6 +186,7 @@ export function TimetableScreen({
       setEditStart(selectedItem.entry.startTime);
       setEditEnd(selectedItem.entry.endTime);
       setEditRoadmapId(selectedItem.entry.roadmapId ?? "");
+      setEditRepeat(rec?.repeat ?? null);
       if (rec?.date) {
         setEditSchedMode("date");
         setEditSchedDate(rec.date);
@@ -243,7 +223,7 @@ export function TimetableScreen({
           endTime: editEnd,
           roadmapId: editRoadmapId || null,
           ...(editSchedMode === "date"
-            ? { date: editSchedDate, dayOfWeek: null }
+            ? { date: editSchedDate, dayOfWeek: null, repeat: editRepeat }
             : { dayOfWeek: editSchedWeekday, date: null }),
         });
       } else if (selectedItem.entry.itemType === "oneOff") {
@@ -295,7 +275,19 @@ export function TimetableScreen({
     }
   };
 
+  /** How a timetable entry repeats, or null if it has a single date. */
+  const repeatOf = (key: string): string | null => {
+    const routine = schedules.find((s) => `schedule:${s.id}` === key);
+    if (!routine) return null;
+    if (routine.date === null) return "every week";
+    return routine.repeat ? describeRepeat(routine.repeat) : null;
+  };
+  const selectedRepeat =
+    selectedItem && repeatOf(`${selectedItem.entry.itemType}:${selectedItem.entry.id}`);
+
   const headingId = useId();
+  const editWhenId = useId();
+  const editWeekdayId = useId();
   const visibleDays =
     weekView?.days.filter((col) => {
       if (dayRange === "7") return true;
@@ -472,13 +464,13 @@ export function TimetableScreen({
                   </div>
 
                   <div className="sn-tt-body">
-                    {col.entries.filter((e) => !hiddenEntryIds.has(`${e.itemType}:${e.id}`)).length === 0 ? (
+                    {col.entries.filter((e) => !hiddenKeys.has(`${e.itemType}:${e.id}`)).length === 0 ? (
                       <p className="text-[0.75rem] text-[var(--muted)] py-2">
                         Open day
                       </p>
                     ) : (
                       col.entries
-                        .filter((e) => !hiddenEntryIds.has(`${e.itemType}:${e.id}`))
+                        .filter((e) => !hiddenKeys.has(`${e.itemType}:${e.id}`))
                         .map((entry) => {
                         const bulkKey = `${entry.itemType}:${entry.id}`;
                         const isBulkSelected = selectedBulkKeys.has(bulkKey);
@@ -568,6 +560,8 @@ export function TimetableScreen({
               <>
                 <span className="text-xs text-[var(--danger)]">
                   Delete {selectedBulkKeys.size} selected?
+                  {[...selectedBulkKeys].some((key) => repeatOf(key)) &&
+                    " Repeating blocks are removed from every date."}
                 </span>
                 <button
                   type="button"
@@ -598,7 +592,7 @@ export function TimetableScreen({
         </div>
       )}
 
-      {selectedItem && !hiddenEntryIds.has(`${selectedItem.entry.itemType}:${selectedItem.entry.id}`) && (
+      {selectedItem && !hiddenKeys.has(`${selectedItem.entry.itemType}:${selectedItem.entry.id}`) && (
         <div
           className="sn-card p-5 mb-6 space-y-4"
           role="region"
@@ -640,6 +634,11 @@ export function TimetableScreen({
               <div className="text-xs text-[var(--muted)] break-words">
                 {selectedItem.entry.location ? `Location: ${selectedItem.entry.location} · ` : ""}
                 Synced from .ics feed (read-only)
+              </div>
+            )}
+            {selectedRepeat && (
+              <div className="text-xs text-[var(--muted)]">
+                Repeats {selectedRepeat}. Editing or deleting it changes all dates.
               </div>
             )}
           </div>
@@ -696,17 +695,17 @@ export function TimetableScreen({
                     setSelectedItem(null);
                     setEditingSelected(false);
                     if (entry.itemType === "schedule") {
-                      scheduleEntryDelete(`schedule:${entry.id}`, entry.title, () =>
-                        handleDeleteSchedule(entry),
+                      scheduleDelete(`schedule:${entry.id}`, entry.title, () =>
+                        api.deleteSchedule(entry.id),
                       );
                     } else if (entry.itemType === "oneOff") {
-                      scheduleEntryDelete(`oneOff:${entry.id}`, entry.title, () =>
-                        handleDeleteOneOff(entry),
+                      scheduleDelete(`oneOff:${entry.id}`, entry.title, () =>
+                        api.deleteOneOffTask(entry.id),
                       );
                     }
                   }}
                 >
-                  Delete
+                  {selectedRepeat ? "Delete all dates" : "Delete"}
                 </button>
               </>
             )}
@@ -730,7 +729,7 @@ export function TimetableScreen({
               className="grid grid-cols-1 gap-3 border-t border-[var(--border)] pt-4 sm:grid-cols-6 items-end"
             >
               <div>
-                <label className="section-lbl mb-1 block">Kind</label>
+                <label className="block text-[0.75rem] text-[var(--muted)] mb-1">Kind</label>
                 <select
                   className="sn-input"
                   value={editKind}
@@ -744,8 +743,9 @@ export function TimetableScreen({
                 </select>
               </div>
               <div className="sm:col-span-2">
-                <label className="section-lbl mb-1 block">Title</label>
+                <label className="block text-[0.75rem] text-[var(--muted)] mb-1">Title</label>
                 <input
+                  autoComplete="off"
                   type="text"
                   className="sn-input"
                   value={editTitle}
@@ -754,7 +754,7 @@ export function TimetableScreen({
                 />
               </div>
               <div>
-                <label className="section-lbl mb-1 block">Start</label>
+                <label className="block text-[0.75rem] text-[var(--muted)] mb-1">Start</label>
                 <SmartTimeInput
                   className="sn-input tabular-nums"
                   value={editStart}
@@ -765,7 +765,7 @@ export function TimetableScreen({
                 />
               </div>
               <div className="sm:col-span-2">
-                <label className="section-lbl mb-1 block">End</label>
+                <label className="block text-[0.75rem] text-[var(--muted)] mb-1">End</label>
                 <SmartTimeInput
                   className="sn-input tabular-nums"
                   value={editEnd}
@@ -775,14 +775,32 @@ export function TimetableScreen({
                   aria-label="Edit end time"
                 />
               </div>
-              <div className="sm:col-span-2">
-                <label className="section-lbl mb-1 block">
-                  {editSchedMode === "weekday" ? "Weekday" : "Date"}
-                </label>
-                <div className="flex items-center gap-2">
-                  {editSchedMode === "weekday" ? (
+              <div className="sm:col-span-6 flex flex-wrap items-start gap-3">
+                <div className="w-40">
+                  <label htmlFor={editWhenId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
+                    When
+                  </label>
+                  <select
+                    id={editWhenId}
+                    className="sn-input"
+                    value={editSchedMode}
+                    onChange={(e) => setEditSchedMode(e.target.value as "weekday" | "date")}
+                  >
+                    <option value="weekday">Weekly repeat</option>
+                    <option value="date">By date</option>
+                  </select>
+                </div>
+                {editSchedMode === "weekday" ? (
+                  <div className="w-40">
+                    <label
+                      htmlFor={editWeekdayId}
+                      className="block text-[0.75rem] text-[var(--muted)] mb-1"
+                    >
+                      Weekday
+                    </label>
                     <select
-                      className="sn-input flex-1"
+                      id={editWeekdayId}
+                      className="sn-input"
                       value={editSchedWeekday}
                       onChange={(e) => setEditSchedWeekday(Number(e.target.value))}
                     >
@@ -792,29 +810,18 @@ export function TimetableScreen({
                         </option>
                       ))}
                     </select>
-                  ) : (
-                    <input
-                      type="date"
-                      className="sn-input flex-1 tabular-nums"
-                      value={editSchedDate}
-                      onChange={(e) => setEditSchedDate(e.target.value)}
-                      required
-                    />
-                  )}
-                  <button
-                    type="button"
-                    className="sn-btn shrink-0"
-                    title="Switch between recurring weekday and specific date"
-                    onClick={() =>
-                      setEditSchedMode((m) => (m === "weekday" ? "date" : "weekday"))
-                    }
-                  >
-                    {editSchedMode === "weekday" ? "Date" : "Weekly"}
-                  </button>
-                </div>
+                  </div>
+                ) : (
+                  <RepeatFields
+                    date={editSchedDate}
+                    repeat={editRepeat}
+                    onDateChange={setEditSchedDate}
+                    onRepeatChange={setEditRepeat}
+                  />
+                )}
               </div>
               <div className="sm:col-span-2">
-                <label className="section-lbl mb-1 block">Roadmap (optional)</label>
+                <label className="block text-[0.75rem] text-[var(--muted)] mb-1">Roadmap (optional)</label>
                 <select
                   className="sn-input"
                   value={editRoadmapId}
@@ -830,7 +837,7 @@ export function TimetableScreen({
                     ))}
                 </select>
               </div>
-              <div className="sm:col-span-2 flex items-center justify-end gap-2">
+              <div className="sm:col-span-4 flex items-center justify-end gap-2">
                 <button type="submit" className="sn-btn sn-btn-primary">
                   Save
                 </button>
@@ -851,8 +858,9 @@ export function TimetableScreen({
               className="grid grid-cols-1 gap-3 border-t border-[var(--border)] pt-4 sm:grid-cols-4 items-end"
             >
               <div className="sm:col-span-2">
-                <label className="section-lbl mb-1 block">Title</label>
+                <label className="block text-[0.75rem] text-[var(--muted)] mb-1">Title</label>
                 <input
+                  autoComplete="off"
                   type="text"
                   className="sn-input"
                   value={editTitle}
@@ -861,7 +869,7 @@ export function TimetableScreen({
                 />
               </div>
               <div>
-                <label className="section-lbl mb-1 block">Date</label>
+                <label className="block text-[0.75rem] text-[var(--muted)] mb-1">Date</label>
                 <input
                   type="date"
                   className="sn-input tabular-nums"
@@ -872,7 +880,7 @@ export function TimetableScreen({
               </div>
               <div className="flex items-end gap-2">
                 <div className="flex-1">
-                  <label className="section-lbl mb-1 block">Time</label>
+                  <label className="block text-[0.75rem] text-[var(--muted)] mb-1">Time</label>
                   <SmartTimeInput
                     className="sn-input tabular-nums"
                     value={editTaskTime}
@@ -993,6 +1001,7 @@ function AddRoutinePanel({
   const [scheduleMode, setScheduleMode] = useState<"weekly" | "date">("weekly");
   const [daysOfWeek, setDaysOfWeek] = useState<number[]>([1, 3, 5]);
   const [specificDate, setSpecificDate] = useState(defaultDate);
+  const [repeat, setRepeat] = useState<ScheduleRepeat | null>(null);
   const [startTime, setStartTime] = useState("09:00");
   const [endTime, setEndTime] = useState("10:00");
   const [roadmapId, setRoadmapId] = useState("");
@@ -1010,7 +1019,6 @@ function AddRoutinePanel({
   const kindId = useId();
   const startId = useId();
   const endId = useId();
-  const dateId = useId();
   const roadmapSelectId = useId();
 
   function toggleWeekday(day: number) {
@@ -1032,7 +1040,7 @@ function AddRoutinePanel({
       return;
     }
     if (scheduleMode === "date" && !specificDate) {
-      setFormError("Choose a date for the one-time schedule.");
+      setFormError("Choose a date.");
       return;
     }
     if (endTime <= startTime) {
@@ -1048,6 +1056,7 @@ function AddRoutinePanel({
         kind,
         daysOfWeek: scheduleMode === "weekly" ? daysOfWeek : [],
         date: scheduleMode === "date" ? specificDate : null,
+        repeat: scheduleMode === "date" ? repeat : null,
         startTime,
         endTime,
         roadmapId: roadmapId || null,
@@ -1071,7 +1080,7 @@ function AddRoutinePanel({
       <div>
         <h2 className="sn-section-label">Add routine or class</h2>
         <p className="text-[0.8125rem] text-[var(--muted)] mt-1">
-          Recurring weekly blocks or dated sessions shown across your timetable and Today view.
+          Weekly blocks, single dates, or dates that repeat every few weeks or months.
         </p>
       </div>
 
@@ -1102,7 +1111,7 @@ function AddRoutinePanel({
               </select>
               <p className="mt-1 text-[11px] text-[var(--muted)]">
                 {kind === "class" || kind === "event"
-                  ? "Timed block shown in Today's Classes & Events."
+                  ? "Timed block shown in Today's Schedule."
                   : "Checkable item shown in Today's Tasks."}
               </p>
             </div>
@@ -1112,6 +1121,7 @@ function AddRoutinePanel({
                 Title
               </label>
               <input
+                autoComplete="off"
                 id={titleId}
                 type="text"
                 required
@@ -1196,7 +1206,7 @@ function AddRoutinePanel({
                 aria-pressed={scheduleMode === "date"}
                 onClick={() => setScheduleMode("date")}
               >
-                Single Date
+                By date
               </button>
             </div>
 
@@ -1218,17 +1228,12 @@ function AddRoutinePanel({
                 })}
               </div>
             ) : (
-              <div className="max-w-[14rem] pt-1">
-                <label htmlFor={dateId} className="block text-[0.75rem] text-[var(--muted)] mb-1">
-                  Date
-                </label>
-                <input
-                  id={dateId}
-                  type="date"
-                  required
-                  className="sn-input tabular-nums"
-                  value={specificDate}
-                  onChange={(e) => setSpecificDate(e.target.value)}
+              <div className="pt-1">
+                <RepeatFields
+                  date={specificDate}
+                  repeat={repeat}
+                  onDateChange={setSpecificDate}
+                  onRepeatChange={setRepeat}
                 />
               </div>
             )}
@@ -1347,6 +1352,7 @@ function AddQuickTaskPanel({
               Task
             </label>
             <input
+              autoComplete="off"
               id={titleId}
               type="text"
               required
@@ -1497,7 +1503,7 @@ function CalendarSourcesPanel({
         calNameMatch?.[1]?.trim() ||
         file.name.replace(/\.ics$/i, "").trim() ||
         "Calendar";
-      const derivedName = fileName.trim() || `${baseCalName} (Imported)`;
+      const derivedName = fileName.trim() || baseCalName;
       const created = await api.addIcsFileSource({
         name: derivedName,
         rawIcs,
@@ -1698,8 +1704,9 @@ function CalendarSourcesPanel({
                         }}
                       >
                         <div>
-                          <label className="section-lbl mb-1 block">Name</label>
+                          <label className="block text-[0.75rem] text-[var(--muted)] mb-1">Name</label>
                           <input
+                            autoComplete="off"
                             type="text"
                             className="sn-input"
                             value={editSourceName}
@@ -1709,8 +1716,9 @@ function CalendarSourcesPanel({
                         </div>
                         {src.sourceKind === "url" && (
                           <div>
-                            <label className="section-lbl mb-1 block">URL</label>
+                            <label className="block text-[0.75rem] text-[var(--muted)] mb-1">URL</label>
                             <input
+                              autoComplete="off"
                               type="url"
                               className="sn-input"
                               value={editSourceUrl}
@@ -1780,6 +1788,7 @@ function CalendarSourcesPanel({
                       Feed name
                     </label>
                     <input
+                      autoComplete="off"
                       id={urlNameId}
                       type="text"
                       required
@@ -1795,6 +1804,7 @@ function CalendarSourcesPanel({
                       iCalendar URL
                     </label>
                     <input
+                      autoComplete="off"
                       id={urlInputId}
                       type="url"
                       required
@@ -1845,6 +1855,7 @@ function CalendarSourcesPanel({
                       Label (optional)
                     </label>
                     <input
+                      autoComplete="off"
                       id={fileNameId}
                       type="text"
                       className="sn-input"

@@ -149,6 +149,10 @@ export interface NextUpScheduleItem {
   id: string;
   title: string;
   kind: string;
+  /** The day this entry belongs to. Earlier than today for an overdue task. */
+  date: string;
+  /** Whether it stays on Today after its day until it is done. */
+  staysDue: boolean;
   startTime: string;
   endTime: string;
   roadmapId: string | null;
@@ -267,6 +271,14 @@ export interface ParsedMilestone {
 
 export type ScheduleKind = "class" | "study" | "task" | "event" | "work";
 
+/** How a dated routine repeats. The routine's `date` is its first date. */
+export interface ScheduleRepeat {
+  unit: "day" | "month";
+  every: number;
+  /** Last possible date, or null for no end. */
+  until: string | null;
+}
+
 export interface ScheduleRecord {
   id: string;
   roadmapId: string | null;
@@ -275,6 +287,7 @@ export interface ScheduleRecord {
   kind: ScheduleKind;
   dayOfWeek: number | null;
   date: string | null;
+  repeat: ScheduleRepeat | null;
   startTime: string;
   endTime: string;
   color: string | null;
@@ -364,6 +377,7 @@ export interface AnalyticsOverview {
   activeDaysLast30: number;
   heatmapDays: HeatmapDay[];
   roadmapBreakdown: RoadmapAnalyticsRow[];
+  plannedWeekMinutes: number;
 }
 
 export interface BackupImportSummary {
@@ -377,6 +391,8 @@ export interface BackupImportSummary {
   schedulesImported: number;
   oneOffTasksImported: number;
   calendarSourcesImported: number;
+  /** Existing rows replaced by a newer copy from the backup (Merge only). */
+  rowsUpdated: number;
 }
 
 export interface CommandError {

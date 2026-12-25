@@ -6,6 +6,7 @@ Security fixes are applied to the latest beta release on `main`. Please update t
 
 | Version | Supported |
 | :--- | :--- |
+| `v0.1.1` | Yes |
 | `v0.1.0` / `v0.1.0-rc.*` | Yes |
 | `< v0.1.0-rc.1` | No |
 

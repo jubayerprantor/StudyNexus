@@ -7,11 +7,11 @@ use rusqlite::{params, Connection, OptionalExtension};
 use studynexus_core::streak::parse_timezone;
 
 use super::models::{
-    CreateOneOffTaskInput, NextUpEntry, NextUpOneOffItem, NextUpScheduleItem, NextUpTopicItem,
-    TodayOverview, UpdateOneOffTaskInput, WeekDaySummary, WeekSegment,
+    CreateOneOffTaskInput, NextUpEntry, NextUpOneOffItem, NextUpTopicItem, TodayOverview,
+    UpdateOneOffTaskInput, WeekDaySummary, WeekSegment,
 };
 use super::settings_repo::get_settings;
-use super::timetable_repo::expand_active_ics_for_range;
+use super::timetable_repo::{due_date, expand_active_ics_for_range, list_schedules, schedule_item};
 use super::{new_id, now_utc_rfc3339, DbError};
 
 const WEEKDAY_LABELS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -89,54 +89,55 @@ pub fn get_today_overview(
         });
     }
 
-    // Today's schedule items + completions.
-    let today_dow = i64::from(today.weekday().num_days_from_sunday());
-    let mut sched_stmt = conn.prepare(
-        "SELECT sc.id, sc.title, sc.kind, sc.start_time, sc.end_time,
-                sc.roadmap_id, r.name, COALESCE(sc.color, r.color),
-                CASE WHEN comp.id IS NOT NULL THEN 1 ELSE 0 END
-         FROM schedule sc
-         LEFT JOIN roadmap r ON r.id = sc.roadmap_id
-         LEFT JOIN schedule_completion comp
-                ON comp.schedule_id = sc.id AND comp.date = ?1
-         WHERE sc.date = ?1 OR (sc.date IS NULL AND sc.day_of_week = ?2)
-         ORDER BY sc.start_time ASC, sc.created_at ASC",
-    )?;
-    let schedules = sched_stmt
-        .query_map(params![today_str, today_dow], |row| {
-            Ok(NextUpScheduleItem {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                kind: row.get(2)?,
-                start_time: row.get(3)?,
-                end_time: row.get(4)?,
-                roadmap_id: row.get(5)?,
-                roadmap_name: row.get(6)?,
-                color: row.get(7)?,
-                done: row.get::<_, i64>(8)? != 0,
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
+    let finished_today = |done_at: &str| {
+        DateTime::parse_from_rfc3339(done_at)
+            .is_ok_and(|at| at.with_timezone(&tz).date_naive() == today)
+    };
 
-    // Today's one-off tasks.
+    // Today's routines, plus overdue tasks: unfinished, or finished only today.
+    let mut done_stmt = conn.prepare(
+        "SELECT updated_at FROM schedule_completion WHERE schedule_id = ?1 AND date = ?2",
+    )?;
+    let mut schedules = Vec::new();
+    for sc in list_schedules(conn)? {
+        let Some(date) = due_date(&sc, today, tz) else {
+            continue;
+        };
+        let date_str = date.format("%Y-%m-%d").to_string();
+        let done_at: Option<String> = done_stmt
+            .query_row(params![sc.id, date_str], |r| r.get(0))
+            .optional()?;
+        if date == today || done_at.as_deref().is_none_or(finished_today) {
+            schedules.push(schedule_item(&sc, date_str, done_at.is_some()));
+        }
+    }
+
+    // Today's one-off tasks, plus overdue ones: unfinished, or finished only today.
     let mut one_off_stmt = conn.prepare(
         "SELECT id, title, date, time, completed_at
          FROM one_off_task
-         WHERE date = ?1
-         ORDER BY CASE WHEN time IS NULL THEN 1 ELSE 0 END, time ASC, created_at ASC",
+         WHERE date <= ?1
+         ORDER BY date ASC, CASE WHEN time IS NULL THEN 1 ELSE 0 END, time ASC, created_at ASC",
     )?;
     let one_offs = one_off_stmt
         .query_map(params![today_str], |row| {
             let completed_at: Option<String> = row.get(4)?;
-            Ok(NextUpOneOffItem {
+            let item = NextUpOneOffItem {
                 id: row.get(0)?,
                 title: row.get(1)?,
                 date: row.get(2)?,
                 time: row.get(3)?,
                 done: completed_at.is_some(),
-            })
+            };
+            Ok((item, completed_at))
         })?
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .filter(|(item, completed_at)| {
+            item.date == today_str || completed_at.as_deref().is_none_or(finished_today)
+        })
+        .map(|(item, _)| item)
+        .collect::<Vec<_>>();
 
     // Next unchecked topic per active non-archived roadmap.
     let mut topic_stmt = conn.prepare(
@@ -191,6 +192,10 @@ pub fn get_today_overview(
                 ev.start_time.clone(),
                 ev.title.clone(),
             ),
+            // Overdue tasks come before today's.
+            NextUpEntry::Schedule(sc) if sc.date != today_str => {
+                (1_u8, String::new(), format!("{} {}", sc.date, sc.title))
+            }
             NextUpEntry::Schedule(sc) => (1_u8, sc.start_time.clone(), sc.title.clone()),
             NextUpEntry::OneOff(o) => (2_u8, o.time.clone().unwrap_or_default(), o.title.clone()),
             NextUpEntry::Topic(t) => (3_u8, String::new(), t.title.clone()),

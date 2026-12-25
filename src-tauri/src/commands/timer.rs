@@ -21,6 +21,18 @@ fn emit_timer_events<R: Runtime>(
     crate::desktop::update_tray_tooltip(app, &result.timer);
 }
 
+/// Unlinks the timer from anything just deleted and tells the UI. Call after a delete or restore,
+/// once the database lock is released. The delete already succeeded, so a failure is only logged.
+pub(super) fn unlink_deleted<R: Runtime>(app: &AppHandle<R>, state: &AppState) {
+    match state.timer.unlink_missing(&state.db_arc()) {
+        Ok(Some(payload)) => {
+            let _ = app.emit("timer:state", &payload);
+        }
+        Ok(None) => {}
+        Err(err) => tauri_plugin_log::log::error!("Failed updating timer after a delete: {err}"),
+    }
+}
+
 #[tauri::command]
 pub fn timer_get_state<R: Runtime>(
     app: AppHandle<R>,

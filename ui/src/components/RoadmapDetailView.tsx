@@ -7,12 +7,16 @@ import {
   type TimerMode,
   type TopicRecord,
 } from "../types";
-import { useDelayedDelete } from "../utils/delayedDelete";
+import type { PendingDeletes } from "../utils/delayedDelete";
 import { formatDuration, formatError } from "../utils/format";
+import { roadmapActions } from "../utils/roadmapActions";
+import { saveMarkdown } from "../utils/saveMarkdown";
 import { MarkdownMath } from "./MarkdownMath";
+import { RoadmapMenu } from "./RoadmapMenu";
 import { TopicDrawer } from "./TopicDrawer";
 
 interface RoadmapDetailViewProps {
+  pendingDeletes: PendingDeletes;
   roadmapId: string;
   refreshSignal?: number;
   onBack: () => void;
@@ -98,6 +102,7 @@ function ResourceTypeBadge({ type }: { type: string }) {
 }
 
 export function RoadmapDetailView({
+  pendingDeletes,
   roadmapId,
   refreshSignal,
   onBack,
@@ -109,11 +114,8 @@ export function RoadmapDetailView({
 }: RoadmapDetailViewProps) {
   const [detail, setDetail] = useState<RoadmapDetail | null>(null);
   const [loading, setLoading] = useState(true);
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmDeleteMsId, setConfirmDeleteMsId] = useState<string | null>(null);
-  const [confirmEmptyDelete, setConfirmEmptyDelete] = useState(false);
   const [confirmDeleteTopicId, setConfirmDeleteTopicId] = useState<string | null>(null);
-  const [showHeaderActions, setShowHeaderActions] = useState(false);
   const [expandedTopicMenuId, setExpandedTopicMenuId] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<"list" | "notes" | "study-sheet">("list");
   const [scratchpadMode, setScratchpadMode] = useState<"write" | "preview">("write");
@@ -161,10 +163,7 @@ export function RoadmapDetailView({
   const [editResType, setEditResType] = useState("link");
   const [editResCustomType, setEditResCustomType] = useState("");
 
-  const { hiddenIds: hiddenResIds, scheduleDelete: scheduleResDelete } = useDelayedDelete(
-    onNotify,
-    onError,
-  );
+  const { hiddenKeys, scheduleDelete } = pendingDeletes;
 
   const headingId = useId();
   const [moveMenuTopicId, setMoveMenuTopicId] = useState<string | null>(null);
@@ -215,7 +214,6 @@ export function RoadmapDetailView({
 
   useEffect(() => {
     setLoading(true);
-    setConfirmDelete(false);
     scratchpadDirtyRef.current = false;
     void loadDetail();
 
@@ -323,23 +321,7 @@ export function RoadmapDetailView({
     }
   };
 
-  const saveMarkdownContent = async (fileName: string, md: string, label: string) => {
-    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
-      const savedPath = await api.saveMarkdownFile(fileName, md);
-      if (savedPath) {
-        onNotify(`Saved ${label} to ${savedPath}`);
-      }
-      return;
-    }
-    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = fileName;
-    a.click();
-    URL.revokeObjectURL(url);
-    onNotify(`Exported ${label}.`);
-  };
+  const actions = roadmapActions({ onDataChanged, onNotify, onError });
 
   const handleExportStudySheet = async () => {
     try {
@@ -379,62 +361,8 @@ export function RoadmapDetailView({
       }
       const md = `${lines.join("\n")}\n`;
       const fileName = `${roadmap.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "roadmap"}-study-sheet.md`;
-      await saveMarkdownContent(fileName, md, `"${roadmap.name}" Study Sheet`);
-    } catch (err) {
-      onError(formatError(err));
-    }
-  };
-
-  const handleExportMarkdown = async () => {
-    try {
-      const md = await api.exportRoadmapMarkdown(roadmap.id);
-      const fileName = `${roadmap.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "roadmap"}.md`;
-      await saveMarkdownContent(fileName, md, `"${roadmap.name}" Markdown`);
-    } catch (err) {
-      onError(formatError(err));
-    }
-  };
-
-  const handleTogglePin = async () => {
-    try {
-      await api.updateRoadmap(roadmap.id, { isPinned: !roadmap.isPinned });
-      await Promise.all([loadDetail(), onDataChanged()]);
-      onNotify(roadmap.isPinned ? `Unpinned "${roadmap.name}"` : `Pinned "${roadmap.name}"`);
-    } catch (err) {
-      onError(formatError(err));
-    }
-  };
-
-  const handleArchive = async () => {
-    try {
-      await api.archiveRoadmap(roadmap.id);
-      await onDataChanged();
-      onNotify(`Archived "${roadmap.name}"`, async () => {
-        await api.restoreRoadmap(roadmap.id);
-        await onDataChanged();
-      });
-      onBack();
-    } catch (err) {
-      onError(formatError(err));
-    }
-  };
-
-  const handleRestore = async () => {
-    try {
-      await api.restoreRoadmap(roadmap.id);
-      await Promise.all([loadDetail(), onDataChanged()]);
-      onNotify(`Restored "${roadmap.name}"`);
-    } catch (err) {
-      onError(formatError(err));
-    }
-  };
-
-  const handlePermanentDelete = async () => {
-    try {
-      await api.deleteRoadmapPermanently(roadmap.id);
-      await onDataChanged();
-      onNotify(`Deleted "${roadmap.name}" permanently`);
-      onBack();
+      const message = await saveMarkdown(fileName, md, `"${roadmap.name}" Study Sheet`);
+      if (message) onNotify(message);
     } catch (err) {
       onError(formatError(err));
     }
@@ -652,15 +580,6 @@ export function RoadmapDetailView({
     }
   };
 
-  const handleDeleteResource = async (resourceId: string) => {
-    try {
-      await api.deleteResource(resourceId);
-      await loadDetail();
-    } catch (err) {
-      onError(formatError(err));
-    }
-  };
-
   return (
     <section aria-labelledby={headingId}>
       <button type="button" className="sn-btn-quiet mb-3 px-0" onClick={onBack}>
@@ -678,8 +597,8 @@ export function RoadmapDetailView({
             <h1 id={headingId} className="sn-page-title">
               {roadmap.name}
             </h1>
-            <span className="section-lbl">{roadmap.status}</span>
-            {roadmap.archivedAt && <span className="section-lbl">· Archived</span>}
+            {roadmap.status !== "active" && <span className="section-lbl">{roadmap.status}</span>}
+            {roadmap.archivedAt && <span className="section-lbl">Archived</span>}
           </div>
           <p className="mt-1.5 text-[0.8125rem] text-[var(--muted)] tabular">
             {roadmap.completedTopics}/{roadmap.totalTopics} topics ·{" "}
@@ -694,101 +613,26 @@ export function RoadmapDetailView({
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            className="sn-btn"
-            onClick={() => setEditingDetails((v) => !v)}
-          >
-            {editingDetails ? "Close edit" : "Edit details"}
-          </button>
-
-          <button
-            type="button"
-            className="sn-btn"
-            aria-expanded={showHeaderActions}
-            onClick={() => setShowHeaderActions((v) => !v)}
-          >
-            {showHeaderActions ? "Less" : "More"}
-          </button>
-
-          {showHeaderActions && (
-            <>
-              <button
-                type="button"
-                className="sn-btn"
-                onClick={() => void handleExportMarkdown()}
-              >
-                Export Markdown
-              </button>
-
-              {!roadmap.archivedAt && (
-                <button
-                  type="button"
-                  className="sn-btn"
-                  onClick={() => void handleTogglePin()}
-                >
-                  {roadmap.isPinned ? "Unpin" : "Pin to Top"}
-                </button>
-              )}
-
-              {!roadmap.archivedAt ? (
-                <button
-                  type="button"
-                  className="sn-btn"
-                  onClick={() => void handleArchive()}
-                >
-                  Archive
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="sn-btn sn-btn-primary"
-                  onClick={() => void handleRestore()}
-                >
-                  Restore
-                </button>
-              )}
-
-              <button
-                type="button"
-                className="sn-btn sn-btn-danger"
-                onClick={() => setConfirmDelete((v) => !v)}
-              >
-                Delete permanently
-              </button>
-            </>
-          )}
-        </div>
-      </header>
-
-      {confirmDelete && (
-        <div
-          role="alert"
-          className="mb-6 border border-[var(--danger)] p-4"
-        >
-          <p className="mb-3 text-sm text-[var(--danger)]">
-            Deleting permanently removes this roadmap, its milestones, and its topics.
-            All-time topic and milestone counts will drop, while logged sessions remain
-            intact (unlinked from this roadmap).
-          </p>
-          <div className="flex flex-wrap gap-2">
+          {roadmap.archivedAt ? (
             <button
               type="button"
-              className="sn-btn sn-btn-danger"
-              onClick={() => void handlePermanentDelete()}
+              className="sn-btn sn-btn-primary"
+              onClick={() => void actions.restore([roadmap])}
             >
-              Confirm permanent delete
+              Restore
             </button>
+          ) : (
             <button
               type="button"
               className="sn-btn"
-              onClick={() => setConfirmDelete(false)}
+              onClick={() => setEditingDetails((v) => !v)}
             >
-              Cancel
+              {editingDetails ? "Close edit" : "Edit details"}
             </button>
-          </div>
+          )}
+          <RoadmapMenu roadmap={roadmap} actions={actions} showPin onGone={onBack} />
         </div>
-      )}
+      </header>
 
       <div role="tablist" aria-label="Roadmap view mode" className="sn-mode-bar mb-6">
         <button
@@ -844,12 +688,12 @@ export function RoadmapDetailView({
             </section>
           )}
 
-          {resources.filter((r) => !hiddenResIds.has(r.id)).length > 0 && (
+          {resources.filter((r) => !hiddenKeys.has(`resource:${r.id}`)).length > 0 && (
             <section aria-label="Roadmap resources" className="border-b border-[var(--border)] pb-6">
               <h2 className="sn-settings-heading">Roadmap Resources</h2>
               <ul className="mt-2 space-y-1.5">
                 {resources
-                  .filter((r) => !hiddenResIds.has(r.id))
+                  .filter((r) => !hiddenKeys.has(`resource:${r.id}`))
                   .map((r) => (
                     <li key={`sheet-res-${r.id}`} className="flex flex-wrap items-center gap-2 text-sm">
                       <ResourceTypeBadge type={r.type} />
@@ -963,6 +807,7 @@ export function RoadmapDetailView({
                 Name
               </label>
               <input
+                autoComplete="off"
                 id={editNameId}
                 type="text"
                 className="sn-input"
@@ -995,6 +840,7 @@ export function RoadmapDetailView({
               Description
             </label>
             <input
+              autoComplete="off"
               id={editDescId}
               type="text"
               className="sn-input"
@@ -1009,6 +855,7 @@ export function RoadmapDetailView({
                 Target days
               </label>
               <input
+                autoComplete="off"
                 id={editDaysId}
                 type="number"
                 min={1}
@@ -1109,6 +956,7 @@ export function RoadmapDetailView({
                   Title
                 </label>
                 <input
+                  autoComplete="off"
                   id={msTitleId}
                   type="text"
                   className="sn-input"
@@ -1122,6 +970,7 @@ export function RoadmapDetailView({
                   Duration (days)
                 </label>
                 <input
+                  autoComplete="off"
                   id={msDaysId}
                   type="number"
                   min={1}
@@ -1138,6 +987,7 @@ export function RoadmapDetailView({
                 Objective (optional)
               </label>
               <input
+                autoComplete="off"
                 id={msObjId}
                 type="text"
                 className="sn-input"
@@ -1151,6 +1001,7 @@ export function RoadmapDetailView({
                 Initial topics (optional, comma-separated)
               </label>
               <input
+                autoComplete="off"
                 id={msTopicsId}
                 type="text"
                 className="sn-input"
@@ -1167,51 +1018,9 @@ export function RoadmapDetailView({
         )}
 
         {milestones.length === 0 ? (
-          <div className="py-3 flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm text-[var(--muted)]">
-              No milestones yet. Add a milestone to track topics.
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              {!roadmap.archivedAt && (
-                <button
-                  type="button"
-                  className="sn-btn-quiet"
-                  onClick={() => void handleArchive()}
-                >
-                  Archive roadmap
-                </button>
-              )}
-              {confirmEmptyDelete ? (
-                <>
-                  <button
-                    type="button"
-                    className="sn-btn-quiet text-[var(--danger)]"
-                    onClick={() => {
-                      setConfirmEmptyDelete(false);
-                      void handlePermanentDelete();
-                    }}
-                  >
-                    Confirm delete
-                  </button>
-                  <button
-                    type="button"
-                    className="sn-btn-quiet"
-                    onClick={() => setConfirmEmptyDelete(false)}
-                  >
-                    Cancel
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  className="sn-btn-quiet text-[var(--danger)]"
-                  onClick={() => setConfirmEmptyDelete(true)}
-                >
-                  Delete roadmap
-                </button>
-              )}
-            </div>
-          </div>
+          <p className="py-3 text-sm text-[var(--muted)]">
+            No milestones yet. Add a milestone to track topics.
+          </p>
         ) : (
           <div className="space-y-6">
             {milestones.map((ms, msIdx) => {
@@ -1258,7 +1067,7 @@ export function RoadmapDetailView({
                         <>
                           <button
                             type="button"
-                            className="sn-btn-quiet text-[var(--danger)]"
+                            className="sn-btn-quiet sn-btn-quiet-danger"
                             onClick={() => {
                               setConfirmDeleteMsId(null);
                               void handleDeleteMilestone(ms.id, ms.title);
@@ -1277,7 +1086,7 @@ export function RoadmapDetailView({
                       ) : (
                         <button
                           type="button"
-                          className="sn-btn-quiet text-[var(--danger)]"
+                          className="sn-btn-quiet sn-btn-quiet-danger"
                           onClick={() => setConfirmDeleteMsId(ms.id)}
                         >
                           Delete Milestone
@@ -1314,6 +1123,7 @@ export function RoadmapDetailView({
                                   Topic title
                                 </label>
                                 <input
+                                  autoComplete="off"
                                   id={`rename-${topic.id}`}
                                   type="text"
                                   className="sn-input max-w-sm"
@@ -1512,7 +1322,7 @@ export function RoadmapDetailView({
                                   <>
                                     <button
                                       type="button"
-                                      className="sn-btn-quiet text-[var(--danger)]"
+                                      className="sn-btn-quiet sn-btn-quiet-danger"
                                       onClick={() => {
                                         setConfirmDeleteTopicId(null);
                                         void handleDeleteTopic(topic.id);
@@ -1531,7 +1341,7 @@ export function RoadmapDetailView({
                                 ) : (
                                   <button
                                     type="button"
-                                    className="sn-btn-quiet text-[var(--danger)]"
+                                    className="sn-btn-quiet sn-btn-quiet-danger"
                                     onClick={() => setConfirmDeleteTopicId(topic.id)}
                                   >
                                     Remove
@@ -1567,6 +1377,7 @@ export function RoadmapDetailView({
                         New topic title
                       </label>
                       <input
+                        autoComplete="off"
                         id={`add-topic-${ms.id}`}
                         type="text"
                         className="sn-input max-w-md"
@@ -1648,6 +1459,7 @@ export function RoadmapDetailView({
         </div>
         {scratchpadMode === "write" ? (
           <textarea
+            autoComplete="off"
             id={scratchpadId}
             className="sn-textarea min-h-[12rem]"
             placeholder="Notes, key concepts, or formulas for this roadmap (Markdown & KaTeX supported)..."
@@ -1671,12 +1483,12 @@ export function RoadmapDetailView({
       {/* ROADMAP RESOURCES */}
       <div>
         <h2 className="section-lbl mb-3">Roadmap Resources</h2>
-        {resources.filter((r) => !hiddenResIds.has(r.id)).length === 0 ? (
+        {resources.filter((r) => !hiddenKeys.has(`resource:${r.id}`)).length === 0 ? (
           <p className="py-2 text-sm text-[var(--muted)]">No roadmap resources added yet.</p>
         ) : (
           <ul>
             {resources
-              .filter((r) => !hiddenResIds.has(r.id))
+              .filter((r) => !hiddenKeys.has(`resource:${r.id}`))
               .map((r) => (
                 <li key={r.id} className="sn-nextup-row items-center gap-3">
                   {editingResId === r.id ? (
@@ -1685,6 +1497,7 @@ export function RoadmapDetailView({
                       className="grid flex-1 grid-cols-1 gap-2 py-1 md:grid-cols-[1.2fr_2fr_150px_auto_auto]"
                     >
                       <input
+                        autoComplete="off"
                         type="text"
                         className="sn-input"
                         value={editResTitle}
@@ -1693,6 +1506,7 @@ export function RoadmapDetailView({
                         required
                       />
                       <input
+                        autoComplete="off"
                         type="url"
                         className="sn-input"
                         value={editResUrl}
@@ -1703,6 +1517,7 @@ export function RoadmapDetailView({
                       {editResType === "__custom__" ? (
                         <div className="flex items-center gap-1">
                           <input
+                            autoComplete="off"
                             type="text"
                             autoFocus
                             className="sn-input flex-1 min-w-0"
@@ -1789,7 +1604,7 @@ export function RoadmapDetailView({
                           type="button"
                           className="sn-btn sn-btn-danger"
                           onClick={() =>
-                            scheduleResDelete(r.id, r.title, () => handleDeleteResource(r.id))
+                            scheduleDelete(`resource:${r.id}`, r.title, () => api.deleteResource(r.id))
                           }
                         >
                           Remove
@@ -1816,6 +1631,7 @@ export function RoadmapDetailView({
                 Title
               </label>
               <input
+                autoComplete="off"
                 id={resTitleId}
                 type="text"
                 className="sn-input"
@@ -1830,6 +1646,7 @@ export function RoadmapDetailView({
                 URL
               </label>
               <input
+                autoComplete="off"
                 id={resUrlId}
                 type="url"
                 className="sn-input"
@@ -1849,6 +1666,7 @@ export function RoadmapDetailView({
               {resType === "__custom__" ? (
                 <div className="flex items-center gap-1">
                   <input
+                    autoComplete="off"
                     id={resTypeId}
                     type="text"
                     autoFocus

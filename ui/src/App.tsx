@@ -31,22 +31,9 @@ import type {
 import { formatError } from "./utils/format";
 import { playCompletionChime } from "./utils/chime";
 import { applyThemeToDocument, resolveThemeState } from "./utils/theme";
+import { usePendingDeletes } from "./utils/delayedDelete";
+import { useToasts } from "./utils/toasts";
 import { checkForAppUpdate, isTauriRuntime } from "./utils/updater";
-
-interface ToastItem {
-  id: number;
-  message: string;
-  undo?: () => void | Promise<void>;
-  quickLogTopic?: {
-    topicId: string;
-    roadmapId?: string | null;
-    title: string;
-  };
-  markDoneTopic?: {
-    topicId: string;
-    title: string;
-  };
-}
 
 const SCREEN_TITLES: Record<AppScreen, string> = {
   today: "Today",
@@ -233,13 +220,11 @@ export function App() {
   const [dataVersion, setDataVersion] = useState(0);
   const [timer, setTimer] = useState<TimerSyncPayload | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
-  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const { toasts, showToast, dismissToast, pauseToast, resumeToast, undoToast } = useToasts();
   const [nowPerfMs, setNowPerfMs] = useState<number>(() => performance.now());
 
   const anchorRef = useRef<{ payload: TimerSyncPayload; receivedAtPerfMs: number } | null>(null);
   const lastRenderedSecsRef = useRef<number>(-1);
-  const toastSeqRef = useRef(0);
-  const toastTimersRef = useRef<Map<number, number>>(new Map());
   const notifiedSessionIdsRef = useRef<Set<string | number>>(new Set());
   const zoomRef = useRef<number>(1.0);
   const completionChimeEnabledRef = useRef<boolean>(true);
@@ -249,38 +234,11 @@ export function App() {
 
   const lastBlurMsRef = useRef<number>(0);
 
-  const scheduleToastDismiss = useCallback((id: number, delayMs: number) => {
-    const existing = toastTimersRef.current.get(id);
-    if (existing !== undefined) {
-      window.clearTimeout(existing);
-    }
-    const handle = window.setTimeout(() => {
-      toastTimersRef.current.delete(id);
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, delayMs);
-    toastTimersRef.current.set(id, handle);
-  }, []);
-
-  const pauseToastDismiss = useCallback((id: number) => {
-    const existing = toastTimersRef.current.get(id);
-    if (existing !== undefined) {
-      window.clearTimeout(existing);
-      toastTimersRef.current.delete(id);
-    }
-  }, []);
-
-  const dismissToast = useCallback((id: number) => {
-    pauseToastDismiss(id);
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  }, [pauseToastDismiss]);
-
   const pushToast = useCallback(
     (message: string, undo?: () => void | Promise<void>) => {
-      const id = ++toastSeqRef.current;
-      setToasts((prev) => [...prev.slice(-2), { id, message, undo }]);
-      scheduleToastDismiss(id, undo ? 8000 : 5000);
+      showToast({ message, undo }, undo ? 8000 : 5000);
     },
-    [scheduleToastDismiss],
+    [showToast],
   );
 
   const syncTimerState = useCallback((next: TimerSyncPayload) => {
@@ -345,32 +303,29 @@ export function App() {
     typeof window !== "undefined" &&
     new URLSearchParams(window.location.search).get("window") === "float";
 
+  // One failed query must not hold back the others. The first error is still thrown at the end.
   const refreshData = useCallback(async () => {
-    if (isFloatWindow) {
-      const [nextOverview, nextRoadmaps] = await Promise.all([
+    const [nextOverview, nextRoadmaps, nextSettings, nextStats, nextQuote] =
+      await Promise.allSettled([
         api.getTodayOverview(),
         api.listRoadmaps(),
-      ]);
-      setOverview(nextOverview);
-      setRoadmaps(nextRoadmaps);
-      setDataVersion((v) => v + 1);
-      return;
-    }
-    const [nextSettings, nextStats, nextOverview, nextRoadmaps, nextQuote] =
-      await Promise.all([
         api.getSettings(),
-        api.getStats(),
-        api.getTodayOverview(),
-        api.listRoadmaps(),
-        api.getQuote(),
+        // The companion widget does not use these.
+        isFloatWindow ? null : api.getStats(),
+        isFloatWindow ? null : api.getQuote(),
       ]);
-    setSettings(nextSettings);
-    setStats(nextStats);
-    setOverview(nextOverview);
-    setRoadmaps(nextRoadmaps);
-    setQuote(nextQuote);
-    setSessionCount(nextStats.totalSessions ?? 0);
+    if (nextOverview.status === "fulfilled") setOverview(nextOverview.value);
+    if (nextRoadmaps.status === "fulfilled") setRoadmaps(nextRoadmaps.value);
+    if (nextSettings.status === "fulfilled") setSettings(nextSettings.value);
+    if (nextStats.status === "fulfilled" && nextStats.value) {
+      setStats(nextStats.value);
+      setSessionCount(nextStats.value.totalSessions ?? 0);
+    }
+    if (nextQuote.status === "fulfilled" && nextQuote.value) setQuote(nextQuote.value);
     setDataVersion((v) => v + 1);
+    for (const result of [nextOverview, nextRoadmaps, nextSettings, nextStats, nextQuote]) {
+      if (result.status === "rejected") throw result.reason;
+    }
   }, [isFloatWindow]);
 
   const handleLoggedSession = useCallback(
@@ -394,25 +349,22 @@ export function App() {
           ? overviewRef.current?.availableTopics.find((t) => t.topicId === logged.topicId)
           : undefined;
       if (incompleteTopic) {
-        const id = ++toastSeqRef.current;
-        setToasts((prev) => [
-          ...prev.slice(-2),
+        showToast(
           {
-            id,
             message: `Logged ${logged.durationMinutes}m on "${incompleteTopic.title}". Mark topic completed?`,
             markDoneTopic: {
               topicId: incompleteTopic.topicId,
               title: incompleteTopic.title,
             },
           },
-        ]);
-        scheduleToastDismiss(id, 10000);
+          10000,
+        );
       } else {
         pushToast(`Logged ${logged.durationMinutes}m — ${logged.title}`);
       }
       void refreshData();
     },
-    [pushToast, refreshData, scheduleToastDismiss],
+    [pushToast, refreshData, showToast],
   );
 
   useEffect(() => {
@@ -445,13 +397,7 @@ export function App() {
 
   useEffect(() => {
     let mounted = true;
-    let unlistenState: (() => void) | undefined;
-    let unlistenLogged: (() => void) | undefined;
-    let unlistenData: (() => void) | undefined;
-    let unlistenFloat: (() => void) | undefined;
-    let unlistenTheme: (() => void) | undefined;
-    let unlistenThemes: (() => void) | undefined;
-    let unlistenPrefs: (() => void) | undefined;
+    const unlisteners: (() => void)[] = [];
 
     const onStorage = (e: StorageEvent) => {
       if (e.key === "studynexus_active_theme_payload" && e.newValue) {
@@ -508,62 +454,104 @@ export function App() {
       }
     };
 
-    async function bootstrap() {
+    const showError = (err: unknown) => {
+      if (mounted) setErrorBanner(formatError(err));
+    };
+    const refresh = () => refreshData().catch(showError);
+    const register = async (registration: Promise<() => void>) => {
       try {
-        const [, t] = await Promise.all([refreshData(), api.timerGetState()]);
-        if (!mounted) return;
-        syncTimerState(t);
-
-        if ("__TAURI_INTERNALS__" in window) {
-          void api
-            .isFloatWindowOpen()
-            .then((open) => {
-              if (mounted) setFloatOpen(open);
-            })
-            .catch(() => {});
-          void syncThemesFromDesktop();
-          if (!isFloatWindow) {
-            unlistenPrefs = await api.onDesktopPrefsChanged((prefs) => {
-              if (!mounted) return;
-              zoomRef.current = prefs.zoomFactor;
-              completionChimeEnabledRef.current = prefs.completionChimeEnabled ?? true;
-              setKeepAwakeFullscreen(prefs.keepAwakeFullscreen ?? true);
-              if (prefs.activeDarkThemeId || prefs.defaultDarkTheme) {
-                setDefaultDarkTheme(prefs.activeDarkThemeId || prefs.defaultDarkTheme);
-              }
-              if (prefs.activeLightThemeId || prefs.defaultLightTheme) {
-                setDefaultLightTheme(prefs.activeLightThemeId || prefs.defaultLightTheme);
-              }
-            });
-          }
-          unlistenThemes = await api.onThemesChanged(() => {
-            if (mounted) void syncThemesFromDesktop();
-          });
-          unlistenFloat = await api.onFloatState((open) => {
-            if (mounted) setFloatOpen(open);
-          });
-          unlistenData = await api.onDataChanged(() => {
-            if (mounted) void refreshData().catch((err) => setErrorBanner(formatError(err)));
-          });
-          unlistenTheme = await api.onThemeChanged((nextTheme) => {
-            if (mounted && nextTheme && (nextTheme.base === "light" || nextTheme.base === "dark")) {
-              setResolvedTheme((prev) =>
-                JSON.stringify(prev) === JSON.stringify(nextTheme) ? prev : nextTheme,
-              );
-              applyThemeToDocument(nextTheme);
-            }
-          });
-        }
-
-        unlistenState = await api.onTimerState((payload) => {
-          if (mounted) syncTimerState(payload);
-        });
-        unlistenLogged = await api.onSessionLogged((logged) => {
-          if (!mounted) return;
-          handleLoggedSession(logged);
-        });
+        const unlisten = await registration;
+        if (mounted) unlisteners.push(unlisten);
+        else unlisten();
       } catch (err) {
-        if (mounted) setErrorBanner(formatError(err));
+        showError(err);
+      }
+    };
+
+    async function bootstrap() {
+      // Listen before loading, so a failed query cannot stop live updates and no change is missed.
+      const registrations = [
+        register(
+          api.onTimerState((payload) => {
+            if (mounted) syncTimerState(payload);
+          }),
+        ),
+        register(
+          api.onSessionLogged((logged) => {
+            if (mounted) handleLoggedSession(logged);
+          }),
+        ),
+      ];
+      const inTauri = "__TAURI_INTERNALS__" in window;
+      if (inTauri) {
+        registrations.push(
+          register(
+            api.onDataChanged(() => {
+              if (mounted) void refresh();
+            }),
+          ),
+          register(
+            api.onThemesChanged(() => {
+              if (mounted) void syncThemesFromDesktop();
+            }),
+          ),
+          register(
+            api.onFloatState((open) => {
+              if (mounted) setFloatOpen(open);
+            }),
+          ),
+          register(
+            api.onThemeChanged((nextTheme) => {
+              if (
+                mounted &&
+                nextTheme &&
+                (nextTheme.base === "light" || nextTheme.base === "dark")
+              ) {
+                setResolvedTheme((prev) =>
+                  JSON.stringify(prev) === JSON.stringify(nextTheme) ? prev : nextTheme,
+                );
+                applyThemeToDocument(nextTheme);
+              }
+            }),
+          ),
+        );
+        if (!isFloatWindow) {
+          registrations.push(
+            register(
+              api.onDesktopPrefsChanged((prefs) => {
+                if (!mounted) return;
+                zoomRef.current = prefs.zoomFactor;
+                completionChimeEnabledRef.current = prefs.completionChimeEnabled ?? true;
+                setKeepAwakeFullscreen(prefs.keepAwakeFullscreen ?? true);
+                if (prefs.activeDarkThemeId || prefs.defaultDarkTheme) {
+                  setDefaultDarkTheme(prefs.activeDarkThemeId || prefs.defaultDarkTheme);
+                }
+                if (prefs.activeLightThemeId || prefs.defaultLightTheme) {
+                  setDefaultLightTheme(prefs.activeLightThemeId || prefs.defaultLightTheme);
+                }
+              }),
+            ),
+          );
+        }
+      }
+      await Promise.all(registrations);
+      if (!mounted) return;
+
+      void refresh();
+      void api
+        .timerGetState()
+        .then((state) => {
+          if (mounted) syncTimerState(state);
+        })
+        .catch(showError);
+      if (inTauri) {
+        void api
+          .isFloatWindowOpen()
+          .then((open) => {
+            if (mounted) setFloatOpen(open);
+          })
+          .catch(() => {});
+        void syncThemesFromDesktop();
       }
     }
 
@@ -571,19 +559,9 @@ export function App() {
     return () => {
       mounted = false;
       window.removeEventListener("storage", onStorage);
-      for (const timerId of toastTimersRef.current.values()) {
-        window.clearTimeout(timerId);
-      }
-      toastTimersRef.current.clear();
-      unlistenState?.();
-      unlistenLogged?.();
-      unlistenData?.();
-      unlistenFloat?.();
-      unlistenTheme?.();
-      unlistenThemes?.();
-      unlistenPrefs?.();
+      for (const unlisten of unlisteners) unlisten();
     };
-  }, [handleLoggedSession, isFloatWindow, pushToast, refreshData, syncTimerState]);
+  }, [handleLoggedSession, isFloatWindow, refreshData, syncTimerState]);
 
   const applyZoom = useCallback(
     (next: number) => {
@@ -728,19 +706,24 @@ export function App() {
 
   const pushQuickLogToast = useCallback(
     (topic: { topicId: string; roadmapId?: string | null; title: string }) => {
-      const id = ++toastSeqRef.current;
-      setToasts((prev) => [
-        ...prev.slice(-2),
+      showToast(
         {
-          id,
           message: `Forgot timer? Log session for "${topic.title}"`,
           quickLogTopic: topic,
         },
-      ]);
-      scheduleToastDismiss(id, 10000);
+        10000,
+      );
     },
-    [scheduleToastDismiss],
+    [showToast],
   );
+
+  const handleDeleteError = useCallback((err: unknown) => setErrorBanner(formatError(err)), []);
+  const pendingDeletes = usePendingDeletes({
+    screen,
+    showToast,
+    onDeleted: refreshData,
+    onError: handleDeleteError,
+  });
 
   const handleQuickLogSession = useCallback(
     async (
@@ -845,19 +828,6 @@ export function App() {
     [pushToast, refreshData],
   );
 
-  const handleDeleteOneOff = useCallback(
-    async (taskId: string, label: string) => {
-      try {
-        await api.deleteOneOffTask(taskId);
-        await refreshData();
-        pushToast(`Deleted "${label}"`);
-      } catch (err) {
-        setErrorBanner(formatError(err));
-      }
-    },
-    [pushToast, refreshData],
-  );
-
   const handleClearCompletedOneOffs = useCallback(async () => {
     try {
       const count = await api.clearCompletedOneOffTasks();
@@ -952,6 +922,9 @@ export function App() {
         overview={overview}
         roadmaps={roadmaps}
         timeFormat={settings?.timeFormat ?? "12h"}
+        timezone={settings?.timezone ?? "UTC"}
+        error={errorBanner}
+        onDismissError={() => setErrorBanner(null)}
         theme={baseTheme}
         onToggleTheme={toggleBaseTheme}
         onStartOrPause={() =>
@@ -1130,6 +1103,7 @@ export function App() {
         <ErrorBoundary key={screen} onReset={() => void refreshData()}>
         {screen === "today" && (
           <TodayScreen
+            pendingDeletes={pendingDeletes}
             settings={settings}
             stats={stats}
             overview={overview}
@@ -1173,7 +1147,6 @@ export function App() {
               void handleToggleSchedule(id, date, done, label)
             }
             onCreateOneOff={handleCreateOneOff}
-            onDeleteOneOff={(id, label) => void handleDeleteOneOff(id, label)}
             onClearCompletedOneOffs={() => void handleClearCompletedOneOffs()}
             onCreateFirstRoadmap={handleCreateFirstRoadmap}
             onDataChanged={refreshData}
@@ -1184,6 +1157,7 @@ export function App() {
 
         {screen === "roadmaps" && (
           <RoadmapsScreen
+            pendingDeletes={pendingDeletes}
             selectedRoadmapId={selectedRoadmapId}
             refreshSignal={dataVersion}
             onSelectRoadmap={setSelectedRoadmapId}
@@ -1201,6 +1175,7 @@ export function App() {
 
         {screen === "timetable" && (
           <TimetableScreen
+            pendingDeletes={pendingDeletes}
             settings={settings}
             roadmaps={roadmaps}
             refreshSignal={dataVersion}
@@ -1226,6 +1201,7 @@ export function App() {
 
         {screen === "logs" && (
           <LogsScreen
+            pendingDeletes={pendingDeletes}
             roadmaps={roadmaps}
             todayDate={overview?.todayDate}
             refreshSignal={dataVersion}
@@ -1312,10 +1288,10 @@ export function App() {
           <div
             key={t.id}
             className="sn-toast"
-            onMouseEnter={() => pauseToastDismiss(t.id)}
-            onMouseLeave={() => scheduleToastDismiss(t.id, t.undo ? 4000 : 2500)}
-            onFocus={() => pauseToastDismiss(t.id)}
-            onBlur={() => scheduleToastDismiss(t.id, t.undo ? 4000 : 2500)}
+            onMouseEnter={() => pauseToast(t.id)}
+            onMouseLeave={() => resumeToast(t.id, t.undo ? 4000 : 2500)}
+            onFocus={() => pauseToast(t.id)}
+            onBlur={() => resumeToast(t.id, t.undo ? 4000 : 2500)}
           >
             <span className="min-w-0 break-words">{t.message}</span>
             <div className="flex flex-wrap items-center gap-1 shrink-0">
@@ -1347,6 +1323,7 @@ export function App() {
                       }}
                     >
                       <input
+                        autoComplete="off"
                         type="number"
                         min={1}
                         max={1440}
@@ -1364,7 +1341,7 @@ export function App() {
                       type="button"
                       className="sn-btn-quiet"
                       onClick={() => {
-                        pauseToastDismiss(t.id);
+                        pauseToast(t.id);
                         setCustomQuickLogId(t.id);
                       }}
                     >
@@ -1406,13 +1383,7 @@ export function App() {
                   type="button"
                   className="sn-btn-quiet"
                   onClick={() => {
-                    const fn = t.undo;
-                    dismissToast(t.id);
-                    if (fn) {
-                      void Promise.resolve(fn()).catch((err) =>
-                        setErrorBanner(formatError(err)),
-                      );
-                    }
+                    void undoToast(t.id).catch((err) => setErrorBanner(formatError(err)));
                   }}
                 >
                   Undo

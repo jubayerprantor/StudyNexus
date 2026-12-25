@@ -127,6 +127,7 @@ pub fn invoke_handler<R: tauri::Runtime>(
         today::clear_completed_one_off_tasks,
         timetable::get_timetable_week,
         timetable::list_schedules,
+        timetable::preview_repeat_dates,
         timetable::create_schedule,
         timetable::update_schedule,
         timetable::delete_schedule,

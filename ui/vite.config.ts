@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { defineConfig, type Plugin } from "vite";
+import type { Plugin } from "vite";
+import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
@@ -31,7 +32,7 @@ function stripLegacyFonts(): Plugin {
 export default defineConfig({
   plugins: [stripLegacyFonts(), react(), tailwindcss()],
   define: {
-    __APP_VERSION__: JSON.stringify(tauriConf.version ?? "0.1.0"),
+    __APP_VERSION__: JSON.stringify(tauriConf.version ?? "0.1.1"),
   },
   clearScreen: false,
   build: {
@@ -42,6 +43,11 @@ export default defineConfig({
         },
       },
     },
+  },
+  test: {
+    environment: "jsdom",
+    include: ["src/**/*.test.{ts,tsx}"],
+    setupFiles: ["src/test/setup.ts"],
   },
   server: {
     port: 5173,

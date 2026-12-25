@@ -3,7 +3,6 @@ import { api } from "../api";
 import type {
   AnalyticsOverview,
   RoadmapSummary,
-  ScheduleRecord,
   SessionRecord,
   TodayOverview,
 } from "../types";
@@ -21,13 +20,6 @@ interface AnalyticsScreenProps {
 type AnalyticsTab = "overview" | "patterns" | "roadmaps";
 type HeatmapRange = "3M" | "6M" | "1Y";
 type CompletionKind = "roadmaps" | "milestones" | "topics";
-
-function parseMinutesBetween(startTime: string, endTime: string): number {
-  const [sh, sm] = startTime.split(":").map(Number);
-  const [eh, em] = endTime.split(":").map(Number);
-  if ([sh, sm, eh, em].some((n) => Number.isNaN(n))) return 0;
-  return Math.max(0, eh * 60 + em - (sh * 60 + sm));
-}
 
 function getHourInTimezone(date: Date, timezone?: string): number {
   if (timezone) {
@@ -66,7 +58,6 @@ export function AnalyticsScreen({
 
   const [data, setData] = useState<AnalyticsOverview | null>(null);
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
-  const [schedules, setSchedules] = useState<ScheduleRecord[]>([]);
   const [loading, setLoading] = useState(true);
 
   const loadAnalytics = useCallback(async () => {
@@ -84,14 +75,12 @@ export function AnalyticsScreen({
         }
         return all;
       };
-      const [nextOverview, nextSessions, nextSchedules] = await Promise.all([
+      const [nextOverview, nextSessions] = await Promise.all([
         api.getAnalyticsOverview(),
         fetchAllSessions(),
-        api.listSchedules(),
       ]);
       setData(nextOverview);
       setSessions(nextSessions);
-      setSchedules(nextSchedules);
     } catch (err) {
       onError(formatError(err));
     } finally {
@@ -165,9 +154,7 @@ export function AnalyticsScreen({
     const monthDeltaPct =
       lastMonthMins > 0
         ? Math.round(((thisMonthMins - lastMonthMins) / lastMonthMins) * 100)
-        : thisMonthMins > 0
-          ? 100
-          : 0;
+        : null;
 
     // Heatmap days for 3M / 6M / 1Y
     const weeks = heatRange === "1Y" ? 52 : heatRange === "6M" ? 26 : 12;
@@ -208,25 +195,6 @@ export function AnalyticsScreen({
       });
     }
 
-    // Planned weekly minutes from recurring schedules + current-week dated schedules
-    const weekMonOffset = (endDow + 6) % 7;
-    const weekStart = new Date(todayUtc);
-    weekStart.setUTCDate(todayUtc.getUTCDate() - weekMonOffset);
-    const weekEnd = new Date(weekStart);
-    weekEnd.setUTCDate(weekStart.getUTCDate() + 6);
-    const weekStartIso = weekStart.toISOString().slice(0, 10);
-    const weekEndIso = weekEnd.toISOString().slice(0, 10);
-
-    let plannedWeekMins = 0;
-    for (const sched of schedules) {
-      const dur = parseMinutesBetween(sched.startTime, sched.endTime);
-      if (sched.dayOfWeek !== null) {
-        plannedWeekMins += dur;
-      } else if (sched.date && sched.date >= weekStartIso && sched.date <= weekEndIso) {
-        plannedWeekMins += dur;
-      }
-    }
-
     const totalSessions = sessions.length;
     const totalSessMins = sessions.reduce((acc, s) => acc + s.durationMinutes, 0);
     const avgSessionMins = totalSessions > 0 ? Math.round(totalSessMins / totalSessions) : 0;
@@ -246,9 +214,8 @@ export function AnalyticsScreen({
       monthDeltaPct,
       rangeDays,
       weeks,
-      plannedWeekMins,
     };
-  }, [heatRange, overview?.todayDate, schedules, sessions, stats?.dailyGoalMinutes]);
+  }, [heatRange, overview?.todayDate, sessions, stats?.dailyGoalMinutes]);
 
   if (loading && !data) {
     return (
@@ -288,10 +255,11 @@ export function AnalyticsScreen({
 
   const maxHourMins = Math.max(...derived.minutesByHour, 1);
   const maxWeekMins = Math.max(...derived.minutesByWeekday, 1);
+  const plannedWeekMins = data?.plannedWeekMinutes ?? 0;
   const actualWeekMins = overview?.weekTotalMinutes ?? 0;
   const adherencePct =
-    derived.plannedWeekMins > 0
-      ? Math.min(100, Math.round((actualWeekMins / derived.plannedWeekMins) * 100))
+    plannedWeekMins > 0
+      ? Math.min(100, Math.round((actualWeekMins / plannedWeekMins) * 100))
       : actualWeekMins > 0
         ? 100
         : 0;
@@ -449,7 +417,7 @@ export function AnalyticsScreen({
               {/* Bottom 3-Col Strip */}
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                 <div className="sn-card p-4 flex flex-col justify-between gap-3">
-                  <div className="sn-section-label">Overarching goal</div>
+                  <div className="sn-section-label">Study goals</div>
                   <div className="space-y-3">
                     <div>
                       <div className="flex justify-between text-xs mb-1">
@@ -485,9 +453,11 @@ export function AnalyticsScreen({
                       {(derived.thisMonthMins / 60).toFixed(1)}h
                     </div>
                     <div className="text-xs text-[var(--muted)] mt-1 font-mono tabular-nums">
-                      vs. {(derived.lastMonthMins / 60).toFixed(1)}h last month (
-                      {derived.monthDeltaPct >= 0 ? "+" : ""}
-                      {derived.monthDeltaPct}%)
+                      {derived.monthDeltaPct === null
+                        ? "No data last month"
+                        : `vs. ${(derived.lastMonthMins / 60).toFixed(1)}h last month (${
+                            derived.monthDeltaPct >= 0 ? "+" : ""
+                          }${derived.monthDeltaPct}%)`}
                     </div>
                   </div>
                   <div className="text-[11.5px] text-[var(--muted)]">
@@ -668,7 +638,7 @@ export function AnalyticsScreen({
                   <div>
                     <div className="text-[11px] text-[var(--muted)]">Planned weekly</div>
                     <div className="font-mono text-xl font-semibold tabular-nums mt-0.5">
-                      {(derived.plannedWeekMins / 60).toFixed(1)}h
+                      {(plannedWeekMins / 60).toFixed(1)}h
                     </div>
                   </div>
                   <div>

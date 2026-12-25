@@ -247,6 +247,7 @@ export function CommandPalette({
           Search commands, screens, roadmaps, or type add followed by a task
         </label>
         <input
+          autoComplete="off"
           ref={inputRef}
           id={inputId}
           type="text"

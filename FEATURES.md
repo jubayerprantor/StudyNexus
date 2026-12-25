@@ -12,9 +12,11 @@ The **Today** view is split by a `1px` hairline into an unboxed **Focus Timer** 
 - **Focus:** Countdown timer (default 25 min, configurable in **Settings → Focus**, or click the idle timer clock on **Today** to adjust Focus/Break presets live). When a block completes while minimized or unfocused, StudyNexus fires a native OS notification and subtle in-app toast (bottom-left, clear of Windows OS notifications) plus an optional WebAudio completion chime.
 - **Pomodoro:** Alternates between Focus work blocks and Break intervals (Focus → Break starts automatically; Break → next Focus is controlled by **Auto-start next Focus after Break**). Includes a **Skip break** button directly in the main timer control row.
 - **Continuous:** Open-ended count-up stopwatch for deep work without a fixed cutoff (`MM:SS`, switching to `HH:MM:SS` at `1h+`).
-- **Reset Safeguard (`Discard` vs `Stop & Log`):** Clicking **Reset** after `60s+` of focus offers **Discard Xm** (clears without logging) or **Cancel**, alongside the main **Stop & Log** button so sessions are neither lost nor logged by mistake.
+- **Reset Safeguard (`Discard` vs `Stop & Log`):** **Reset** needs two separate clicks. The first turns the button red and says what the second will do (`Discard Xm?` after `60s+` of focus). It goes back to **Reset** after 4 seconds, and a double-click never confirms. **Stop & Log** saves the session instead.
 - **Streak Progress Indicator:** When titlebar streak visibility is enabled, **Today** shows `Xm left for streak` (or `Streak safe`) beside the date based on your active daily minimum.
-- **Grouped Goal Picker:** Click the active topic selector above the timer to pick **Personal study (unlinked)** or expand any active roadmap to choose any of its unchecked topics.
+- **Topic list:** Pick what you are studying from the list under the timer: **Personal study (unlinked)** or any unchecked topic from an active roadmap. Search by topic, milestone or roadmap name; `↑`/`↓` and `Enter` work inside the list.
+- **Fixed timer buttons:** Every timer button keeps its place, and the ones that do not apply are greyed out.
+- **Quick length changes:** Before a session starts, scroll over the clock or press `↑`/`↓` on **Today** to change the length by your timer increment (`Shift` + `↑`/`↓` for 1 minute).
 
 ### Strict Focus (Fullscreen Sanctuary)
 - Toggle **Fullscreen** during an active Focus or Pomodoro session to expand the timer across the entire screen, removing sidebar and desktop distractions until you complete or stop the session. Includes a quick **Light / Dark theme switcher** in the top-right bar.
@@ -24,8 +26,8 @@ The **Today** view is split by a `1px` hairline into an unboxed **Focus Timer** 
 - **Adjusting time before start:** Clicking `+5 min` / `+10 min` (configurable quick increment) before starting adjusts the session duration immediately and preserves that duration when you click **Start session**.
 
 ### One-Off Tasks, `.ics` Classes & Auto-Cleanup
-- **Classes & Events:** Displays manual `Class` / `Event` routines and today's expanded `.ics` calendar classes chronologically in a bounded scroll container (all-day events first, `.ics` items shown read-only, finished items subtly struck through).
-- **Tasks:** Combines dated one-off tasks with `Task`, `Study`, and `Work` timetable routines in one place. Add quick daily tasks with **Smart Time Input** (`9`, `930`, `1430`, `230p`) directly inside **TODAY'S PLAN** or from **Timetable → Add → One-off Task**, edit them inline, see a quiet `Past` label on overdue unchecked items, move individual tasks or **Move unfinished to tomorrow**, and undo accidental single deletes within 5 seconds.
+- **Schedule:** Displays manual `Class` / `Event` routines and today's expanded `.ics` calendar classes chronologically in a bounded scroll container (all-day events first, `.ics` items shown read-only, finished items subtly struck through).
+- **Tasks:** Combines dated one-off tasks with `Task`, `Study`, and `Work` timetable routines in one place. Add quick daily tasks with **Smart Time Input** (`9`, `930`, `1430`, `230p`) directly inside **TODAY'S PLAN** or from **Timetable → Add → One-off Task**, edit them inline, see `Overdue` on late one-off tasks and `Missed` on timetable routines that ended unchecked, move individual tasks or **Move unfinished to tomorrow**, and undo accidental single deletes within 5 seconds.
 - Checked-off tasks collapse into a **Completed (N)** drawer at the bottom of the Tasks list to keep the rail uncluttered.
 - **Manual cleanup:** Hover any one-off task and click `×` to delete it (with a 5-second **Undo** toast), or click **Clear** on the **Completed (N)** header to remove all completed one-off tasks at once.
 - **Automatic cleanup:** In **Settings → General**, set **Auto-clear completed tasks** to `Next day` (default), `After 7 days`, or `Never`. Cleanup runs automatically on startup and day rollover in your configured timezone, strictly scoped to completed one-off tasks (never touching Roadmap topics or Timetable classes).
@@ -58,6 +60,9 @@ StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full work
 - **Create → Manual:** Set roadmap name, target days, default timer duration, description, first milestone topics, `8px × 8px` accent swatch, and sidebar pinning in a 2-column layout.
 - **Create → Markdown:** Copy the built-in 5-column prompt (`Start Day | Milestone | Objective | Topics | Duration`), paste a Markdown table on the left, and inspect the live **Parsed Milestones Preview** on the right before creating (`Target days` auto-calculates from the milestone `Duration` column).
 - Pin key roadmaps to the sidebar for 1-click access and live progress tracking.
+- **`⋯` menu:** The list and the roadmap page share one menu: **Export as Markdown** and **Archive** for active roadmaps, **Export as Markdown** and **Delete permanently** for archived ones.
+- **Archive first, delete later:** Archiving takes a roadmap off the active list and the sidebar, with **Undo** (which also restores the pin). Permanent delete is only offered in **Archived**: the first click shows what will be lost, the second deletes. Logged sessions stay.
+- **Select** several roadmaps to archive, restore, or delete them together.
 - **Forgot timer? Quick-Log:** Checking off a topic on a day with `0` logged minutes surfaces a non-blocking `+15m` / `+30m` / `Custom` quick-log prompt so offline study still counts toward Analytics and streaks.
 
 ### Per-Topic Notes & Resources Drawer
@@ -79,7 +84,10 @@ StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full work
 
 ### Timetable (`Schedule` · `Add` · `Feeds (.ics)`)
 - **Schedule:** Full-width weekly grid with a `7-Day / 5-Day` toggle, `← Prev | Today | Next →` navigation, **Select** multi-select bulk delete, and narrower tracks for open days. Clicking any manual block opens the bottom inspector with **Mark complete**, inline **Edit** (including weekday/date switching), **Move to tomorrow** (for one-off tasks), and 5-second **Undo** delete.
-- **Add:** Create recurring weekly routines (`Class`, `Study`, `Task`, `Event`, `Work`) or dated one-off tasks with live helper descriptions.
+- **Add:** Create routines (`Class`, `Study`, `Task`, `Event`, `Work`) or dated one-off tasks with live helper descriptions.
+  - **Weekly repeat:** the same weekdays every week.
+  - **By date:** a single date, or one that repeats every 2 weeks, every month, every 2 months, or a custom number of days, weeks, or months, with an optional end date. The form previews the next dates. A monthly routine on the 29th–31st uses the last day of shorter months.
+  - A `Task` added by date stays on **Today** as `Overdue` until you tick it or its next date arrives. Other routines are only shown on their day.
 - **Feeds (.ics):** Subscribe to remote `.ics` calendar URLs or import local `.ics` files. StudyNexus expands `RRULE` recurrences locally in Rust (`studynexus-core`), lets you edit feed names/colors/URLs or toggle visibility anytime, and automatically refreshes active URL feeds ~15s after startup and every **60 minutes** (keeping cached events untouched offline).
 
 ### Notifications & Reminders (**Settings → Focus**, **Streaks**, & **System**)

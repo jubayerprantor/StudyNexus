@@ -7,7 +7,7 @@ use tauri::{AppHandle, Emitter, Runtime, State};
 
 use crate::db::models::{
     AddIcsFileInput, AddIcsUrlInput, CalendarSourceRecord, CreateScheduleInput, ScheduleRecord,
-    TimetableWeekView, UpdateCalendarSourceInput, UpdateScheduleInput,
+    ScheduleRepeat, TimetableWeekView, UpdateCalendarSourceInput, UpdateScheduleInput,
 };
 use crate::db::{timetable_repo, today_repo};
 use crate::state::AppState;
@@ -34,6 +34,22 @@ pub fn get_timetable_week(
 pub fn list_schedules(state: State<'_, AppState>) -> Result<Vec<ScheduleRecord>, CommandError> {
     let db = state.lock_db()?;
     Ok(timetable_repo::list_schedules(db.conn())?)
+}
+
+/// Returns the next dates of a routine that is still being entered.
+#[tauri::command]
+pub fn preview_repeat_dates(
+    state: State<'_, AppState>,
+    date: String,
+    repeat: Option<ScheduleRepeat>,
+) -> Result<Vec<String>, CommandError> {
+    let db = state.lock_db()?;
+    Ok(timetable_repo::preview_repeat_dates(
+        db.conn(),
+        &date,
+        repeat,
+        Utc::now(),
+    )?)
 }
 
 #[tauri::command]

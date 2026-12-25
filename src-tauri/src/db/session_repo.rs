@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Datelike, Duration, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
 use rusqlite::{params, types::Value, Connection, OptionalExtension, Row};
 use studynexus_core::streak::{
     derive_stats_with_policy, local_date_in_tz, parse_timezone, SessionDayRecord,
@@ -13,6 +13,7 @@ use super::models::{
     SessionFilter, SessionRecord, UpdateSessionInput,
 };
 use super::settings_repo::{get_settings, list_streak_policy_entries};
+use super::timetable_repo::planned_minutes_in_week;
 use super::{new_id, now_utc_rfc3339, promote_roadmap_if_inactive, validate_timer_style, DbError};
 
 fn map_session_row(row: &Row<'_>) -> Result<SessionRecord, rusqlite::Error> {
@@ -323,15 +324,28 @@ pub fn update_session(
         let parsed = NaiveDate::parse_from_str(date_str.trim(), "%Y-%m-%d").map_err(|_| {
             DbError::Validation(format!("invalid date '{}' (expected YYYY-MM-DD)", date_str))
         })?;
-        let dt_local = parsed
-            .and_hms_opt(12, 0, 0)
-            .and_then(|ndt| tz.from_local_datetime(&ndt).earliest())
-            .ok_or_else(|| {
-                DbError::Validation("failed to resolve local date in timezone".into())
-            })?;
-        let dt_utc = dt_local.with_timezone(&Utc);
-        let d = local_date_in_tz(dt_utc, tz).format("%Y-%m-%d").to_string();
-        (d, dt_utc.to_rfc3339())
+        let date = parsed.format("%Y-%m-%d").to_string();
+        if date == existing.local_date {
+            (date, existing.created_at)
+        } else {
+            // Move the session to the new day at the same local time.
+            let time = DateTime::parse_from_rfc3339(&existing.created_at)
+                .map(|dt| dt.with_timezone(&tz).time())
+                .unwrap_or(NaiveTime::MIN);
+            let wanted = parsed.and_time(time);
+            // The hour skipped when daylight saving time starts does not exist: use the next one.
+            let dt = tz
+                .from_local_datetime(&wanted)
+                .earliest()
+                .or_else(|| {
+                    tz.from_local_datetime(&(wanted + Duration::hours(1)))
+                        .earliest()
+                })
+                .ok_or_else(|| {
+                    DbError::Validation("failed to resolve local date in timezone".into())
+                })?;
+            (date, dt.with_timezone(&Utc).to_rfc3339())
+        }
     } else {
         (existing.local_date, existing.created_at)
     };
@@ -668,6 +682,7 @@ pub fn get_analytics_overview(
         active_days_last_30,
         heatmap_days,
         roadmap_breakdown,
+        planned_week_minutes: planned_minutes_in_week(conn, current_week_sun)?,
     })
 }
 

@@ -29,6 +29,9 @@ fn map_checkpoint_row(row: &Row<'_>) -> Result<TimerCheckpointRecord, rusqlite::
 }
 
 /// Persists `state` into the singleton `timer_checkpoint` row, or clears it when idle.
+///
+/// A linked roadmap or topic may have been deleted since it was chosen. It is then saved as
+/// `NULL`, because a foreign key error here would lose the whole session.
 pub fn save_checkpoint(conn: &Connection, state: &TimerState) -> Result<(), DbError> {
     if state.phase == TimerPhase::Idle {
         return clear_checkpoint(conn);
@@ -54,7 +57,9 @@ pub fn save_checkpoint(conn: &Connection, state: &TimerState) -> Result<(), DbEr
             ?1, 1, ?2, ?3, ?4,
             ?5, ?6, ?7,
             ?8, ?9, ?10,
-            ?11, ?12, ?13, ?14,
+            ?11, ?12,
+            (SELECT id FROM roadmap WHERE id = ?13),
+            (SELECT id FROM topic WHERE id = ?14),
             ?15, ?15, ?15
          )
          ON CONFLICT(singleton_guard) DO UPDATE SET

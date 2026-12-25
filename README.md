@@ -8,7 +8,7 @@ An offline-first, local-first desktop study workspace built with **Tauri v2**, *
 
 ## Key Features
 
-- **Today & Focus Timer:** Focus, Pomodoro, and Continuous modes with Strict Focus fullscreen mode (with quick Light/Dark toggle), clickable idle clock for quick duration presets, `>= 60s` Reset safeguard (`Discard` vs `Stop & Log`), `Skip break` in the main control row, monotonic crash-recovery checkpoints, `Xm left for streak` progress indicator, merged `.ics` classes (with bounded scroll) + inline-editable one-off tasks (`Past` indicator, `Move to tomorrow`, 5s **Undo** delete) in `TODAY'S PLAN`, Smart Time Input (`930`, `230p`), completion chime, and keyboard shortcuts (`Ctrl+K`, `Ctrl/Cmd + / - / 0 / Scroll`, Click-to-Record widget shortcut).
+- **Today & Focus Timer:** Focus, Pomodoro, and Continuous modes with Strict Focus fullscreen mode (with quick Light/Dark toggle), clickable idle clock for quick duration presets, `>= 60s` Reset safeguard (`Discard` vs `Stop & Log`), `Skip break` in the main control row, monotonic crash-recovery checkpoints, `Xm left for streak` progress indicator, merged `.ics` classes (with bounded scroll) + inline-editable one-off tasks (`Overdue` indicator, `Move to tomorrow`, 8s **Undo** delete) in `TODAY'S PLAN`, Smart Time Input (`930`, `230p`), completion chime, and keyboard shortcuts (`Ctrl+K`, `Ctrl/Cmd + / - / 0 / Scroll`, Click-to-Record widget shortcut).
 - **Floating Companion Widget:** Mutually exclusive `Main <-> Widget` mode with a compact live timer bar, `2px` progress bar, themed grouped topic popover, expandable `TODAY'S PLAN` checklist synced live with the main window, theme toggle, and System Tray integration.
 - **Roadmaps, Notes & Study Sheet:** Milestone and topic tracking (`Move to Milestone…`, anchored `More`/`Less` actions, logged-time badges, 1-click quick-log when checking off topics without a timer), Markdown table import with copyable prompt, slide-out per-topic **Markdown + syntax-highlighted code blocks + offline KaTeX** notes drawer, dedicated **Notes & Resources** sub-tab (custom resource types & icons), and a compiled **Study Sheet** view with native Save As `.md` export.
 - **Timetable, Reminders, Analytics & Logs:** Weekly schedule with inline editing, **Select** bulk delete, local/remote `.ics` feed sync (`RRULE` expansion + 60-minute background auto-refresh), native OS Class/Task/Daily Streak reminder notifications, earned-freeze streak & scheduled rest-day tracking (`Standard` / `Strict` / `Flexible`), heatmaps/patterns/velocity analytics, and session logs with **`+ Log session`**, search, inline edit, bulk delete, and native Save As CSV/MD export.
@@ -156,7 +156,7 @@ StudyNexus/
 │       ├── components/   # BrandMark, SplashScreen, Titlebar, Sidebar, CommandPalette, CompanionWidget, FocusSanctuary, TopicDrawer, RoadmapDetailView, Icons, SmartTimeInput, ErrorBoundary, MarkdownMath
 │       ├── screens/      # Today, Roadmaps, Timetable, Analytics, Logs, Settings
 │       ├── styles/       # Matte architectural hairline theme tokens & layout CSS
-│       └── utils/        # Formatting, .sntheme applier, completion chime & 5s delayed-delete undo
+│       └── utils/        # Formatting, .sntheme applier, completion chime & 8s delayed-delete undo
 ├── docs/                 # Sync/privacy architecture & mobile parity handover
 ├── .github/
 │   ├── assets/           # GitHub social preview banner

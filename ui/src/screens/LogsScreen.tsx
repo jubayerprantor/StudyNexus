@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { api } from "../api";
 import type { RoadmapSummary, SessionRecord, TimerMode } from "../types";
-import { useDelayedDelete } from "../utils/delayedDelete";
+import type { PendingDeletes } from "../utils/delayedDelete";
 import { formatDuration, formatError } from "../utils/format";
 
 interface LogsScreenProps {
+  pendingDeletes: PendingDeletes;
   roadmaps: RoadmapSummary[];
   todayDate?: string;
   refreshSignal: number;
@@ -21,7 +22,30 @@ function csvCell(value: string): string {
   return safe;
 }
 
+/** Rows drawn at first, and added by each "Load more". */
+const ROWS_PER_STEP = 200;
+/** The most rows the backend returns for one request. */
+const MAX_ROWS_PER_REQUEST = 2000;
+
+async function listAllSessions(filter: {
+  roadmapId: string | null;
+  fromDate: string | null;
+  toDate: string | null;
+}): Promise<SessionRecord[]> {
+  const all: SessionRecord[] = [];
+  for (;;) {
+    const page = await api.listSessions({
+      ...filter,
+      limit: MAX_ROWS_PER_REQUEST,
+      offset: all.length,
+    });
+    all.push(...page);
+    if (page.length < MAX_ROWS_PER_REQUEST) return all;
+  }
+}
+
 export function LogsScreen({
+  pendingDeletes,
   roadmaps,
   todayDate,
   refreshSignal,
@@ -37,9 +61,7 @@ export function LogsScreen({
   const [searchQuery, setSearchQuery] = useState("");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
-  const [hasMore, setHasMore] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [visibleCount, setVisibleCount] = useState(ROWS_PER_STEP);
 
   const resolvedTodayIso = useMemo(() => {
     if (todayDate) return todayDate;
@@ -70,62 +92,37 @@ export function LogsScreen({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
 
-  const { hiddenIds: hiddenSessionIds, scheduleDelete: scheduleSessionDelete } = useDelayedDelete(
-    onNotify,
-    onError,
-  );
+  const { hiddenKeys, scheduleDelete } = pendingDeletes;
 
-  const [summarySessions, setSummarySessions] = useState<SessionRecord[]>([]);
-
+  const loadSeqRef = useRef(0);
   const loadLogs = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     try {
       setLoading(true);
-      const [rows, fullRows, rms] = await Promise.all([
-        api.listSessions({
+      const [rows, rms] = await Promise.all([
+        listAllSessions({
           roadmapId: roadmapFilter || null,
           fromDate: fromDate || null,
           toDate: toDate || null,
-          limit: 200,
-          offset: 0,
-        }),
-        api.listSessions({
-          roadmapId: roadmapFilter || null,
-          fromDate: fromDate || null,
-          toDate: toDate || null,
-          limit: 2000,
-          offset: 0,
         }),
         api.listRoadmaps("all"),
       ]);
+      if (seq !== loadSeqRef.current) return;
       setSessions(rows);
-      setSummarySessions(fullRows);
-      setHasMore(rows.length >= 200);
       setAllRoadmaps(rms);
     } catch (err) {
-      onError(formatError(err));
+      if (seq === loadSeqRef.current) onError(formatError(err));
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
   }, [fromDate, onError, roadmapFilter, toDate]);
 
-  const loadMoreLogs = useCallback(async () => {
-    try {
-      setLoadingMore(true);
-      const more = await api.listSessions({
-        roadmapId: roadmapFilter || null,
-        fromDate: fromDate || null,
-        toDate: toDate || null,
-        limit: 200,
-        offset: sessions.length,
-      });
-      setSessions((prev) => [...prev, ...more]);
-      setHasMore(more.length >= 200);
-    } catch (err) {
-      onError(formatError(err));
-    } finally {
-      setLoadingMore(false);
-    }
-  }, [fromDate, onError, roadmapFilter, sessions.length, toDate]);
+  // Start over when the filters change, so rows that are no longer shown cannot be deleted.
+  useEffect(() => {
+    setSelectedIds(new Set());
+    setConfirmBulkDelete(false);
+    setVisibleCount(ROWS_PER_STEP);
+  }, [fromDate, logTab, roadmapFilter, searchQuery, toDate]);
 
   useEffect(() => {
     void loadLogs();
@@ -141,7 +138,7 @@ export function LogsScreen({
 
   const matchesLogFilters = useCallback(
     (s: SessionRecord) => {
-      if (hiddenSessionIds.has(s.id)) return false;
+      if (hiddenKeys.has(`session:${s.id}`)) return false;
       if (logTab === "personal" && s.roadmapId) return false;
       if (logTab === "roadmaps" && !s.roadmapId) return false;
       const q = searchQuery.trim().toLowerCase();
@@ -152,13 +149,14 @@ export function LogsScreen({
       }
       return true;
     },
-    [hiddenSessionIds, logTab, roadmapById, searchQuery],
+    [hiddenKeys, logTab, roadmapById, searchQuery],
   );
 
   const filteredSessions = useMemo(
     () => sessions.filter(matchesLogFilters),
     [matchesLogFilters, sessions],
   );
+  const visibleSessions = filteredSessions.slice(0, visibleCount);
 
   const totalMinutes = useMemo(
     () => filteredSessions.reduce((sum, s) => sum + s.durationMinutes, 0),
@@ -174,27 +172,15 @@ export function LogsScreen({
 
     let todayMins = 0;
     let weekMins = 0;
-    for (const s of summarySessions) {
-      if (!matchesLogFilters(s)) continue;
+    for (const s of filteredSessions) {
       if (s.localDate === todayIso) todayMins += s.durationMinutes;
       if (s.localDate >= sevenIso && s.localDate <= todayIso) weekMins += s.durationMinutes;
     }
     return { todayMins, weekMins };
-  }, [matchesLogFilters, resolvedTodayIso, summarySessions]);
+  }, [filteredSessions, resolvedTodayIso]);
 
+  const hasMore = filteredSessions.length > visibleSessions.length;
   const hasFilters = Boolean(roadmapFilter || fromDate || toDate || searchQuery.trim());
-
-  async function handleCommitDelete(session: SessionRecord) {
-    try {
-      setDeletingId(session.id);
-      await api.deleteSession(session.id);
-      await Promise.all([loadLogs(), onDataChanged()]);
-    } catch (err) {
-      onError(formatError(err));
-    } finally {
-      setDeletingId(null);
-    }
-  }
 
   async function handleAddSession(e: FormEvent) {
     e.preventDefault();
@@ -253,7 +239,7 @@ export function LogsScreen({
   }
 
   async function handleBulkDelete() {
-    const ids = Array.from(selectedIds);
+    const ids = visibleSessions.filter((s) => selectedIds.has(s.id)).map((s) => s.id);
     if (ids.length === 0) return;
     try {
       const count = await api.bulkDeleteSessions(ids);
@@ -330,7 +316,7 @@ export function LogsScreen({
           <p className="mt-1 text-[0.8125rem] text-[var(--muted)] tabular-nums">
             {filteredSessions.length} session{filteredSessions.length === 1 ? "" : "s"} &middot;{" "}
             {(totalMinutes / 60).toFixed(1)}h ({formatDuration(totalMinutes)})
-            {hasMore ? ` (showing ${sessions.length})` : ""}
+            {hasMore ? ` (showing ${visibleSessions.length})` : ""}
           </p>
         </div>
 
@@ -427,6 +413,7 @@ export function LogsScreen({
             <div className="md:col-span-2">
               <label className="section-lbl mb-1 block">Title</label>
               <input
+                autoComplete="off"
                 type="text"
                 className="sn-input"
                 placeholder="e.g., Linear algebra review"
@@ -438,6 +425,7 @@ export function LogsScreen({
             <div>
               <label className="section-lbl mb-1 block">Minutes</label>
               <input
+                autoComplete="off"
                 type="number"
                 min={1}
                 max={1440}
@@ -491,6 +479,7 @@ export function LogsScreen({
             <div>
               <label className="section-lbl mb-1 block">Notes (optional)</label>
               <input
+                autoComplete="off"
                 type="text"
                 className="sn-input"
                 placeholder="Topics covered or key takeaway"
@@ -523,15 +512,15 @@ export function LogsScreen({
               className="sn-btn-quiet"
               onClick={() =>
                 setSelectedIds(
-                  selectedIds.size === filteredSessions.length
+                  selectedIds.size === visibleSessions.length
                     ? new Set()
-                    : new Set(filteredSessions.map((s) => s.id)),
+                    : new Set(visibleSessions.map((s) => s.id)),
                 )
               }
             >
-              {selectedIds.size === filteredSessions.length
+              {selectedIds.size === visibleSessions.length
                 ? "Clear selection"
-                : `Select all (${filteredSessions.length})`}
+                : `Select all (${visibleSessions.length})`}
             </button>
           </div>
           <div className="flex items-center gap-2">
@@ -575,6 +564,7 @@ export function LogsScreen({
             Search
           </label>
           <input
+            autoComplete="off"
             type="search"
             className="sn-input"
             placeholder="Title, notes, roadmap…"
@@ -675,7 +665,7 @@ export function LogsScreen({
               </tr>
             </thead>
             <tbody>
-              {filteredSessions.map((session) => {
+              {visibleSessions.map((session) => {
                 const rm = session.roadmapId ? roadmapById.get(session.roadmapId) : undefined;
                 if (editingId === session.id) {
                   return (
@@ -726,6 +716,7 @@ export function LogsScreen({
                           <div>
                             <label className="section-lbl mb-1 block">Title</label>
                             <input
+                              autoComplete="off"
                               type="text"
                               className="sn-input"
                               value={editTitle}
@@ -736,6 +727,7 @@ export function LogsScreen({
                           <div>
                             <label className="section-lbl mb-1 block">Minutes</label>
                             <input
+                              autoComplete="off"
                               type="number"
                               min={1}
                               max={1440}
@@ -748,6 +740,7 @@ export function LogsScreen({
                           <div>
                             <label className="section-lbl mb-1 block">Notes</label>
                             <input
+                              autoComplete="off"
                               type="text"
                               className="sn-input"
                               value={editNotes}
@@ -832,11 +825,10 @@ export function LogsScreen({
                         </button>
                         <button
                           type="button"
-                          className="sn-btn-quiet text-[var(--danger)]"
-                          disabled={deletingId === session.id}
+                          className="sn-btn-quiet sn-btn-quiet-danger"
                           onClick={() =>
-                            scheduleSessionDelete(session.id, session.title, () =>
-                              handleCommitDelete(session),
+                            scheduleDelete(`session:${session.id}`, session.title, () =>
+                              api.deleteSession(session.id),
                             )
                           }
                         >
@@ -852,15 +844,14 @@ export function LogsScreen({
           {hasMore && (
             <div className="py-3 flex items-center justify-between gap-4 border-t border-[var(--border)]">
               <span className="text-[0.8125rem] text-[var(--muted)] tabular-nums">
-                Showing {sessions.length} sessions.
+                Showing {visibleSessions.length} of {filteredSessions.length} sessions.
               </span>
               <button
                 type="button"
                 className="sn-btn"
-                disabled={loadingMore}
-                onClick={() => void loadMoreLogs()}
+                onClick={() => setVisibleCount((n) => n + ROWS_PER_STEP)}
               >
-                {loadingMore ? "Loading…" : "Load more"}
+                Load more
               </button>
             </div>
           )}

@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDateTime, Utc};
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
@@ -147,7 +147,62 @@ pub struct BackupSyncConfig {
     #[serde(default)]
     pub last_gdrive_synced_at: Option<String>,
     #[serde(default)]
-    pub last_daily_auto_sync_date: Option<String>,
+    pub last_daily_local_date: Option<String>,
+    #[serde(default)]
+    pub last_daily_gdrive_date: Option<String>,
+    /// Content fingerprint and file name of the last snapshot written to `local_sync_dir`.
+    #[serde(default)]
+    pub last_local_fingerprint: Option<String>,
+    #[serde(default)]
+    pub last_local_snapshot_name: Option<String>,
+    /// Content fingerprint of the last snapshot uploaded to Google Drive.
+    #[serde(default)]
+    pub last_gdrive_fingerprint: Option<String>,
+}
+
+impl BackupSyncConfig {
+    /// `true` when the local folder still holds a snapshot of exactly this data.
+    pub fn local_snapshot_is_current(&self, fingerprint: &str) -> bool {
+        let (Some(dir), Some(name)) = (&self.local_sync_dir, &self.last_local_snapshot_name) else {
+            return false;
+        };
+        self.last_local_fingerprint.as_deref() == Some(fingerprint)
+            && Path::new(dir).join(name).is_file()
+    }
+
+    /// `true` when the last Google Drive upload held exactly this data.
+    pub fn gdrive_snapshot_is_current(&self, fingerprint: &str) -> bool {
+        self.last_gdrive_fingerprint.as_deref() == Some(fingerprint)
+    }
+
+    pub fn daily_local_due(&self, local_date: &str) -> bool {
+        self.local_sync_enabled
+            && self.local_sync_dir.is_some()
+            && self.last_daily_local_date.as_deref() != Some(local_date)
+    }
+
+    pub fn daily_gdrive_due(&self, local_date: &str) -> bool {
+        self.gdrive_connected && self.last_daily_gdrive_date.as_deref() != Some(local_date)
+    }
+
+    /// Changes the local folder. A new folder starts with no snapshot history.
+    pub fn set_local_sync_dir(&mut self, dir: Option<String>) {
+        if self.local_sync_dir != dir {
+            self.last_daily_local_date = None;
+            self.last_local_fingerprint = None;
+            self.last_local_snapshot_name = None;
+        }
+        self.local_sync_dir = dir;
+    }
+}
+
+/// A compressed snapshot ready to be written to any backup destination.
+#[derive(Debug, Clone)]
+pub struct Snapshot {
+    pub filename: String,
+    pub gz_bytes: Vec<u8>,
+    /// Identifies the data in the snapshot, ignoring when it was taken.
+    pub fingerprint: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -289,30 +344,51 @@ pub fn detect_suggested_sync_folders() -> Vec<SuggestedSyncFolder> {
     suggestions
 }
 
-/// Serializes SQLite state via `backup_repo::export_backup_json` and compresses it with gzip.
-pub fn build_compressed_snapshot(
-    conn: &Connection,
-    now: DateTime<Utc>,
-) -> Result<(String, Vec<u8>), DbError> {
-    build_compressed_snapshot_with_themes(conn, now, None, None)
+fn gzip(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(bytes)?;
+    encoder.finish()
 }
 
 /// Serializes SQLite state plus optional custom themes and compresses it with gzip.
-pub fn build_compressed_snapshot_with_themes(
+pub fn build_snapshot(
     conn: &Connection,
     now: DateTime<Utc>,
     custom_themes: Option<Vec<BackupCustomTheme>>,
     active_theme: Option<String>,
-) -> Result<(String, Vec<u8>), DbError> {
+) -> Result<Snapshot, DbError> {
     let json = backup_repo::export_backup_json_with_themes(conn, now, custom_themes, active_theme)?;
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-    encoder.write_all(json.as_bytes())?;
-    let gz_bytes = encoder.finish()?;
-    let filename = format!(
-        "{UNIFIED_SNAPSHOT_PREFIX}{}{UNIFIED_SNAPSHOT_DESKTOP_SUFFIX}",
-        now.format("%Y%m%d-%H%M%S")
-    );
-    Ok((filename, gz_bytes))
+    Ok(Snapshot {
+        filename: format!(
+            "{UNIFIED_SNAPSHOT_PREFIX}{}{UNIFIED_SNAPSHOT_DESKTOP_SUFFIX}",
+            now.format("%Y%m%d-%H%M%S")
+        ),
+        gz_bytes: gzip(json.as_bytes())?,
+        fingerprint: snapshot_fingerprint(&json)?,
+    })
+}
+
+/// Hashes the user data in a backup. Leaves out the export time and anything that changes by
+/// itself when a calendar subscription refreshes, since neither is a user edit.
+fn snapshot_fingerprint(json: &str) -> Result<String, DbError> {
+    let mut root: serde_json::Value = serde_json::from_str(json)
+        .map_err(|e| DbError::Validation(format!("failed reading backup: {e}")))?;
+    if let Some(obj) = root.as_object_mut() {
+        obj.remove("exportedAt");
+    }
+    if let Some(sources) = root
+        .get_mut("calendarSources")
+        .and_then(|v| v.as_array_mut())
+    {
+        for source in sources.iter_mut().filter_map(|s| s.as_object_mut()) {
+            source.remove("lastSyncedAt");
+            if source.get("sourceKind").and_then(|v| v.as_str()) == Some("url") {
+                source.remove("rawIcs");
+                source.remove("updatedAt");
+            }
+        }
+    }
+    Ok(URL_SAFE_NO_PAD.encode(Sha256::digest(root.to_string().as_bytes())))
 }
 
 /// Decompresses a `.json.gz` snapshot (or reads plain UTF-8 JSON if uncompressed)
@@ -342,11 +418,23 @@ pub fn decompress_snapshot_bytes(bytes: &[u8]) -> Result<String, String> {
     }
 }
 
+/// Reads the UTC time in a snapshot name: `20261218-090000` or the legacy `20261218T090000Z`.
+fn snapshot_name_time(name: &str) -> Option<DateTime<Utc>> {
+    let rest = name
+        .strip_prefix(UNIFIED_SNAPSHOT_PREFIX)
+        .or_else(|| name.strip_prefix(LEGACY_SNAPSHOT_PREFIX))?;
+    let stamp = rest.get(..15)?.replace('T', "-");
+    NaiveDateTime::parse_from_str(&stamp, "%Y%m%d-%H%M%S")
+        .ok()
+        .map(|t| t.and_utc())
+}
+
+/// Lists supported snapshots, newest first, by the time in the name (or modified time without one).
 fn list_local_snapshot_files(dir: &Path) -> Vec<(String, PathBuf)> {
-    let mut files = Vec::new();
     let Ok(entries) = fs::read_dir(dir) else {
-        return files;
+        return Vec::new();
     };
+    let mut files = Vec::new();
     for entry in entries.flatten() {
         let Ok(ft) = entry.file_type() else {
             continue;
@@ -357,11 +445,18 @@ fn list_local_snapshot_files(dir: &Path) -> Vec<(String, PathBuf)> {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
         if is_supported_snapshot_name(&name) {
-            files.push((name, path));
+            let time = snapshot_name_time(&name).or_else(|| {
+                let modified = entry.metadata().and_then(|m| m.modified()).ok()?;
+                Some(DateTime::<Utc>::from(modified))
+            });
+            files.push((time, name, path));
         }
     }
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by(|a, b| (b.0, &b.1).cmp(&(a.0, &a.1)));
     files
+        .into_iter()
+        .map(|(_, name, path)| (name, path))
+        .collect()
 }
 
 fn safety_backup_dir(app_data_dir: &Path) -> PathBuf {
@@ -391,34 +486,40 @@ fn list_safety_backup_files(app_data_dir: &Path) -> Vec<(String, PathBuf)> {
     files
 }
 
-/// Writes a compressed pre-restore safety snapshot before any `Replace all` operation,
-/// rotating older safety backups to keep the latest 5.
-pub fn write_pre_restore_safety_backup(
-    app_data_dir: &Path,
+fn build_safety_backup(
     conn: &Connection,
     now: DateTime<Utc>,
     custom_themes: Option<Vec<BackupCustomTheme>>,
     active_theme: Option<String>,
-) -> Result<PathBuf, String> {
-    let json = backup_repo::export_backup_json_with_themes(conn, now, custom_themes, active_theme)
-        .map_err(|e| format!("Failed to serialize pre-restore safety backup: {e}"))?;
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-    encoder
-        .write_all(json.as_bytes())
-        .map_err(|e| format!("Failed to compress safety backup: {e}"))?;
-    let gz_bytes = encoder
-        .finish()
-        .map_err(|e| format!("Failed to finalize safety backup: {e}"))?;
+) -> Result<Vec<u8>, DbError> {
+    let json = backup_repo::export_backup_json_with_themes(conn, now, custom_themes, active_theme)?;
+    Ok(gzip(json.as_bytes())?)
+}
 
+/// Writes safety backup bytes and rotates older ones, keeping the latest 5.
+fn store_safety_backup(
+    app_data_dir: &Path,
+    gz_bytes: &[u8],
+    now: DateTime<Utc>,
+) -> Result<PathBuf, String> {
     let dir = safety_backup_dir(app_data_dir);
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to create safety backup folder: {e}"))?;
-    let filename = format!(
-        "{SAFETY_SNAPSHOT_PREFIX}{}{SNAPSHOT_EXT}",
-        now.format("%Y%m%d-%H%M%S")
-    );
-    let target = dir.join(&filename);
+    // Two backups in the same second must not overwrite each other, and the later one must sort
+    // first, so move to the next free second.
+    let mut stamp = now;
+    let (filename, target) = loop {
+        let filename = format!(
+            "{SAFETY_SNAPSHOT_PREFIX}{}{SNAPSHOT_EXT}",
+            stamp.format("%Y%m%d-%H%M%S")
+        );
+        let target = dir.join(&filename);
+        if !target.exists() {
+            break (filename, target);
+        }
+        stamp += chrono::Duration::seconds(1);
+    };
     let tmp = dir.join(format!(".{filename}.tmp"));
-    fs::write(&tmp, &gz_bytes).map_err(|e| format!("Failed to write safety backup: {e}"))?;
+    fs::write(&tmp, gz_bytes).map_err(|e| format!("Failed to write safety backup: {e}"))?;
     fs::rename(&tmp, &target).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         format!("Failed to finalize safety backup: {e}")
@@ -431,6 +532,68 @@ pub fn write_pre_restore_safety_backup(
         let _ = fs::remove_file(old_path);
     }
     Ok(target)
+}
+
+/// Writes a compressed safety snapshot of the current data before it is wiped,
+/// rotating older safety backups to keep the latest 5.
+pub fn write_pre_restore_safety_backup(
+    app_data_dir: &Path,
+    conn: &Connection,
+    now: DateTime<Utc>,
+    custom_themes: Option<Vec<BackupCustomTheme>>,
+    active_theme: Option<String>,
+) -> Result<PathBuf, String> {
+    let gz_bytes = build_safety_backup(conn, now, custom_themes, active_theme)
+        .map_err(|e| format!("Failed to build pre-restore safety backup: {e}"))?;
+    store_safety_backup(app_data_dir, &gz_bytes, now)
+}
+
+/// Imports a backup. For `Replace`, the current data is saved as a safety backup first.
+///
+/// The safety file is written only once the import has succeeded, just before it is committed.
+/// A bad file therefore cannot rotate out good safety backups, and nothing is replaced unless
+/// the safety backup is on disk.
+pub fn import_with_safety_backup(
+    app_data_dir: &Path,
+    conn: &mut Connection,
+    raw_json: &str,
+    mode: ImportMode,
+    now: DateTime<Utc>,
+    custom_themes: Option<Vec<BackupCustomTheme>>,
+    active_theme: Option<String>,
+) -> Result<BackupImportSummary, DbError> {
+    if mode != ImportMode::Replace {
+        return backup_repo::import_backup_json(conn, raw_json, mode, now);
+    }
+    let gz_bytes = build_safety_backup(conn, now, custom_themes, active_theme)?;
+    backup_repo::import_backup_json_guarded(conn, raw_json, mode, now, &mut || {
+        store_safety_backup(app_data_dir, &gz_bytes, now)
+            .map(|_| ())
+            .map_err(|e| DbError::Io(std::io::Error::other(e)))
+    })
+}
+
+/// Restores the newest safety backup, saving the current data as a new one so the undo can itself
+/// be undone. Returns the restored JSON too, for its themes.
+pub fn undo_last_replace(
+    app_data_dir: &Path,
+    conn: &mut Connection,
+    now: DateTime<Utc>,
+    custom_themes: Option<Vec<BackupCustomTheme>>,
+    active_theme: Option<String>,
+) -> Result<(String, BackupImportSummary), DbError> {
+    let (_name, raw_json) = read_latest_safety_backup_json(app_data_dir)
+        .map_err(|e| DbError::Io(std::io::Error::other(e)))?;
+    let summary = import_with_safety_backup(
+        app_data_dir,
+        conn,
+        &raw_json,
+        ImportMode::Replace,
+        now,
+        custom_themes,
+        active_theme,
+    )?;
+    Ok((raw_json, summary))
 }
 
 /// Reads and decompresses the newest pre-restore safety backup.
@@ -457,7 +620,8 @@ fn latest_safety_backup_info(app_data_dir: &Path) -> (bool, Option<String>) {
     (true, modified)
 }
 
-/// Writes a compressed snapshot into `sync_dir` and rotates old snapshots, keeping the latest 7.
+/// Writes a compressed snapshot into `sync_dir` and rotates old Desktop snapshots, keeping the
+/// latest 7. Never deletes the file just written, nor Android or unrecognized snapshots.
 pub fn write_local_snapshot_and_rotate(
     sync_dir: &Path,
     filename: &str,
@@ -480,11 +644,39 @@ pub fn write_local_snapshot_and_rotate(
         format!("Failed to finalize snapshot: {e}")
     })?;
 
-    let all = list_local_snapshot_files(sync_dir);
-    for (_name, old_path) in all.into_iter().skip(LOCAL_ROTATION_KEEP) {
+    let older = list_local_snapshot_files(sync_dir)
+        .into_iter()
+        .filter(|(name, _)| name != filename && snapshot_device_type(name) == "Desktop")
+        .skip(LOCAL_ROTATION_KEEP - 1);
+    for (_name, old_path) in older {
         let _ = fs::remove_file(old_path);
     }
     Ok(target_path)
+}
+
+/// Writes `snapshot` to the local folder and remembers what was saved.
+pub fn save_local_snapshot(
+    app_data_dir: &Path,
+    sync_dir: &Path,
+    snapshot: &Snapshot,
+) -> Result<(), String> {
+    write_local_snapshot_and_rotate(sync_dir, &snapshot.filename, &snapshot.gz_bytes)?;
+    update_sync_config(app_data_dir, |cfg| {
+        cfg.last_local_synced_at = Some(Utc::now().to_rfc3339());
+        cfg.last_local_fingerprint = Some(snapshot.fingerprint.clone());
+        cfg.last_local_snapshot_name = Some(snapshot.filename.clone());
+    })
+    .map(|_| ())
+}
+
+/// Uploads `snapshot` to Google Drive and remembers what was saved.
+pub async fn save_gdrive_snapshot(app_data_dir: &Path, snapshot: &Snapshot) -> Result<(), String> {
+    upload_snapshot_to_gdrive(app_data_dir, &snapshot.filename, &snapshot.gz_bytes).await?;
+    update_sync_config(app_data_dir, |cfg| {
+        cfg.last_gdrive_synced_at = Some(Utc::now().to_rfc3339());
+        cfg.last_gdrive_fingerprint = Some(snapshot.fingerprint.clone());
+    })
+    .map(|_| ())
 }
 
 /// Reads and decompresses the newest snapshot JSON from `sync_dir`.
@@ -553,10 +745,40 @@ fn save_refresh_token(token: &str) -> Result<(), String> {
         .map_err(|e| format!("OS keychain error saving refresh token: {e}"))
 }
 
-pub(crate) fn load_refresh_token() -> Result<String, String> {
-    keyring_entry()?
-        .get_password()
-        .map_err(|e| format!("OS keychain error reading refresh token: {e}"))
+/// Why the saved Google Drive sign-in could not be read.
+#[derive(Debug)]
+pub(crate) enum RefreshTokenError {
+    /// The keychain works but holds no token, so the user has to reconnect.
+    Missing,
+    /// The keychain could not be read (locked, denied, unavailable). The token may still be there.
+    Unavailable(String),
+}
+
+impl From<keyring::Error> for RefreshTokenError {
+    fn from(err: keyring::Error) -> Self {
+        match err {
+            keyring::Error::NoEntry => Self::Missing,
+            other => Self::Unavailable(other.to_string()),
+        }
+    }
+}
+
+pub(crate) fn load_refresh_token() -> Result<String, RefreshTokenError> {
+    Ok(keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)?.get_password()?)
+}
+
+/// Disconnects Google Drive only if the token is really gone, and returns the message to show.
+fn handle_refresh_token_error(app_data_dir: &Path, err: RefreshTokenError) -> String {
+    match err {
+        RefreshTokenError::Missing => {
+            mark_gdrive_disconnected(app_data_dir);
+            "Google Drive sign-in was not found on this device. Please reconnect Google Drive."
+                .to_string()
+        }
+        RefreshTokenError::Unavailable(detail) => {
+            format!("Could not read the Google Drive sign-in from the system keychain: {detail}")
+        }
+    }
 }
 
 pub fn clear_refresh_token() {
@@ -696,6 +918,10 @@ fn build_http_client(read_timeout_secs: u64) -> Result<reqwest::Client, String> 
 
 pub(crate) fn clear_gdrive_auth_state(app_data_dir: &Path) {
     clear_refresh_token();
+    mark_gdrive_disconnected(app_data_dir);
+}
+
+fn mark_gdrive_disconnected(app_data_dir: &Path) {
     let mut cfg = load_sync_config(app_data_dir);
     if cfg.gdrive_connected || cfg.gdrive_account_email.is_some() {
         cfg.gdrive_connected = false;
@@ -960,6 +1186,9 @@ pub async fn connect_google_drive(app_data_dir: &Path) -> Result<BackupSyncStatu
     let mut cfg = load_sync_config(app_data_dir);
     cfg.gdrive_connected = true;
     cfg.gdrive_account_email = email;
+    // This may be a different account, which has none of the earlier snapshots.
+    cfg.last_daily_gdrive_date = None;
+    cfg.last_gdrive_fingerprint = None;
     save_sync_config(app_data_dir, &cfg)?;
 
     Ok(build_sync_status(app_data_dir))
@@ -999,16 +1228,15 @@ pub async fn revoke_refresh_token(refresh_token: &str) {
 
 /// Uploads a compressed snapshot to the hidden `appDataFolder` on Google Drive
 /// and prunes older snapshots beyond the latest 7.
-pub async fn upload_snapshot_to_gdrive(
+async fn upload_snapshot_to_gdrive(
     app_data_dir: &Path,
     filename: &str,
     gz_bytes: &[u8],
 ) -> Result<(), String> {
     let (client_id, client_secret) = gdrive_client_credentials()
         .ok_or_else(|| "Google Drive OAuth credentials are not configured.".to_string())?;
-    let refresh_token = load_refresh_token().inspect_err(|_| {
-        clear_gdrive_auth_state(app_data_dir);
-    })?;
+    let refresh_token =
+        load_refresh_token().map_err(|e| handle_refresh_token_error(app_data_dir, e))?;
 
     let client = build_http_client(25)?;
     let access_token = refresh_access_token(
@@ -1087,9 +1315,6 @@ pub async fn upload_snapshot_to_gdrive(
         }
     }
 
-    let mut cfg = load_sync_config(app_data_dir);
-    cfg.last_gdrive_synced_at = Some(Utc::now().to_rfc3339());
-    save_sync_config(app_data_dir, &cfg)?;
     Ok(())
 }
 
@@ -1097,9 +1322,8 @@ pub async fn upload_snapshot_to_gdrive(
 pub async fn list_gdrive_snapshots(app_data_dir: &Path) -> Result<Vec<GdriveSnapshotInfo>, String> {
     let (client_id, client_secret) = gdrive_client_credentials()
         .ok_or_else(|| "Google Drive OAuth credentials are not configured.".to_string())?;
-    let refresh_token = load_refresh_token().inspect_err(|_| {
-        clear_gdrive_auth_state(app_data_dir);
-    })?;
+    let refresh_token =
+        load_refresh_token().map_err(|e| handle_refresh_token_error(app_data_dir, e))?;
 
     let client = build_http_client(25)?;
     let access_token = refresh_access_token(
@@ -1142,9 +1366,8 @@ pub async fn download_gdrive_snapshot_json(
 ) -> Result<(String, String), String> {
     let (client_id, client_secret) = gdrive_client_credentials()
         .ok_or_else(|| "Google Drive OAuth credentials are not configured.".to_string())?;
-    let refresh_token = load_refresh_token().inspect_err(|_| {
-        clear_gdrive_auth_state(app_data_dir);
-    })?;
+    let refresh_token =
+        load_refresh_token().map_err(|e| handle_refresh_token_error(app_data_dir, e))?;
 
     let client = build_http_client(25)?;
     let access_token = refresh_access_token(
@@ -1234,4 +1457,43 @@ pub async fn download_gdrive_snapshot_json(
 
     let json = decompress_snapshot_bytes(&dl_bytes)?;
     Ok((target_name.unwrap_or(target_id), json))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn connected_config(dir: &Path) {
+        let cfg = BackupSyncConfig {
+            gdrive_connected: true,
+            gdrive_account_email: Some("student@example.com".into()),
+            ..Default::default()
+        };
+        save_sync_config(dir, &cfg).unwrap();
+    }
+
+    #[test]
+    fn unreadable_keychain_keeps_google_drive_connected() {
+        let tmp = tempfile::tempdir().unwrap();
+        connected_config(tmp.path());
+        let err = keyring::Error::NoStorageAccess("keychain is locked".into());
+
+        let msg = handle_refresh_token_error(tmp.path(), err.into());
+
+        assert!(msg.contains("system keychain"));
+        assert!(load_sync_config(tmp.path()).gdrive_connected);
+    }
+
+    #[test]
+    fn missing_token_disconnects_google_drive() {
+        let tmp = tempfile::tempdir().unwrap();
+        connected_config(tmp.path());
+
+        let msg = handle_refresh_token_error(tmp.path(), keyring::Error::NoEntry.into());
+
+        assert!(msg.contains("reconnect"));
+        let cfg = load_sync_config(tmp.path());
+        assert!(!cfg.gdrive_connected);
+        assert_eq!(cfg.gdrive_account_email, None);
+    }
 }

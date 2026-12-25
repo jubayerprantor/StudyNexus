@@ -3,8 +3,9 @@
 //! Kept free of any Tauri runtime dependency so repositories remain unit-testable
 //! against in-memory SQLite databases.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
+use studynexus_core::repeat::RepeatRule;
 
 fn default_completed_task_retention() -> String {
     "next_day".to_string()
@@ -454,6 +455,8 @@ pub struct AnalyticsOverview {
     pub active_days_last_30: i64,
     pub heatmap_days: Vec<HeatmapDay>,
     pub roadmap_breakdown: Vec<RoadmapAnalyticsRow>,
+    /// Minutes of all routines from Sunday to Saturday, the week of `TodayOverview`.
+    pub planned_week_minutes: i64,
 }
 
 // ---------------------------------------------------------------------------
@@ -511,6 +514,10 @@ pub struct NextUpScheduleItem {
     pub id: String,
     pub title: String,
     pub kind: String,
+    /// The day this entry belongs to. Earlier than today for an overdue task.
+    pub date: String,
+    /// Whether it stays on Today after its day until it is done.
+    pub stays_due: bool,
     pub start_time: String,
     pub end_time: String,
     pub roadmap_id: Option<String>,
@@ -588,6 +595,41 @@ pub struct UpdateOneOffTaskInput {
 // Timetable Schedules & .ics Calendar Sources
 // ---------------------------------------------------------------------------
 
+/// How a dated routine repeats. The routine's `date` is its first date.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleRepeat {
+    /// `"day"` or `"month"`.
+    pub unit: String,
+    pub every: i64,
+    /// Last possible date (`YYYY-MM-DD`), or `None` for no end.
+    pub until: Option<String>,
+}
+
+impl ScheduleRepeat {
+    /// Builds the value from its three nullable columns.
+    pub fn from_columns(
+        unit: Option<String>,
+        every: Option<i64>,
+        until: Option<String>,
+    ) -> Option<Self> {
+        Some(Self {
+            unit: unit?,
+            every: every?,
+            until,
+        })
+    }
+
+    /// The date rule for a routine starting on `start`, or `None` if the values are not valid.
+    pub fn rule(&self, start: NaiveDate) -> Option<RepeatRule> {
+        let until = match &self.until {
+            Some(until) => Some(NaiveDate::parse_from_str(until, "%Y-%m-%d").ok()?),
+            None => None,
+        };
+        RepeatRule::every(start, &self.unit, self.every, until)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduleRecord {
@@ -598,6 +640,7 @@ pub struct ScheduleRecord {
     pub kind: String,
     pub day_of_week: Option<i64>,
     pub date: Option<String>,
+    pub repeat: Option<ScheduleRepeat>,
     pub start_time: String,
     pub end_time: String,
     pub color: Option<String>,
@@ -613,6 +656,9 @@ pub struct CreateScheduleInput {
     #[serde(default)]
     pub days_of_week: Vec<i64>,
     pub date: Option<String>,
+    /// Only used together with `date`.
+    #[serde(default)]
+    pub repeat: Option<ScheduleRepeat>,
     pub start_time: String,
     pub end_time: String,
     pub roadmap_id: Option<String>,
@@ -628,6 +674,8 @@ pub struct UpdateScheduleInput {
     pub day_of_week: Option<Option<i64>>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub date: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub repeat: Option<Option<ScheduleRepeat>>,
     pub start_time: Option<String>,
     pub end_time: Option<String>,
     #[serde(default, deserialize_with = "deserialize_double_option")]

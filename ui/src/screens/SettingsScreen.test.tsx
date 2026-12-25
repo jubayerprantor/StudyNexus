@@ -1,0 +1,114 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { useState, type ComponentProps } from "react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { mockApi } from "../test/mockApi";
+import type { SettingsRecord } from "../types";
+import { SettingsScreen } from "./SettingsScreen";
+
+const initial: SettingsRecord = {
+  id: "s",
+  name: null,
+  nickname: null,
+  avatarPath: null,
+  timezone: "UTC",
+  timeFormat: "24h",
+  defaultTimerStyle: "focus",
+  focusDurationMins: 25,
+  breakDurationMins: 5,
+  strictFocus: false,
+  timerIncrementMins: 5,
+  autoConsumeFreeze: true,
+  autoStartPomodoro: false,
+  showQuote: true,
+  customQuoteText: null,
+  customQuoteAuthor: null,
+  dashboardMetric: "topics",
+  dailyGoalMinutes: 120,
+  yearlyGoalHours: 300,
+  completedTaskRetention: "next_day",
+};
+
+type Props = ComponentProps<typeof SettingsScreen>;
+
+/** Renders the screen with a parent that stores what gets saved, like App does. */
+function renderSettings(
+  updateSettings: (input: Partial<SettingsRecord>) => Promise<SettingsRecord>,
+  overrides: Partial<Props> = {},
+) {
+  mockApi({ updateSettings: updateSettings as never });
+  function Harness() {
+    const [settings, setSettings] = useState(initial);
+    const props = {
+      settings,
+      activeThemeId: "light",
+      customThemes: [],
+      onSelectTheme: vi.fn(),
+      onRefreshThemes: async () => [],
+      streakPrefs: {},
+      onStreakPrefsChange: vi.fn(),
+      onSaved: async () => setSettings(stored),
+      onNotify: vi.fn(),
+      onError: vi.fn(),
+      ...overrides,
+    } as unknown as Props;
+    return <SettingsScreen {...props} />;
+  }
+  render(<Harness />);
+}
+
+let stored = initial;
+const save = vi.fn(async (input: Partial<SettingsRecord>) => {
+  stored = { ...stored, ...input };
+  return stored;
+});
+
+beforeEach(() => {
+  stored = initial;
+  save.mockClear();
+});
+
+it("saves a name with a trailing space once and keeps the space while typing", async () => {
+  vi.useFakeTimers();
+  renderSettings(save);
+  const name = screen.getByLabelText("Full name");
+  fireEvent.change(name, { target: { value: "Ada " } });
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(stored.name).toBe("Ada");
+  expect(name).toHaveValue("Ada ");
+});
+
+it("reports a failed save, so Save & leave can stay on the screen", async () => {
+  const saveActionRef: { current: (() => Promise<boolean>) | null } = { current: null };
+  const onError = vi.fn();
+  renderSettings(() => Promise.reject({ code: "internal", message: "disk full" }), {
+    saveActionRef,
+    onError,
+  });
+  fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "Ada" } });
+
+  let saved: boolean | undefined;
+  await act(async () => {
+    saved = await saveActionRef.current?.();
+  });
+  expect(saved).toBe(false);
+  expect(onError).toHaveBeenCalledWith(expect.stringContaining("disk full"));
+});
+
+it("treats an invalid value as unsaved and does not leave with it", async () => {
+  const saveActionRef: { current: (() => Promise<boolean>) | null } = { current: null };
+  const onDirtyChange = vi.fn();
+  const onError = vi.fn();
+  renderSettings(save, { saveActionRef, onDirtyChange, onError });
+  fireEvent.change(screen.getByLabelText(/daily.*goal/i), { target: { value: "9999" } });
+  expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+
+  let saved: boolean | undefined;
+  await act(async () => {
+    saved = await saveActionRef.current?.();
+  });
+  expect(saved).toBe(false);
+  expect(onError).toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
+});

@@ -3,10 +3,10 @@
 //! Intentionally imports zero Tauri types so all backup/restore logic is directly
 //! testable against in-memory SQLite databases.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension, ToSql};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use studynexus_core::streak::{local_date_in_tz, parse_timezone};
@@ -14,8 +14,8 @@ use studynexus_core::streak::{local_date_in_tz, parse_timezone};
 use crate::desktop::BackupCustomTheme;
 
 use super::models::{
-    RoadmapDetail, RoadmapListFilter, SessionRecord, SettingsRecord, StreakPolicyRecord,
-    SubjectRecord,
+    deserialize_double_option, RoadmapDetail, RoadmapListFilter, ScheduleRepeat, SessionRecord,
+    SettingsRecord, StreakPolicyRecord, SubjectRecord,
 };
 use super::roadmap_repo::{get_roadmap, list_roadmaps};
 use super::settings_repo::{get_settings, list_streak_policy_records};
@@ -67,6 +67,9 @@ pub struct BackupImportSummary {
     pub schedules_imported: usize,
     pub one_off_tasks_imported: usize,
     pub calendar_sources_imported: usize,
+    /// Existing rows replaced by a newer copy from the backup (`Merge` only).
+    #[serde(default)]
+    pub rows_updated: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -100,6 +103,9 @@ struct BackupSchedule {
     kind: String,
     day_of_week: Option<i64>,
     date: Option<String>,
+    /// Always written, so that a missing key means the app that wrote it cannot store a repeat.
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    repeat: Option<Option<ScheduleRepeat>>,
     start_time: String,
     end_time: String,
     color: Option<String>,
@@ -219,7 +225,7 @@ pub fn export_backup_json_with_themes(
 
     let mut sc_stmt = conn.prepare(
         "SELECT id, roadmap_id, title, kind, day_of_week, date, start_time, end_time,
-                color, created_at, updated_at
+                color, created_at, updated_at, repeat_unit, repeat_every, repeat_until
          FROM schedule
          ORDER BY created_at ASC",
     )?;
@@ -232,6 +238,11 @@ pub fn export_backup_json_with_themes(
                 kind: r.get(3)?,
                 day_of_week: r.get(4)?,
                 date: r.get(5)?,
+                repeat: Some(ScheduleRepeat::from_columns(
+                    r.get(11)?,
+                    r.get(12)?,
+                    r.get(13)?,
+                )),
                 start_time: r.get(6)?,
                 end_time: r.get(7)?,
                 color: r.get(8)?,
@@ -353,6 +364,18 @@ pub fn import_backup_json(
     mode: ImportMode,
     now_utc: DateTime<Utc>,
 ) -> Result<BackupImportSummary, DbError> {
+    import_backup_json_guarded(conn, raw_json, mode, now_utc, &mut || Ok(()))
+}
+
+/// Same as [`import_backup_json`], but runs `before_commit` once the whole import has succeeded
+/// and before it becomes permanent. An error from `before_commit` rolls the import back.
+pub fn import_backup_json_guarded(
+    conn: &mut Connection,
+    raw_json: &str,
+    mode: ImportMode,
+    now_utc: DateTime<Utc>,
+    before_commit: &mut dyn FnMut() -> Result<(), DbError>,
+) -> Result<BackupImportSummary, DbError> {
     let val: Value = serde_json::from_str(raw_json)
         .map_err(|e| DbError::Validation(format!("invalid JSON backup: {e}")))?;
 
@@ -364,9 +387,9 @@ pub fn import_backup_json(
     if version == DESKTOP_BACKUP_VERSION {
         let parsed: DesktopBackup = serde_json::from_value(val)
             .map_err(|e| DbError::Validation(format!("invalid desktop backup schema: {e}")))?;
-        import_desktop_backup(conn, parsed, mode)
+        import_desktop_backup(conn, parsed, mode, before_commit)
     } else if version == "3.0" || val.get("data").and_then(|d| d.get("trackers")).is_some() {
-        import_legacy_v3_backup(conn, &val, mode, now_utc)
+        import_legacy_v3_backup(conn, &val, mode, now_utc, before_commit)
     } else {
         Err(DbError::Validation(
             "unrecognized backup format (expected studynexus-desktop-1.0 or legacy v3.0)".into(),
@@ -471,10 +494,150 @@ pub fn clear_all_local_data(conn: &mut Connection, now_utc: DateTime<Utc>) -> Re
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowChange {
+    Added,
+    Updated,
+    Unchanged,
+}
+
+impl RowChange {
+    fn count(self, added: &mut usize, updated: &mut usize) {
+        match self {
+            RowChange::Added => *added += 1,
+            RowChange::Updated => *updated += 1,
+            RowChange::Unchanged => {}
+        }
+    }
+}
+
+/// Inserts a backup row, or overwrites the local row with the same ID when the backup copy has a
+/// later `updated_at`. Ties keep the local row. `columns` must start with `id`.
+///
+/// Existing rows are changed with `UPDATE`, never `INSERT OR REPLACE`, because replacing a parent
+/// row would delete or unlink its children.
+fn upsert_if_newer(
+    tx: &Connection,
+    table: &str,
+    columns: &[&str],
+    values: &[&dyn ToSql],
+    incoming_updated_at: &str,
+) -> Result<RowChange, DbError> {
+    debug_assert_eq!(columns.first(), Some(&"id"));
+    debug_assert_eq!(columns.len(), values.len());
+    let local_updated_at: Option<String> = tx
+        .prepare_cached(&format!("SELECT updated_at FROM {table} WHERE id = ?1"))?
+        .query_row(&values[..1], |r| r.get(0))
+        .optional()?;
+
+    let (sql, applied) = match local_updated_at {
+        None => {
+            let slots: Vec<String> = (1..=columns.len()).map(|i| format!("?{i}")).collect();
+            (
+                format!(
+                    "INSERT OR IGNORE INTO {table} ({}) VALUES ({})",
+                    columns.join(", "),
+                    slots.join(", ")
+                ),
+                RowChange::Added,
+            )
+        }
+        Some(local) if is_later(incoming_updated_at, &local) => {
+            let sets: Vec<String> = columns
+                .iter()
+                .enumerate()
+                .skip(1)
+                .map(|(i, col)| format!("{col} = ?{}", i + 1))
+                .collect();
+            (
+                format!(
+                    "UPDATE OR IGNORE {table} SET {} WHERE id = ?1",
+                    sets.join(", ")
+                ),
+                RowChange::Updated,
+            )
+        }
+        Some(_) => return Ok(RowChange::Unchanged),
+    };
+    let changed = tx.prepare_cached(&sql)?.execute(values)?;
+    Ok(if changed > 0 {
+        applied
+    } else {
+        RowChange::Unchanged
+    })
+}
+
+/// The repeat of the local copy of `incoming`, if it still starts on the same date.
+fn local_repeat(
+    tx: &Connection,
+    incoming: &BackupSchedule,
+) -> Result<Option<ScheduleRepeat>, DbError> {
+    Ok(tx
+        .query_row(
+            "SELECT repeat_unit, repeat_every, repeat_until FROM schedule
+             WHERE id = ?1 AND date = ?2",
+            params![incoming.id, incoming.date],
+            |r| {
+                Ok(ScheduleRepeat::from_columns(
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                ))
+            },
+        )
+        .optional()?
+        .flatten())
+}
+
+/// Compares RFC 3339 instants, since devices may write the same time as `Z` or `+00:00`.
+fn is_later(incoming: &str, local: &str) -> bool {
+    match (
+        DateTime::parse_from_rfc3339(incoming),
+        DateTime::parse_from_rfc3339(local),
+    ) {
+        (Ok(incoming), Ok(local)) => incoming > local,
+        (Ok(_), Err(_)) => true,
+        (Err(_), _) => false,
+    }
+}
+
+/// Derives a milestone's status from its topics after a merge. Leaves `updated_at` alone: a merge
+/// is not an edit, and a fresh timestamp would beat real edits in later merges.
+fn refresh_merged_milestone_status(tx: &Connection, milestone_id: &str) -> Result<(), DbError> {
+    tx.execute(
+        "WITH stats AS (
+             SELECT COUNT(*) AS total,
+                    COALESCE(SUM(done), 0) AS done,
+                    MAX(COALESCE(completed_at, updated_at)) AS last_done
+             FROM topic WHERE milestone_id = ?1
+         ), next AS (
+             SELECT CASE
+                        WHEN done = total THEN 'completed'
+                        WHEN done > 0 THEN 'partial'
+                        WHEN (SELECT status FROM milestone WHERE id = ?1) = 'missed' THEN 'missed'
+                        ELSE 'pending'
+                    END AS status,
+                    last_done
+             FROM stats
+         )
+         UPDATE milestone
+         SET status = (SELECT status FROM next),
+             completed_at = CASE
+                 WHEN (SELECT status FROM next) = 'completed'
+                     THEN COALESCE(completed_at, (SELECT last_done FROM next))
+                 ELSE NULL
+             END
+         WHERE id = ?1 AND (SELECT total FROM stats) > 0",
+        params![milestone_id],
+    )?;
+    Ok(())
+}
+
 fn import_desktop_backup(
     conn: &mut Connection,
     backup: DesktopBackup,
     mode: ImportMode,
+    before_commit: &mut dyn FnMut() -> Result<(), DbError>,
 ) -> Result<BackupImportSummary, DbError> {
     let tx = conn.transaction()?;
     if mode == ImportMode::Replace {
@@ -518,15 +681,20 @@ fn import_desktop_backup(
         )?;
     }
 
+    let mut rows_updated = 0_usize;
+    let mut touched_milestones: HashSet<String> = HashSet::new();
+
     let mut subjects_imported = 0_usize;
     for s in &backup.subjects {
         let color = map_to_curated_color(Some(&s.color));
-        let changed = tx.execute(
-            "INSERT OR IGNORE INTO subject (id, name, color, icon, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        upsert_if_newer(
+            &tx,
+            "subject",
+            &["id", "name", "color", "icon", "created_at", "updated_at"],
             params![s.id, s.name, color, s.icon, s.created_at, s.updated_at],
-        )?;
-        subjects_imported += changed;
+            &s.updated_at,
+        )?
+        .count(&mut subjects_imported, &mut rows_updated);
     }
 
     let mut roadmaps_imported = 0_usize;
@@ -536,11 +704,25 @@ fn import_desktop_backup(
     for detail in &backup.roadmaps {
         let rm = &detail.roadmap;
         let color = map_to_curated_color(Some(&rm.color));
-        let rm_changed = tx.execute(
-            "INSERT OR IGNORE INTO roadmap
-                (id, subject_id, name, description, color, icon, status, target_days,
-                 default_timer_style, scratchpad, is_pinned, archived_at, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        upsert_if_newer(
+            &tx,
+            "roadmap",
+            &[
+                "id",
+                "subject_id",
+                "name",
+                "description",
+                "color",
+                "icon",
+                "status",
+                "target_days",
+                "default_timer_style",
+                "scratchpad",
+                "is_pinned",
+                "archived_at",
+                "created_at",
+                "updated_at",
+            ],
             params![
                 rm.id,
                 rm.subject_id,
@@ -557,15 +739,26 @@ fn import_desktop_backup(
                 rm.created_at,
                 rm.updated_at,
             ],
-        )?;
-        roadmaps_imported += rm_changed;
+            &rm.updated_at,
+        )?
+        .count(&mut roadmaps_imported, &mut rows_updated);
 
         for ms in &detail.milestones {
-            let ms_changed = tx.execute(
-                "INSERT OR IGNORE INTO milestone
-                    (id, roadmap_id, day_number, title, objective, status, completed_at,
-                     duration_days, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            let ms_change = upsert_if_newer(
+                &tx,
+                "milestone",
+                &[
+                    "id",
+                    "roadmap_id",
+                    "day_number",
+                    "title",
+                    "objective",
+                    "status",
+                    "completed_at",
+                    "duration_days",
+                    "created_at",
+                    "updated_at",
+                ],
                 params![
                     ms.id,
                     ms.roadmap_id,
@@ -578,17 +771,35 @@ fn import_desktop_backup(
                     ms.created_at,
                     ms.updated_at,
                 ],
+                &ms.updated_at,
             )?;
-            milestones_imported += ms_changed;
+            ms_change.count(&mut milestones_imported, &mut rows_updated);
+            if ms_change != RowChange::Unchanged {
+                touched_milestones.insert(ms.id.clone());
+            }
 
             for t in &ms.topics {
                 let resources_json =
                     serde_json::to_string(&t.resources).unwrap_or_else(|_| "[]".to_string());
-                let t_changed = tx.execute(
-                    "INSERT OR IGNORE INTO topic
-                        (id, milestone_id, title, done, position, completed_at,
-                         notes_markdown, resources_json, created_at, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                let previous_milestone: Option<String> = tx
+                    .prepare_cached("SELECT milestone_id FROM topic WHERE id = ?1")?
+                    .query_row(params![t.id], |r| r.get(0))
+                    .optional()?;
+                let t_change = upsert_if_newer(
+                    &tx,
+                    "topic",
+                    &[
+                        "id",
+                        "milestone_id",
+                        "title",
+                        "done",
+                        "position",
+                        "completed_at",
+                        "notes_markdown",
+                        "resources_json",
+                        "created_at",
+                        "updated_at",
+                    ],
                     params![
                         t.id,
                         t.milestone_id,
@@ -601,8 +812,13 @@ fn import_desktop_backup(
                         t.created_at,
                         t.updated_at,
                     ],
+                    &t.updated_at,
                 )?;
-                topics_imported += t_changed;
+                t_change.count(&mut topics_imported, &mut rows_updated);
+                if t_change != RowChange::Unchanged {
+                    touched_milestones.insert(t.milestone_id.clone());
+                    touched_milestones.extend(previous_milestone);
+                }
             }
         }
 
@@ -610,10 +826,20 @@ fn import_desktop_backup(
             if !super::is_valid_http_url(&res.url) {
                 continue;
             }
-            tx.execute(
-                "INSERT OR IGNORE INTO resource
-                    (id, roadmap_id, title, url, type, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            // Resources are not counted in the summary, as before.
+            let mut resources_added = 0_usize;
+            upsert_if_newer(
+                &tx,
+                "resource",
+                &[
+                    "id",
+                    "roadmap_id",
+                    "title",
+                    "url",
+                    "type",
+                    "created_at",
+                    "updated_at",
+                ],
                 params![
                     res.id,
                     res.roadmap_id,
@@ -623,17 +849,38 @@ fn import_desktop_backup(
                     res.created_at,
                     res.updated_at,
                 ],
-            )?;
+                &res.updated_at,
+            )?
+            .count(&mut resources_added, &mut rows_updated);
+        }
+    }
+
+    // A replaced database is restored exactly as saved; only a merge can mix topics from two sides.
+    if mode == ImportMode::Merge {
+        for milestone_id in &touched_milestones {
+            refresh_merged_milestone_status(&tx, milestone_id)?;
         }
     }
 
     let mut sessions_imported = 0_usize;
     for sess in &backup.sessions {
-        let changed = tx.execute(
-            "INSERT OR IGNORE INTO session
-                (id, roadmap_id, subject_id, topic_id, title, mode, duration_minutes,
-                 interruptions, notes, local_date, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        upsert_if_newer(
+            &tx,
+            "session",
+            &[
+                "id",
+                "roadmap_id",
+                "subject_id",
+                "topic_id",
+                "title",
+                "mode",
+                "duration_minutes",
+                "interruptions",
+                "notes",
+                "local_date",
+                "created_at",
+                "updated_at",
+            ],
             params![
                 sess.id,
                 sess.roadmap_id,
@@ -648,17 +895,40 @@ fn import_desktop_backup(
                 sess.created_at,
                 sess.updated_at,
             ],
-        )?;
-        sessions_imported += changed;
+            &sess.updated_at,
+        )?
+        .count(&mut sessions_imported, &mut rows_updated);
     }
 
     let mut schedules_imported = 0_usize;
     for sc in &backup.schedules {
-        let changed = tx.execute(
-            "INSERT OR IGNORE INTO schedule
-                (id, roadmap_id, title, kind, day_of_week, date, start_time, end_time,
-                 color, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        // An app that cannot store a repeat must not remove it by editing the routine.
+        let repeat = match &sc.repeat {
+            Some(repeat) => repeat.clone(),
+            None => local_repeat(&tx, sc)?,
+        };
+        // A repeat this version cannot read leaves the routine on its first date.
+        let start = sc.date.as_deref().and_then(|d| d.parse().ok());
+        let repeat = repeat.filter(|r| start.is_some_and(|start| r.rule(start).is_some()));
+        upsert_if_newer(
+            &tx,
+            "schedule",
+            &[
+                "id",
+                "roadmap_id",
+                "title",
+                "kind",
+                "day_of_week",
+                "date",
+                "start_time",
+                "end_time",
+                "color",
+                "created_at",
+                "updated_at",
+                "repeat_unit",
+                "repeat_every",
+                "repeat_until",
+            ],
             params![
                 sc.id,
                 sc.roadmap_id,
@@ -671,9 +941,13 @@ fn import_desktop_backup(
                 sc.color,
                 sc.created_at,
                 sc.updated_at,
+                repeat.as_ref().map(|r| &r.unit),
+                repeat.as_ref().map(|r| r.every),
+                repeat.as_ref().and_then(|r| r.until.as_ref()),
             ],
-        )?;
-        schedules_imported += changed;
+            &sc.updated_at,
+        )?
+        .count(&mut schedules_imported, &mut rows_updated);
     }
 
     for comp in &backup.schedule_completions {
@@ -693,10 +967,18 @@ fn import_desktop_backup(
 
     let mut one_off_tasks_imported = 0_usize;
     for task in &backup.one_off_tasks {
-        let changed = tx.execute(
-            "INSERT OR IGNORE INTO one_off_task
-                (id, title, date, time, completed_at, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        upsert_if_newer(
+            &tx,
+            "one_off_task",
+            &[
+                "id",
+                "title",
+                "date",
+                "time",
+                "completed_at",
+                "created_at",
+                "updated_at",
+            ],
             params![
                 task.id,
                 task.title,
@@ -706,41 +988,73 @@ fn import_desktop_backup(
                 task.created_at,
                 task.updated_at,
             ],
-        )?;
-        one_off_tasks_imported += changed;
+            &task.updated_at,
+        )?
+        .count(&mut one_off_tasks_imported, &mut rows_updated);
     }
 
     let mut calendar_sources_imported = 0_usize;
     let tz = parse_timezone(&backup.settings.timezone).unwrap_or(chrono_tz::Tz::UTC);
     let now = now_utc_rfc3339();
     for cal in &backup.calendar_sources {
-        let changed = tx.execute(
-            "INSERT OR IGNORE INTO calendar_source
-                (id, name, source_kind, ical_url, raw_ics, color, active,
-                 last_synced_at, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        let parsed = cal
+            .raw_ics
+            .as_deref()
+            .and_then(|raw| studynexus_core::calendar::parse_ics(raw).ok());
+        // Never swap a working local feed for a missing or unreadable one.
+        let local_raw_ics: Option<String> = if parsed.is_none() {
+            tx.query_row(
+                "SELECT raw_ics FROM calendar_source WHERE id = ?1",
+                params![cal.id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten()
+        } else {
+            None
+        };
+        let raw_ics = local_raw_ics.as_ref().or(cal.raw_ics.as_ref());
+        let change = upsert_if_newer(
+            &tx,
+            "calendar_source",
+            &[
+                "id",
+                "name",
+                "source_kind",
+                "ical_url",
+                "raw_ics",
+                "color",
+                "active",
+                "last_synced_at",
+                "created_at",
+                "updated_at",
+            ],
             params![
                 cal.id,
                 cal.name,
                 cal.source_kind,
                 cal.ical_url,
-                cal.raw_ics,
+                raw_ics,
                 map_to_curated_color(Some(&cal.color)),
                 to_sqlite_bool(cal.active),
                 cal.last_synced_at,
                 cal.created_at,
                 cal.updated_at,
             ],
+            &cal.updated_at,
         )?;
-        calendar_sources_imported += changed;
-        if changed > 0 {
-            if let Some(ref raw_ics) = cal.raw_ics {
-                if let Ok(parsed) = studynexus_core::calendar::parse_ics(raw_ics) {
-                    let _ = super::timetable_repo::insert_calendar_events_for_source(
-                        &tx, &cal.id, &parsed, tz, &now,
-                    );
-                }
-            }
+        change.count(&mut calendar_sources_imported, &mut rows_updated);
+        if change == RowChange::Unchanged {
+            continue;
+        }
+        if let Some(parsed) = parsed {
+            tx.execute(
+                "DELETE FROM calendar_event WHERE calendar_source_id = ?1",
+                params![cal.id],
+            )?;
+            let _ = super::timetable_repo::insert_calendar_events_for_source(
+                &tx, &cal.id, &parsed, tz, &now,
+            );
         }
     }
 
@@ -791,6 +1105,7 @@ fn import_desktop_backup(
         }
     }
 
+    before_commit()?;
     tx.commit()?;
 
     Ok(BackupImportSummary {
@@ -807,6 +1122,7 @@ fn import_desktop_backup(
         schedules_imported,
         one_off_tasks_imported,
         calendar_sources_imported,
+        rows_updated,
     })
 }
 
@@ -815,6 +1131,7 @@ fn import_legacy_v3_backup(
     root: &Value,
     mode: ImportMode,
     now_utc: DateTime<Utc>,
+    before_commit: &mut dyn FnMut() -> Result<(), DbError>,
 ) -> Result<BackupImportSummary, DbError> {
     let data = root
         .get("data")
@@ -1325,6 +1642,7 @@ fn import_legacy_v3_backup(
         }
     }
 
+    before_commit()?;
     tx.commit()?;
 
     Ok(BackupImportSummary {
@@ -1341,6 +1659,7 @@ fn import_legacy_v3_backup(
         schedules_imported,
         one_off_tasks_imported,
         calendar_sources_imported,
+        rows_updated: 0,
     })
 }
 

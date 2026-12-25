@@ -18,9 +18,19 @@ This document summarizes every backend contract, security/reliability hardening 
 - **Recommended Android Auto-Upload (`WorkManager` + `ON_STOP`):**
   - Mirror Desktop's **upload-only** automatic snapshots (never auto-restore on startup).
   - Enqueue a unique `WorkManager` job (`ExistingWorkPolicy.REPLACE`) with `NetworkType.CONNECTED` on **session completion** (daily/debounced) and **`ProcessLifecycleOwner` `ON_STOP` backgrounding** (only when local DB has changed since last upload) so offline sessions upload automatically once connectivity returns.
+- **Merge Rule (Desktop changed after `v0.1.0`; Android should match):**
+  - For each `subject`, `roadmap`, `milestone`, `topic`, `resource`, `session`, `schedule`, `oneOffTask`, and `calendarSource`: insert it if the ID is new; otherwise overwrite the whole local row only if the backup's `updatedAt` is later. A tie keeps the local row. An `INSERT OR IGNORE` merge drops edits made on the other device.
+  - Compare parsed instants, not strings (`Z` and `+00:00` both occur). Update rows in place; `INSERT OR REPLACE` deletes the parent row and cascades to its children.
+  - Afterwards, recalculate the status of affected milestones from their topics **without** changing `updatedAt`, or the merge itself would beat real edits later.
+  - Keep the local feed when the backup's `rawIcs` is missing or unreadable. Leave settings and streak policy unchanged. Deletions are not recorded, so an item deleted on one side comes back.
+- **Repeating Routines (Desktop `v0.1.1`; Android should match):**
+  - A `schedule` with a `date` may have `repeat: { unit: "day" | "month", every: number, until: "YYYY-MM-DD" | null }`, or `null`. `date` is the first date, and every 2 weeks is `{ unit: "day", every: 14 }`. Weekly routines (`dayOfWeek`) never have a repeat.
+  - Count each date from `date`, never from the previous one: monthly from 31 January gives 28 February, then 31 March. `until` is included.
+  - A missing `repeat` key means the writing app does not know repeats. When such a row wins a merge and has the same `date`, keep the local repeat. An explicit `null` removes it. **Always write the key once Android supports repeats.** Until then, show the routine on `date` only.
+  - Today shows a dated `task` until its `scheduleCompletions` row for that date exists or the next date arrives, but not for dates before the routine's `createdAt`. Complete it with its own date, not today's.
 - **Pre-Restore Diff Preview & Safety Net:**
   - Download/parse selected Drive snapshots (or local JSON files) in memory **before** mutating SQLite and show side-by-side counts (`roadmaps`, `topics`, `sessions`, `schedules`, `oneOffTasks`, `customThemes`) with a warning if the snapshot has fewer roadmaps or sessions than local data.
-  - Before any `Replace all` restore (or `Clear all local data`), write a rotated local safety snapshot (`pre-restore-safety-YYYYMMDD-HHmmss.json.gz`, keeping latest 5) and expose **`Undo last replace`**.
+  - Before any `Replace all` restore (or `Clear all local data`), write a rotated local safety snapshot (`pre-restore-safety-YYYYMMDD-HHmmss.json.gz`, keeping latest 5) and expose **`Undo last replace`**. Write the safety snapshot only once the import has succeeded, just before committing, so failed imports do not rotate out good ones.
 - **Theme Preservation:**
   - Ignore `backup.activeTheme` on `Merge`; apply only on `Replace all`.
   - Keep `activeDarkThemeId` and `activeLightThemeId` local to the device so toggling Light/Dark contrast never resets custom packs.
@@ -63,7 +73,7 @@ This document summarizes every backend contract, security/reliability hardening 
 
 - **Monochrome `1.5px` SVG Icon Set:** Target (`Today`), Route (`Roadmaps`), Week Grid (`Timetable`), Trend Line (`Analytics`), Ledger (`Logs`), Sliders (`Settings`), Contrast circle (`Theme Toggle`), and monochrome Snowflake (`Streak Freeze`, no emoji).
 - **Today Screen:**
-  - Universal `12h`/`24h` formatting across all schedules and `.ics` items; subtle strikethrough + muted opacity on finished `.ics`/class items (`now > endTime`); quiet `Past` badge on overdue unchecked task routines/one-off tasks.
+  - Universal `12h`/`24h` formatting across all schedules and `.ics` items; subtle strikethrough + muted opacity on finished `.ics`/class items (`now > endTime`); `Overdue` on unchecked one-off tasks once their date or time passes (they carry over to the next day), and quiet `Missed` on unchecked task routines after `endTime`.
   - Clickable idle timer clock to quickly adjust Focus/Break presets without leaving Today.
   - `Skip break` button in the main timer control row (not buried in metadata).
   - Grouped topic picker showing **all** unchecked topics from active roadmaps, **collapsed by default**.

@@ -4,6 +4,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use studynexus_core::timer::{TimerConfig, TimerEvent, TimerMode, TimerPhase, TimerState};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -70,6 +71,13 @@ struct TimerRuntime {
     last_checkpoint_ms: u64,
     last_local_date: Option<chrono::NaiveDate>,
     shutdown: bool,
+}
+
+/// Timer state to go back to when a change cannot be saved.
+struct RollbackPoint {
+    state: TimerState,
+    recovered: bool,
+    last_checkpoint_ms: u64,
 }
 
 /// Shared monotonic timer service managed in Tauri state.
@@ -142,6 +150,79 @@ impl TimerService {
 
     pub fn now_ms(&self) -> u64 {
         self.origin.elapsed().as_millis() as u64
+    }
+
+    /// Captures the current state. Call while holding `persist_lock`, before changing anything.
+    fn rollback_point(&self) -> Result<RollbackPoint, DbError> {
+        let rt = self
+            .inner
+            .lock()
+            .map_err(|_| DbError::Validation("timer mutex poisoned".into()))?;
+        Ok(RollbackPoint {
+            state: rt.state.clone(),
+            recovered: rt.recovered,
+            last_checkpoint_ms: rt.last_checkpoint_ms,
+        })
+    }
+
+    /// Passes `saved` through. If saving failed, first restores the state from `point`, so the
+    /// timer never shows a change that would be gone after a restart.
+    fn or_roll_back<T>(
+        &self,
+        point: RollbackPoint,
+        action: &str,
+        saved: Result<T, DbError>,
+    ) -> Result<T, DbError> {
+        saved.inspect_err(|err| {
+            tauri_plugin_log::log::error!("Failed persisting timer {action}: {err}");
+            if let Ok(mut rt) = self.inner.lock() {
+                rt.state = point.state;
+                rt.recovered = point.recovered;
+                rt.last_checkpoint_ms = point.last_checkpoint_ms;
+                self.notify.notify_all();
+            }
+        })
+    }
+
+    /// Unlinks the timer from a roadmap or topic that no longer exists, keeping the session.
+    /// Returns the new state if anything changed. Do not call while holding the database lock.
+    pub fn unlink_missing(
+        &self,
+        db: &Arc<Mutex<Database>>,
+    ) -> Result<Option<TimerSyncPayload>, DbError> {
+        let _persist = self
+            .persist_lock
+            .lock()
+            .map_err(|_| DbError::Validation("timer persist mutex poisoned".into()))?;
+        let state = self.rollback_point()?.state;
+        let (roadmap_gone, topic_gone) = {
+            let guard = db
+                .lock()
+                .map_err(|_| DbError::Validation("database mutex poisoned".into()))?;
+            // A replaced database has no checkpoint. A paused session gets no periodic save, so
+            // write it back now. This also saves the unlinked IDs.
+            if state.phase != TimerPhase::Idle && !state.is_running {
+                save_checkpoint(guard.conn(), &state)?;
+            }
+            (
+                is_missing(guard.conn(), "roadmap", state.roadmap_id.as_deref())?,
+                is_missing(guard.conn(), "topic", state.topic_id.as_deref())?,
+            )
+        };
+        if !roadmap_gone && !topic_gone {
+            return Ok(None);
+        }
+        let mut rt = self
+            .inner
+            .lock()
+            .map_err(|_| DbError::Validation("timer mutex poisoned".into()))?;
+        if roadmap_gone {
+            rt.state.roadmap_id = None;
+        }
+        if topic_gone {
+            rt.state.topic_id = None;
+        }
+        Ok(Some(payload_from_runtime(&rt, self.now_ms())))
     }
 
     /// Spawns the background monotonic worker that handles phase boundaries and
@@ -264,15 +345,8 @@ impl TimerService {
             .lock()
             .map_err(|_| DbError::Validation("timer persist mutex poisoned".into()))?;
         let now_ms = self.now_ms();
-        let (
-            prev_state,
-            prev_checkpoint_ms,
-            events,
-            state_snapshot,
-            payload,
-            should_checkpoint,
-            should_emit,
-        ) = {
+        let point = self.rollback_point()?;
+        let (events, state_snapshot, payload, should_checkpoint, should_emit) = {
             let mut rt = self
                 .inner
                 .lock()
@@ -280,8 +354,6 @@ impl TimerService {
             if rt.shutdown {
                 return Ok(());
             }
-            let prev_state = rt.state.clone();
-            let prev_checkpoint_ms = rt.last_checkpoint_ms;
             let events = rt.state.advance_to(now_ms);
             let due_checkpoint = rt.state.is_running
                 && now_ms.saturating_sub(rt.last_checkpoint_ms) >= CHECKPOINT_INTERVAL_MS;
@@ -292,8 +364,6 @@ impl TimerService {
             }
             let payload = payload_from_runtime(&rt, now_ms);
             (
-                prev_state,
-                prev_checkpoint_ms,
                 events,
                 rt.state.clone(),
                 payload,
@@ -306,19 +376,11 @@ impl TimerService {
             return Ok(());
         }
 
-        let (logged, _) = match apply_events_and_checkpoint(db, &state_snapshot, &events) {
-            Ok(res) => res,
-            Err(err) => {
-                tauri_plugin_log::log::error!(
-                    "Failed persisting background timer transition: {err}"
-                );
-                if let Ok(mut rt) = self.inner.lock() {
-                    rt.state = prev_state;
-                    rt.last_checkpoint_ms = prev_checkpoint_ms;
-                }
-                return Err(err);
-            }
-        };
+        let (logged, _) = self.or_roll_back(
+            point,
+            "background transition",
+            apply_events_and_checkpoint(db, &state_snapshot, &events),
+        )?;
 
         if state_snapshot.phase == TimerPhase::Idle || !state_snapshot.is_running {
             let _ = crate::desktop::set_display_awake(false);
@@ -399,40 +461,25 @@ impl TimerService {
             .lock()
             .map_err(|_| DbError::Validation("timer persist mutex poisoned".into()))?;
         let now_ms = self.now_ms();
-        let (prev_state, prev_checkpoint_ms, events, state_snapshot, payload) = {
+        let point = self.rollback_point()?;
+        let (events, state_snapshot, payload) = {
             let mut rt = self
                 .inner
                 .lock()
                 .map_err(|_| DbError::Validation("timer mutex poisoned".into()))?;
-            let prev_state = rt.state.clone();
-            let prev_checkpoint_ms = rt.last_checkpoint_ms;
             let events = rt.state.advance_to(now_ms);
             if !events.is_empty() {
                 rt.last_checkpoint_ms = now_ms;
             }
             let payload = payload_from_runtime(&rt, now_ms);
-            (
-                prev_state,
-                prev_checkpoint_ms,
-                events,
-                rt.state.clone(),
-                payload,
-            )
+            (events, rt.state.clone(), payload)
         };
         let (logged_session, discarded_short_secs) = if !events.is_empty() {
-            match apply_events_and_checkpoint(db, &state_snapshot, &events) {
-                Ok(res) => res,
-                Err(err) => {
-                    tauri_plugin_log::log::error!(
-                        "Failed persisting get_state timer transition: {err}"
-                    );
-                    if let Ok(mut rt) = self.inner.lock() {
-                        rt.state = prev_state;
-                        rt.last_checkpoint_ms = prev_checkpoint_ms;
-                    }
-                    return Err(err);
-                }
-            }
+            self.or_roll_back(
+                point,
+                "state read",
+                apply_events_and_checkpoint(db, &state_snapshot, &events),
+            )?
         } else {
             (None, None)
         };
@@ -482,6 +529,7 @@ impl TimerService {
         };
 
         let now_ms = self.now_ms();
+        let point = self.rollback_point()?;
         let (state_snapshot, payload) = {
             let mut rt = self
                 .inner
@@ -502,12 +550,7 @@ impl TimerService {
             (rt.state.clone(), payload)
         };
 
-        {
-            let guard = db
-                .lock()
-                .map_err(|_| DbError::Validation("database mutex poisoned".into()))?;
-            save_checkpoint(guard.conn(), &state_snapshot)?;
-        }
+        self.or_roll_back(point, "start", save_state(db, &state_snapshot))?;
 
         Ok(TimerActionResult {
             timer: payload,
@@ -523,42 +566,25 @@ impl TimerService {
             .lock()
             .map_err(|_| DbError::Validation("timer persist mutex poisoned".into()))?;
         let now_ms = self.now_ms();
-        let (prev_state, prev_checkpoint_ms, prev_recovered, events, state_snapshot, payload) = {
+        let point = self.rollback_point()?;
+        let (events, state_snapshot, payload) = {
             let mut rt = self
                 .inner
                 .lock()
                 .map_err(|_| DbError::Validation("timer mutex poisoned".into()))?;
-            let prev_state = rt.state.clone();
-            let prev_checkpoint_ms = rt.last_checkpoint_ms;
-            let prev_recovered = rt.recovered;
             let events = rt.state.pause(now_ms);
             rt.recovered = false;
             rt.last_checkpoint_ms = now_ms;
             let payload = payload_from_runtime(&rt, now_ms);
             self.notify.notify_all();
-            (
-                prev_state,
-                prev_checkpoint_ms,
-                prev_recovered,
-                events,
-                rt.state.clone(),
-                payload,
-            )
+            (events, rt.state.clone(), payload)
         };
 
-        let (logged_session, discarded_short_secs) =
-            match apply_events_and_checkpoint(db, &state_snapshot, &events) {
-                Ok(res) => res,
-                Err(err) => {
-                    tauri_plugin_log::log::error!("Failed persisting timer pause: {err}");
-                    if let Ok(mut rt) = self.inner.lock() {
-                        rt.state = prev_state;
-                        rt.last_checkpoint_ms = prev_checkpoint_ms;
-                        rt.recovered = prev_recovered;
-                    }
-                    return Err(err);
-                }
-            };
+        let (logged_session, discarded_short_secs) = self.or_roll_back(
+            point,
+            "pause",
+            apply_events_and_checkpoint(db, &state_snapshot, &events),
+        )?;
         let _ = crate::desktop::set_display_awake(false);
 
         Ok(TimerActionResult {
@@ -575,42 +601,25 @@ impl TimerService {
             .lock()
             .map_err(|_| DbError::Validation("timer persist mutex poisoned".into()))?;
         let now_ms = self.now_ms();
-        let (prev_state, prev_checkpoint_ms, prev_recovered, events, state_snapshot, payload) = {
+        let point = self.rollback_point()?;
+        let (events, state_snapshot, payload) = {
             let mut rt = self
                 .inner
                 .lock()
                 .map_err(|_| DbError::Validation("timer mutex poisoned".into()))?;
-            let prev_state = rt.state.clone();
-            let prev_checkpoint_ms = rt.last_checkpoint_ms;
-            let prev_recovered = rt.recovered;
             let events = rt.state.stop(now_ms);
             rt.recovered = false;
             rt.last_checkpoint_ms = now_ms;
             let payload = payload_from_runtime(&rt, now_ms);
             self.notify.notify_all();
-            (
-                prev_state,
-                prev_checkpoint_ms,
-                prev_recovered,
-                events,
-                rt.state.clone(),
-                payload,
-            )
+            (events, rt.state.clone(), payload)
         };
 
-        let (logged_session, discarded_short_secs) =
-            match apply_events_and_checkpoint(db, &state_snapshot, &events) {
-                Ok(res) => res,
-                Err(err) => {
-                    tauri_plugin_log::log::error!("Failed persisting timer stop: {err}");
-                    if let Ok(mut rt) = self.inner.lock() {
-                        rt.state = prev_state;
-                        rt.last_checkpoint_ms = prev_checkpoint_ms;
-                        rt.recovered = prev_recovered;
-                    }
-                    return Err(err);
-                }
-            };
+        let (logged_session, discarded_short_secs) = self.or_roll_back(
+            point,
+            "stop",
+            apply_events_and_checkpoint(db, &state_snapshot, &events),
+        )?;
         let _ = crate::desktop::set_display_awake(false);
 
         Ok(TimerActionResult {
@@ -629,14 +638,12 @@ impl TimerService {
             .lock()
             .map_err(|_| DbError::Validation("timer persist mutex poisoned".into()))?;
         let now_ms = self.now_ms();
-        let (prev_state, prev_checkpoint_ms, prev_recovered, events, state_snapshot, payload) = {
+        let point = self.rollback_point()?;
+        let (events, state_snapshot, payload) = {
             let mut rt = self
                 .inner
                 .lock()
                 .map_err(|_| DbError::Validation("timer mutex poisoned".into()))?;
-            let prev_state = rt.state.clone();
-            let prev_checkpoint_ms = rt.last_checkpoint_ms;
-            let prev_recovered = rt.recovered;
             let mut events = rt.state.advance_to(now_ms);
             let focus_secs = if rt.state.phase == TimerPhase::Focus {
                 rt.state
@@ -659,29 +666,14 @@ impl TimerService {
             rt.last_checkpoint_ms = now_ms;
             let payload = payload_from_runtime(&rt, now_ms);
             self.notify.notify_all();
-            (
-                prev_state,
-                prev_checkpoint_ms,
-                prev_recovered,
-                events,
-                rt.state.clone(),
-                payload,
-            )
+            (events, rt.state.clone(), payload)
         };
 
-        let (logged_session, discarded_short_secs) =
-            match apply_events_and_checkpoint(db, &state_snapshot, &events) {
-                Ok(res) => res,
-                Err(err) => {
-                    tauri_plugin_log::log::error!("Failed persisting timer reset: {err}");
-                    if let Ok(mut rt) = self.inner.lock() {
-                        rt.state = prev_state;
-                        rt.last_checkpoint_ms = prev_checkpoint_ms;
-                        rt.recovered = prev_recovered;
-                    }
-                    return Err(err);
-                }
-            };
+        let (logged_session, discarded_short_secs) = self.or_roll_back(
+            point,
+            "reset",
+            apply_events_and_checkpoint(db, &state_snapshot, &events),
+        )?;
         let _ = crate::desktop::set_display_awake(false);
 
         Ok(TimerActionResult {
@@ -698,37 +690,25 @@ impl TimerService {
             .lock()
             .map_err(|_| DbError::Validation("timer persist mutex poisoned".into()))?;
         let now_ms = self.now_ms();
-        let (prev_state, prev_checkpoint_ms, prev_recovered, state_snapshot, payload) = {
+        let point = self.rollback_point()?;
+        let (state_snapshot, payload) = {
             let mut rt = self
                 .inner
                 .lock()
                 .map_err(|_| DbError::Validation("timer mutex poisoned".into()))?;
-            let prev_state = rt.state.clone();
-            let prev_checkpoint_ms = rt.last_checkpoint_ms;
-            let prev_recovered = rt.recovered;
             rt.state.reset();
             rt.recovered = false;
             rt.last_checkpoint_ms = now_ms;
             let payload = payload_from_runtime(&rt, now_ms);
             self.notify.notify_all();
-            (
-                prev_state,
-                prev_checkpoint_ms,
-                prev_recovered,
-                rt.state.clone(),
-                payload,
-            )
+            (rt.state.clone(), payload)
         };
 
-        if let Err(err) = apply_events_and_checkpoint(db, &state_snapshot, &[]) {
-            tauri_plugin_log::log::error!("Failed persisting timer discard: {err}");
-            if let Ok(mut rt) = self.inner.lock() {
-                rt.state = prev_state;
-                rt.last_checkpoint_ms = prev_checkpoint_ms;
-                rt.recovered = prev_recovered;
-            }
-            return Err(err);
-        }
+        self.or_roll_back(
+            point,
+            "discard",
+            apply_events_and_checkpoint(db, &state_snapshot, &[]),
+        )?;
         let _ = crate::desktop::set_display_awake(false);
 
         Ok(TimerActionResult {
@@ -754,6 +734,7 @@ impl TimerService {
             .lock()
             .map_err(|_| DbError::Validation("timer persist mutex poisoned".into()))?;
         let now_ms = self.now_ms();
+        let point = self.rollback_point()?;
         let (events, state_snapshot, payload) = {
             let mut rt = self
                 .inner
@@ -766,8 +747,11 @@ impl TimerService {
             (events, rt.state.clone(), payload)
         };
 
-        let (logged_session, discarded_short_secs) =
-            apply_events_and_checkpoint(db, &state_snapshot, &events)?;
+        let (logged_session, discarded_short_secs) = self.or_roll_back(
+            point,
+            "add_time",
+            apply_events_and_checkpoint(db, &state_snapshot, &events),
+        )?;
 
         Ok(TimerActionResult {
             timer: payload,
@@ -794,6 +778,7 @@ impl TimerService {
         };
 
         let now_ms = self.now_ms();
+        let point = self.rollback_point()?;
         let payload = {
             let mut rt = self
                 .inner
@@ -815,12 +800,11 @@ impl TimerService {
             payload
         };
 
-        {
-            let guard = db
-                .lock()
-                .map_err(|_| DbError::Validation("database mutex poisoned".into()))?;
-            clear_checkpoint(guard.conn())?;
-        }
+        let cleared = db
+            .lock()
+            .map_err(|_| DbError::Validation("database mutex poisoned".into()))
+            .and_then(|guard| clear_checkpoint(guard.conn()));
+        self.or_roll_back(point, "mode change", cleared)?;
 
         Ok(TimerActionResult {
             timer: payload,
@@ -872,6 +856,7 @@ impl TimerService {
         };
 
         let now_ms = self.now_ms();
+        let point = self.rollback_point()?;
         let (state_snapshot, payload) = {
             let mut rt = self
                 .inner
@@ -896,10 +881,7 @@ impl TimerService {
         };
 
         if state_snapshot.phase != TimerPhase::Idle {
-            let guard = db
-                .lock()
-                .map_err(|_| DbError::Validation("database mutex poisoned".into()))?;
-            save_checkpoint(guard.conn(), &state_snapshot)?;
+            self.or_roll_back(point, "configure_session", save_state(db, &state_snapshot))?;
         }
 
         Ok(TimerActionResult {
@@ -919,6 +901,7 @@ impl TimerService {
             .lock()
             .map_err(|_| DbError::Validation("timer persist mutex poisoned".into()))?;
         let now_ms = self.now_ms();
+        let point = self.rollback_point()?;
         let (state_snapshot, payload) = {
             let mut rt = self
                 .inner
@@ -931,10 +914,11 @@ impl TimerService {
         };
 
         if state_snapshot.phase != TimerPhase::Idle {
-            let guard = db
-                .lock()
-                .map_err(|_| DbError::Validation("database mutex poisoned".into()))?;
-            save_checkpoint(guard.conn(), &state_snapshot)?;
+            self.or_roll_back(
+                point,
+                "record_interruption",
+                save_state(db, &state_snapshot),
+            )?;
         }
 
         Ok(TimerActionResult {
@@ -951,6 +935,7 @@ impl TimerService {
             .lock()
             .map_err(|_| DbError::Validation("timer persist mutex poisoned".into()))?;
         let now_ms = self.now_ms();
+        let point = self.rollback_point()?;
         let (events, state_snapshot, payload) = {
             let mut rt = self
                 .inner
@@ -964,8 +949,11 @@ impl TimerService {
             (events, rt.state.clone(), payload)
         };
 
-        let (logged_session, discarded_short_secs) =
-            apply_events_and_checkpoint(db, &state_snapshot, &events)?;
+        let (logged_session, discarded_short_secs) = self.or_roll_back(
+            point,
+            "skip_break",
+            apply_events_and_checkpoint(db, &state_snapshot, &events),
+        )?;
 
         Ok(TimerActionResult {
             timer: payload,
@@ -1063,6 +1051,25 @@ impl TimerService {
             .map_err(|_| DbError::Validation("database mutex poisoned".into()))?;
         save_checkpoint(guard.conn(), &state_snapshot)
     }
+}
+
+fn is_missing(conn: &Connection, table: &str, id: Option<&str>) -> Result<bool, DbError> {
+    let Some(id) = id else {
+        return Ok(false);
+    };
+    let exists: bool = conn.query_row(
+        &format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE id = ?1)"),
+        [id],
+        |r| r.get(0),
+    )?;
+    Ok(!exists)
+}
+
+fn save_state(db: &Arc<Mutex<Database>>, state: &TimerState) -> Result<(), DbError> {
+    let guard = db
+        .lock()
+        .map_err(|_| DbError::Validation("database mutex poisoned".into()))?;
+    save_checkpoint(guard.conn(), state)
 }
 
 fn payload_from_runtime(rt: &TimerRuntime, now_ms: u64) -> TimerSyncPayload {
@@ -1164,7 +1171,7 @@ fn apply_events_and_checkpoint(
 
 /// Triggers a daily automatic snapshot backup (local folder and/or Google Drive)
 /// if enabled and not yet completed for `session.local_date`.
-/// Marks `last_daily_auto_sync_date` only after at least one destination succeeds.
+/// Each destination is tracked separately, so one that failed is retried after the next session.
 pub fn trigger_daily_auto_backup_if_due<R: Runtime>(
     app: &AppHandle<R>,
     db: &Arc<Mutex<Database>>,
@@ -1174,12 +1181,10 @@ pub fn trigger_daily_auto_backup_if_due<R: Runtime>(
         return;
     };
     let cfg = crate::backup_sync::load_sync_config(&app_data_dir);
-    let run_local = cfg.local_sync_enabled && cfg.local_sync_dir.is_some();
-    let run_gdrive =
-        cfg.gdrive_connected && crate::backup_sync::gdrive_client_credentials().is_some();
-    if (!run_local && !run_gdrive)
-        || cfg.last_daily_auto_sync_date.as_deref() == Some(session.local_date.as_str())
-    {
+    let run_local = cfg.daily_local_due(&session.local_date);
+    let run_gdrive = cfg.daily_gdrive_due(&session.local_date)
+        && crate::backup_sync::gdrive_client_credentials().is_some();
+    if !run_local && !run_gdrive {
         return;
     }
 
@@ -1188,15 +1193,9 @@ pub fn trigger_daily_auto_backup_if_due<R: Runtime>(
         Err(_) => (None, None),
     };
     let snap = db.lock().ok().and_then(|guard| {
-        crate::backup_sync::build_compressed_snapshot_with_themes(
-            guard.conn(),
-            chrono::Utc::now(),
-            themes,
-            active,
-        )
-        .ok()
+        crate::backup_sync::build_snapshot(guard.conn(), chrono::Utc::now(), themes, active).ok()
     });
-    let Some((filename, gz_bytes)) = snap else {
+    let Some(snapshot) = snap else {
         return;
     };
 
@@ -1204,18 +1203,17 @@ pub fn trigger_daily_auto_backup_if_due<R: Runtime>(
     let app_handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let latest_cfg = crate::backup_sync::load_sync_config(&app_data_dir);
-        let mut local_ok = false;
-        let mut gdrive_ok = false;
-
         if run_local {
             if let Some(ref dir) = latest_cfg.local_sync_dir {
-                match crate::backup_sync::write_local_snapshot_and_rotate(
+                match crate::backup_sync::save_local_snapshot(
+                    &app_data_dir,
                     std::path::Path::new(dir),
-                    &filename,
-                    &gz_bytes,
+                    &snapshot,
                 ) {
-                    Ok(_) => {
-                        local_ok = true;
+                    Ok(()) => {
+                        let _ = crate::backup_sync::update_sync_config(&app_data_dir, |c| {
+                            c.last_daily_local_date = Some(local_date.clone());
+                        });
                     }
                     Err(err) => {
                         tauri_plugin_log::log::warn!("Daily local auto-backup failed: {err}");
@@ -1224,26 +1222,16 @@ pub fn trigger_daily_auto_backup_if_due<R: Runtime>(
             }
         }
         if run_gdrive {
-            match crate::backup_sync::upload_snapshot_to_gdrive(&app_data_dir, &filename, &gz_bytes)
-                .await
-            {
-                Ok(_) => {
-                    gdrive_ok = true;
+            match crate::backup_sync::save_gdrive_snapshot(&app_data_dir, &snapshot).await {
+                Ok(()) => {
+                    let _ = crate::backup_sync::update_sync_config(&app_data_dir, |c| {
+                        c.last_daily_gdrive_date = Some(local_date.clone());
+                    });
                 }
                 Err(err) => {
                     tauri_plugin_log::log::warn!("Daily Google Drive auto-backup failed: {err}");
                 }
             }
-        }
-
-        if local_ok || gdrive_ok {
-            let now_rfc = chrono::Utc::now().to_rfc3339();
-            let _ = crate::backup_sync::update_sync_config(&app_data_dir, |c| {
-                c.last_daily_auto_sync_date = Some(local_date.clone());
-                if local_ok {
-                    c.last_local_synced_at = Some(now_rfc.clone());
-                }
-            });
         }
         let _ = app_handle.emit("backup-sync:changed", ());
     });

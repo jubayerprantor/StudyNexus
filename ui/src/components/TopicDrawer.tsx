@@ -313,6 +313,7 @@ export function TopicDrawer({
                   Topic Markdown notes
                 </label>
                 <textarea
+                  autoComplete="off"
                   id={notesInputId}
                   className="sn-textarea font-mono text-[0.8125rem] min-h-[14rem]"
                   placeholder="Write Markdown notes... Supports headings, lists, `code`, [links](https://...), $inline$, and $$block$$ math."
@@ -398,6 +399,7 @@ export function TopicDrawer({
                     Resource title
                   </label>
                   <input
+                    autoComplete="off"
                     ref={resTitleInputRef}
                     id={resTitleId}
                     type="text"
@@ -413,6 +415,7 @@ export function TopicDrawer({
                     Resource URL
                   </label>
                   <input
+                    autoComplete="off"
                     id={resUrlId}
                     type="url"
                     className="sn-input"

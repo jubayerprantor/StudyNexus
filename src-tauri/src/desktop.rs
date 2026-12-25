@@ -322,7 +322,8 @@ pub fn open_float_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     .maximizable(false)
     .minimizable(false)
     .skip_taskbar(true)
-    .always_on_top(true);
+    .always_on_top(true)
+    .general_autofill_enabled(false);
 
     if let Some((x, y)) = saved_pos.or(default_pos) {
         builder = builder.position(x, y);
@@ -1196,6 +1197,31 @@ pub fn apply_main_zoom<R: Runtime>(app: &AppHandle<R>, factor: f64) -> Result<f6
     Ok(clamped)
 }
 
+/// Decides whether the main window stays in the tray at launch. The first launch of a new
+/// version always shows it, so the app does not seem to vanish after an in-app update.
+pub fn should_start_hidden(
+    args: &[String],
+    start_minimized_to_tray: bool,
+    is_new_version: bool,
+) -> bool {
+    let has_tray_flag = args.iter().any(|a| a == "--minimized" || a == "--tray");
+    has_tray_flag || (start_minimized_to_tray && !is_new_version)
+}
+
+/// Remembers the version that is running. Returns true if the last launch used another one.
+pub fn record_run_version(app_data_dir: &std::path::Path, version: &str) -> bool {
+    let path = app_data_dir.join("last-run-version");
+    if std::fs::read_to_string(&path).is_ok_and(|last| last.trim() == version) {
+        return false;
+    }
+    if let Err(err) = std::fs::write(&path, version) {
+        // Without the record every launch would look new, and the setting would never work.
+        tauri_plugin_log::log::warn!("Could not save the last run version: {err}");
+        return false;
+    }
+    true
+}
+
 pub fn load_stored_prefs(app_data_dir: &std::path::Path) -> StoredDesktopPrefs {
     let _guard = DESKTOP_PREFS_LOCK.lock();
     let path = app_data_dir.join("desktop_prefs.json");
@@ -1689,7 +1715,8 @@ pub fn evaluate_due_reminders(
     if prefs.task_reminders_enabled {
         for entry in &overview.next_up {
             if let crate::db::models::NextUpEntry::OneOff(task) = entry {
-                if task.done {
+                // Overdue tasks are listed too, but their reminder time was on an earlier day.
+                if task.done || task.date != overview.today_date {
                     continue;
                 }
                 if let Some(ref hhmm) = task.time {

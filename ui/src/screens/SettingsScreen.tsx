@@ -24,7 +24,7 @@ import type {
   StreakPolicyState,
   TimerMode,
 } from "../types";
-import { formatError } from "../utils/format";
+import { formatError, formatImportSummary } from "../utils/format";
 import {
   APP_DISPLAY_VERSION,
   checkForAppUpdate,
@@ -85,6 +85,11 @@ function getAvailableTimezones(currentTz: string): string[] {
     return [currentTz, ...base];
   }
   return base;
+}
+
+/** Saving trims text. Keeps the draft if only its outer spaces differ, so typing is not disturbed. */
+function keepSpaces(draft: string, saved: string | null): string {
+  return draft.trim() === (saved ?? "") ? draft : (saved ?? "");
 }
 
 export function SettingsScreen({
@@ -178,8 +183,8 @@ export function SettingsScreen({
   const [restWeekdays, setRestWeekdays] = useState<number[]>([]);
 
   function syncDraftFromSettings(src: SettingsRecord) {
-    setName(src.name ?? "");
-    setNickname(src.nickname ?? "");
+    setName((draft) => keepSpaces(draft, src.name));
+    setNickname((draft) => keepSpaces(draft, src.nickname));
     setTimezone(src.timezone);
     setTimeFormat(src.timeFormat);
     setDefaultTimerStyle(src.defaultTimerStyle);
@@ -190,8 +195,8 @@ export function SettingsScreen({
     setAutoConsumeFreeze(src.autoConsumeFreeze);
     setAutoStartPomodoro(src.autoStartPomodoro);
     setShowQuote(src.showQuote);
-    setCustomQuoteText(src.customQuoteText ?? "");
-    setCustomQuoteAuthor(src.customQuoteAuthor ?? "");
+    setCustomQuoteText((draft) => keepSpaces(draft, src.customQuoteText));
+    setCustomQuoteAuthor((draft) => keepSpaces(draft, src.customQuoteAuthor));
     setDashboardMetric(src.dashboardMetric);
     setDailyGoalMinutes(String(src.dailyGoalMinutes));
     setYearlyGoalHours(String(src.yearlyGoalHours));
@@ -344,12 +349,13 @@ export function SettingsScreen({
     parsedNumeric.inc === null ||
     parsedNumeric.daily === null ||
     parsedNumeric.yearly === null;
+  const hasInvalidValue = hasInvalidNumeric || parsedNumeric.minDaily === null;
 
   const isSettingsDirty = useMemo(() => {
     if (!settings || hasInvalidNumeric) return false;
     return (
-      name !== (settings.name ?? "") ||
-      nickname !== (settings.nickname ?? "") ||
+      name.trim() !== (settings.name ?? "") ||
+      nickname.trim() !== (settings.nickname ?? "") ||
       timezone !== settings.timezone ||
       timeFormat !== settings.timeFormat ||
       defaultTimerStyle !== settings.defaultTimerStyle ||
@@ -360,8 +366,8 @@ export function SettingsScreen({
       autoConsumeFreeze !== settings.autoConsumeFreeze ||
       autoStartPomodoro !== settings.autoStartPomodoro ||
       showQuote !== settings.showQuote ||
-      customQuoteText !== (settings.customQuoteText ?? "") ||
-      customQuoteAuthor !== (settings.customQuoteAuthor ?? "") ||
+      customQuoteText.trim() !== (settings.customQuoteText ?? "") ||
+      customQuoteAuthor.trim() !== (settings.customQuoteAuthor ?? "") ||
       dashboardMetric !== settings.dashboardMetric ||
       parsedNumeric.daily !== settings.dailyGoalMinutes ||
       parsedNumeric.yearly !== settings.yearlyGoalHours ||
@@ -407,8 +413,9 @@ export function SettingsScreen({
   }, [parsedNumeric.minDaily, policyState, restWeekdays, streakMode]);
 
   useEffect(() => {
-    onDirtyChange?.(isPolicyDirty || isSettingsDirty);
-  }, [isPolicyDirty, isSettingsDirty, onDirtyChange]);
+    // An invalid value cannot be saved, so leaving would drop it.
+    onDirtyChange?.(isPolicyDirty || isSettingsDirty || hasInvalidValue);
+  }, [hasInvalidValue, isPolicyDirty, isSettingsDirty, onDirtyChange]);
 
   const timezones = useMemo(() => getAvailableTimezones(timezone), [timezone]);
 
@@ -434,8 +441,9 @@ export function SettingsScreen({
   const defaultDarkId = useId();
   const defaultLightId = useId();
 
-  const commitSettings = useCallback(async () => {
-    if (!settings || hasInvalidNumeric) return;
+  /** Resolves to false if saving failed. */
+  const commitSettings = useCallback(async (): Promise<boolean> => {
+    if (!settings || hasInvalidNumeric) return false;
     try {
       setAutoSaveState("Saving…");
       await api.updateSettings({
@@ -460,9 +468,11 @@ export function SettingsScreen({
       });
       await onSaved();
       setAutoSaveState("Saved");
+      return true;
     } catch (err) {
       setAutoSaveState("Save failed");
       onError(formatError(err));
+      return false;
     }
   }, [
     autoConsumeFreeze,
@@ -514,32 +524,41 @@ export function SettingsScreen({
     };
   }, []);
 
+  /** Resolves to false if anything could not be saved. */
   async function saveDirtyChanges(): Promise<boolean> {
-    if (isSettingsDirtyRef.current) {
-      await commitSettingsRef.current();
+    if (hasInvalidValue) {
+      onError("Some values are out of range. Correct them before saving.");
+      return false;
     }
-    if (isPolicyDirty) {
-      try {
-        setSaving(true);
-        const nextPolicy = await api.updateStreakPolicy({
-          streakMode,
-          minDailyMinutes: Math.max(10, parsedNumeric.minDaily ?? 15),
-          restWeekdays,
-        });
-        setPolicyState(nextPolicy);
-        setStreakMode(nextPolicy.streakMode);
-        setMinDailyMinutes(String(nextPolicy.minDailyMinutes));
-        setRestWeekdays(nextPolicy.restWeekdays);
-        await onSaved();
-        onNotify("Streak policy updated.");
-      } catch (err) {
-        onError(formatError(err));
-        return false;
-      } finally {
-        setSaving(false);
-      }
+    if (isSettingsDirtyRef.current && !(await commitSettingsRef.current())) return false;
+    return !isPolicyDirty || savePolicy();
+  }
+
+  async function savePolicy(): Promise<boolean> {
+    if (parsedNumeric.minDaily === null) {
+      onError("Minimum daily minutes must be between 10 and 240.");
+      return false;
     }
-    return true;
+    try {
+      setSaving(true);
+      const nextPolicy = await api.updateStreakPolicy({
+        streakMode,
+        minDailyMinutes: parsedNumeric.minDaily,
+        restWeekdays,
+      });
+      setPolicyState(nextPolicy);
+      setStreakMode(nextPolicy.streakMode);
+      setMinDailyMinutes(String(nextPolicy.minDailyMinutes));
+      setRestWeekdays(nextPolicy.restWeekdays);
+      await onSaved();
+      onNotify("Streak policy updated.");
+      return true;
+    } catch (err) {
+      onError(formatError(err));
+      return false;
+    } finally {
+      setSaving(false);
+    }
   }
 
   useEffect(() => {
@@ -550,26 +569,9 @@ export function SettingsScreen({
     };
   });
 
-  async function handleApplyPolicy(e: FormEvent) {
+  function handleApplyPolicy(e: FormEvent) {
     e.preventDefault();
-    try {
-      setSaving(true);
-      const nextPolicy = await api.updateStreakPolicy({
-        streakMode,
-        minDailyMinutes: Math.max(10, parsedNumeric.minDaily ?? 15),
-        restWeekdays,
-      });
-      setPolicyState(nextPolicy);
-      setStreakMode(nextPolicy.streakMode);
-      setMinDailyMinutes(String(nextPolicy.minDailyMinutes));
-      setRestWeekdays(nextPolicy.restWeekdays);
-      await onSaved();
-      onNotify("Streak policy updated.");
-    } catch (err) {
-      onError(formatError(err));
-    } finally {
-      setSaving(false);
-    }
+    void savePolicy();
   }
 
   return (
@@ -581,7 +583,7 @@ export function SettingsScreen({
             Preferences &amp; defaults
           </h1>
           <p className="mt-0.5 text-[0.8125rem] text-[var(--muted)]">
-            Stored locally in SQLite. Settings auto-save; Streak Policy changes use Apply.
+            Stored on this device (SQLite). Settings auto-save; Streak Policy changes use Apply.
           </p>
         </div>
         <span
@@ -633,6 +635,7 @@ export function SettingsScreen({
                         Full name
                       </label>
                       <input
+                        autoComplete="off"
                         id={nameId}
                         type="text"
                         className="sn-input"
@@ -647,6 +650,7 @@ export function SettingsScreen({
                         Greeting nickname
                       </label>
                       <input
+                        autoComplete="off"
                         id={nickId}
                         type="text"
                         className="sn-input"
@@ -681,6 +685,7 @@ export function SettingsScreen({
                         Custom quote text (optional)
                       </label>
                       <input
+                        autoComplete="off"
                         id={quoteTextId}
                         type="text"
                         className="sn-input"
@@ -698,6 +703,7 @@ export function SettingsScreen({
                         Author
                       </label>
                       <input
+                        autoComplete="off"
                         id={quoteAuthorId}
                         type="text"
                         className="sn-input"
@@ -719,7 +725,7 @@ export function SettingsScreen({
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-1">
                       <label htmlFor={tzId} className="block text-[0.75rem] text-[var(--muted)]">
-                        IANA Timezone
+                        Timezone
                       </label>
                       <button
                         type="button"
@@ -733,10 +739,11 @@ export function SettingsScreen({
                       </button>
                     </div>
                     <input
+                      autoComplete="off"
                       type="text"
                       className="sn-input mb-1.5 text-xs"
                       placeholder="Filter timezones (e.g. Chicago, Tokyo, Europe)…"
-                      aria-label="Filter IANA timezones"
+                      aria-label="Filter timezones"
                       value={tzSearch}
                       onChange={(e) => setTzSearch(e.target.value)}
                     />
@@ -781,6 +788,7 @@ export function SettingsScreen({
                       Daily goal (minutes)
                     </label>
                     <input
+                      autoComplete="off"
                       id={dailyId}
                       type="text"
                       inputMode="numeric"
@@ -801,6 +809,7 @@ export function SettingsScreen({
                       Yearly goal (hours)
                     </label>
                     <input
+                      autoComplete="off"
                       id={yearlyId}
                       type="text"
                       inputMode="numeric"
@@ -1240,7 +1249,7 @@ export function SettingsScreen({
                             <span className="inline-flex items-center gap-1.5">
                               <button
                                 type="button"
-                                className="sn-btn-quiet text-[var(--danger)]"
+                                className="sn-btn-quiet sn-btn-quiet-danger"
                                 disabled={busyDesktop}
                                 onClick={() => {
                                   setConfirmDeleteTheme(null);
@@ -1273,7 +1282,7 @@ export function SettingsScreen({
                           ) : (
                             <button
                               type="button"
-                              className="sn-btn-quiet text-[var(--danger)]"
+                              className="sn-btn-quiet sn-btn-quiet-danger"
                               disabled={busyDesktop}
                               onClick={() => setConfirmDeleteTheme(t.fileName)}
                             >
@@ -1322,6 +1331,7 @@ export function SettingsScreen({
                       Quick increment (+minutes)
                     </label>
                     <input
+                      autoComplete="off"
                       id={incId}
                       type="text"
                       inputMode="numeric"
@@ -1342,6 +1352,7 @@ export function SettingsScreen({
                       Focus duration (minutes)
                     </label>
                     <input
+                      autoComplete="off"
                       id={focusId}
                       type="text"
                       inputMode="numeric"
@@ -1362,6 +1373,7 @@ export function SettingsScreen({
                       Pomodoro break (minutes)
                     </label>
                     <input
+                      autoComplete="off"
                       id={breakId}
                       type="text"
                       inputMode="numeric"
@@ -1727,7 +1739,7 @@ export function SettingsScreen({
         )}
 
         {settingsTab === "streaks" && (
-          <form onSubmit={(e) => void handleApplyPolicy(e)} className="sn-settings-form">
+          <form onSubmit={(e) => handleApplyPolicy(e)} className="sn-settings-form">
             <div className="sn-settings-grid">
               <div className="min-w-0">
                 <h2 className="sn-settings-heading">Titlebar visibility</h2>
@@ -1888,6 +1900,7 @@ export function SettingsScreen({
                     Minimum daily minutes (floor 10m)
                   </label>
                   <input
+                    autoComplete="off"
                     id={freezeCapId}
                     type="text"
                     inputMode="numeric"
@@ -2123,6 +2136,8 @@ export function SettingsScreen({
                     Imported ({lastImport.format}, {lastImport.mode}): {lastImport.roadmapsImported}{" "}
                     roadmaps, {lastImport.milestonesImported} milestones, {lastImport.topicsImported}{" "}
                     topics, {lastImport.sessionsImported} sessions.
+                    {lastImport.rowsUpdated > 0 &&
+                      ` ${lastImport.rowsUpdated} existing items updated with newer edits.`}
                   </div>
                 )}
               </section>
@@ -2136,6 +2151,7 @@ export function SettingsScreen({
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <input
+                    autoComplete="off"
                     type="text"
                     className="sn-input max-w-[140px] font-mono text-xs"
                     placeholder="Type DELETE"
@@ -2296,7 +2312,7 @@ export function SettingsScreen({
               <div className="sn-settings-divider">
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                   <div className="min-w-0">
-                    <span className="text-[0.875rem] font-medium">Google Drive (appData)</span>
+                    <span className="text-[0.875rem] font-medium">Google Drive (hidden app folder)</span>
                     {syncStatus?.gdriveConnected && syncStatus.gdriveAccountEmail && (
                       <span className="ml-2 text-[0.75rem] text-[var(--muted)] truncate">
                         {syncStatus.gdriveAccountEmail}
@@ -2326,7 +2342,7 @@ export function SettingsScreen({
                       disabled={busySync || !syncStatus?.gdriveCredentialsConfigured}
                       title={
                         syncStatus?.gdriveCredentialsConfigured
-                          ? "Sign in with Google (scoped strictly to hidden drive.appdata)"
+                          ? "Sign in with Google (StudyNexus can only open its own hidden app folder)"
                           : "Configure STUDYNEXUS_GDRIVE_CLIENT_ID and STUDYNEXUS_GDRIVE_CLIENT_SECRET in .env or build secrets to enable."
                       }
                       onClick={() => void handleConnectGoogleDrive()}
@@ -2597,7 +2613,8 @@ export function SettingsScreen({
                       Studied offline on both devices?
                     </strong>{" "}
                     Choose <strong>Merge</strong> instead of <em>Replace all</em> to combine
-                    roadmaps, sessions, and tasks from both devices without losing either side.
+                    roadmaps, sessions, and tasks from both devices. If both devices changed the
+                    same item, the newer change is kept. Items deleted on only one device come back.
                   </li>
                   <li>
                     <strong className="text-[var(--text-primary)]">Built-in safety net:</strong>{" "}
@@ -2606,6 +2623,12 @@ export function SettingsScreen({
                     <strong>7 snapshots per device</strong> labeled by{" "}
                     <code className="font-mono">Desktop</code> /{" "}
                     <code className="font-mono">Android</code>.
+                  </li>
+                  <li>
+                    <strong className="text-[var(--text-primary)]">What backups contain:</strong>{" "}
+                    Backups are not encrypted and include the full web address of each calendar
+                    feed. Anyone with a private calendar link can read that calendar, so don&apos;t
+                    share backup files that contain one.
                   </li>
                 </ul>
               </details>
@@ -2768,7 +2791,7 @@ export function SettingsScreen({
       const next = await api.getBackupSyncStatus();
       setSyncStatus(next);
       onNotify(
-        `Restored ${summary.roadmapsImported} roadmaps and ${summary.sessionsImported} sessions.`,
+        `Restored ${formatImportSummary(summary)}.`,
       );
     } catch (err) {
       onError(formatError(err));
@@ -2786,7 +2809,7 @@ export function SettingsScreen({
       const next = await api.getBackupSyncStatus();
       setSyncStatus(next);
       onNotify(
-        `Reverted last replace (${summary.roadmapsImported} roadmaps, ${summary.sessionsImported} sessions).`,
+        `Reverted last replace (${formatImportSummary(summary)}).`,
       );
     } catch (err) {
       onError(formatError(err));
@@ -2949,7 +2972,7 @@ export function SettingsScreen({
       setBusySync(true);
       const next = await api.connectGoogleDrive();
       setSyncStatus(next);
-      onNotify("Connected Google Drive (appData).");
+      onNotify("Connected Google Drive.");
     } catch (err) {
       onError(formatError(err));
     } finally {
@@ -2989,7 +3012,7 @@ export function SettingsScreen({
       const next = await api.getBackupSyncStatus();
       setSyncStatus(next);
       onNotify(
-        `Restored ${summary.roadmapsImported} roadmaps and ${summary.sessionsImported} sessions.`,
+        `Restored ${formatImportSummary(summary)}.`,
       );
     } catch (err) {
       onError(formatError(err));
@@ -3112,7 +3135,7 @@ export function SettingsScreen({
       }
       await onSaved();
       onNotify(
-        `Imported ${summary.roadmapsImported} roadmaps and ${summary.sessionsImported} sessions.`,
+        `Imported ${formatImportSummary(summary)}.`,
       );
     } catch (err) {
       onError(formatError(err));

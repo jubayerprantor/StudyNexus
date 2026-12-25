@@ -1,7 +1,7 @@
 //! Tauri commands for subjects, roadmaps, milestones, and resources.
 
 use studynexus_core::parser::{parse_markdown_table, ParsedMilestone};
-use tauri::State;
+use tauri::{AppHandle, Runtime, State};
 
 use crate::db::models::{
     AddResourceInput, CreateMilestoneInput, CreateRoadmapInput, CreateSubjectInput,
@@ -11,6 +11,7 @@ use crate::db::models::{
 use crate::db::roadmap_repo;
 use crate::state::AppState;
 
+use super::timer::unlink_deleted;
 use super::CommandError;
 
 #[tauri::command]
@@ -87,15 +88,14 @@ pub fn restore_roadmap(
 }
 
 #[tauri::command]
-pub fn delete_roadmap_permanently(
+pub fn delete_roadmap_permanently<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     roadmap_id: String,
 ) -> Result<(), CommandError> {
-    let db = state.lock_db()?;
-    Ok(roadmap_repo::delete_roadmap_permanently(
-        db.conn(),
-        &roadmap_id,
-    )?)
+    roadmap_repo::delete_roadmap_permanently(state.lock_db()?.conn(), &roadmap_id)?;
+    unlink_deleted(&app, &state);
+    Ok(())
 }
 
 #[tauri::command]
@@ -127,12 +127,14 @@ pub fn update_milestone(
 }
 
 #[tauri::command]
-pub fn delete_milestone(
+pub fn delete_milestone<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     milestone_id: String,
 ) -> Result<(), CommandError> {
-    let db = state.lock_db()?;
-    Ok(roadmap_repo::delete_milestone(db.conn(), &milestone_id)?)
+    roadmap_repo::delete_milestone(state.lock_db()?.conn(), &milestone_id)?;
+    unlink_deleted(&app, &state);
+    Ok(())
 }
 
 #[tauri::command]

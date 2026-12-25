@@ -5,7 +5,7 @@ use tempfile::tempdir;
 #[test]
 fn in_memory_database_initializes_schema_and_default_settings() {
     let db = Database::open_in_memory().expect("in-memory init");
-    assert_eq!(db.schema_version().unwrap(), 7);
+    assert_eq!(db.schema_version().unwrap(), 8);
 
     let fk_enabled: i64 = db
         .conn()
@@ -68,7 +68,7 @@ fn fresh_file_install_creates_parents_enables_wal_and_is_idempotent() {
 
     {
         let db = Database::open_at(&db_path, &backup_dir).expect("fresh file install");
-        assert_eq!(db.schema_version().unwrap(), 7);
+        assert_eq!(db.schema_version().unwrap(), 8);
         let journal: String = db
             .conn()
             .query_row("PRAGMA journal_mode", [], |r| r.get(0))
@@ -78,7 +78,7 @@ fn fresh_file_install_creates_parents_enables_wal_and_is_idempotent() {
 
     // Reopening with no pending migrations should not create unnecessary backups.
     let db2 = Database::open_at(&db_path, &backup_dir).expect("reopen");
-    assert_eq!(db2.schema_version().unwrap(), 7);
+    assert_eq!(db2.schema_version().unwrap(), 8);
     assert!(!backup_dir.exists());
 }
 
@@ -98,7 +98,7 @@ fn upgrade_migration_backs_up_database_file_before_applying_sql() {
             .unwrap();
     }
 
-    let v1_to_v8 = [
+    let v1_to_v9 = [
         studynexus_desktop_lib::db::migrations::MIGRATIONS[0],
         studynexus_desktop_lib::db::migrations::MIGRATIONS[1],
         studynexus_desktop_lib::db::migrations::MIGRATIONS[2],
@@ -106,26 +106,27 @@ fn upgrade_migration_backs_up_database_file_before_applying_sql() {
         studynexus_desktop_lib::db::migrations::MIGRATIONS[4],
         studynexus_desktop_lib::db::migrations::MIGRATIONS[5],
         studynexus_desktop_lib::db::migrations::MIGRATIONS[6],
+        studynexus_desktop_lib::db::migrations::MIGRATIONS[7],
         Migration {
-            version: 8,
-            name: "0008_test_upgrade",
+            version: 9,
+            name: "0009_test_upgrade",
             sql: "ALTER TABLE subject ADD COLUMN notes TEXT;",
         },
     ];
 
     let (upgraded, backup_path) =
-        Database::open_at_with_migrations(&db_path, &backup_dir, &v1_to_v8).unwrap();
-    assert_eq!(upgraded.schema_version().unwrap(), 8);
+        Database::open_at_with_migrations(&db_path, &backup_dir, &v1_to_v9).unwrap();
+    assert_eq!(upgraded.schema_version().unwrap(), 9);
 
     let backup_path = backup_path.expect("pre-migration backup must be created");
     assert!(backup_path.exists());
 
-    // Backup holds the pre-migration v7 schema and data.
+    // Backup holds the pre-migration v8 schema and data.
     let backup_conn = rusqlite::Connection::open(&backup_path).unwrap();
     let backup_version: u32 = backup_conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(backup_version, 7);
+    assert_eq!(backup_version, 8);
     let subject_name: String = backup_conn
         .query_row("SELECT name FROM subject WHERE id='sub1'", [], |r| r.get(0))
         .unwrap();
@@ -340,7 +341,7 @@ fn custom_sntheme_validation_blocks_css_injection_and_installs_cleanly() {
 fn compressed_snapshot_roundtrip_and_local_7_file_rotation() {
     use chrono::TimeZone;
     use studynexus_desktop_lib::backup_sync::{
-        build_compressed_snapshot, restore_latest_local_snapshot, write_local_snapshot_and_rotate,
+        build_snapshot, restore_latest_local_snapshot, write_local_snapshot_and_rotate,
     };
     use studynexus_desktop_lib::db::backup_repo::ImportMode;
 
@@ -360,8 +361,8 @@ fn compressed_snapshot_roundtrip_and_local_7_file_rotation() {
         let instant = chrono::Utc
             .with_ymd_and_hms(2026, 12, day, 12, 0, 0)
             .unwrap();
-        let (filename, gz_bytes) = build_compressed_snapshot(db.conn(), instant).unwrap();
-        write_local_snapshot_and_rotate(&sync_dir, &filename, &gz_bytes).unwrap();
+        let snap = build_snapshot(db.conn(), instant, None, None).unwrap();
+        write_local_snapshot_and_rotate(&sync_dir, &snap.filename, &snap.gz_bytes).unwrap();
     }
 
     let kept: Vec<String> = std::fs::read_dir(&sync_dir)

@@ -71,11 +71,9 @@ pub fn run() {
             let _ = desktop::apply_global_shortcut(app.handle(), &prefs.widget_shortcut);
             let _ = desktop::apply_main_zoom(app.handle(), prefs.zoom_factor);
             let args: Vec<String> = std::env::args().collect();
-            let has_explicit_tray_flag = args.iter().any(|a| a == "--minimized" || a == "--tray");
-            let is_autostart = args.iter().any(|a| a == "--autostart");
-            let start_hidden =
-                has_explicit_tray_flag || (is_autostart && prefs.start_minimized_to_tray);
-            if start_hidden {
+            let is_new_version =
+                desktop::record_run_version(&app_data_dir, env!("CARGO_PKG_VERSION"));
+            if desktop::should_start_hidden(&args, prefs.start_minimized_to_tray, is_new_version) {
                 if let Some(win) = app.get_webview_window("main") {
                     desktop::restore_main_window_state(&win, &app_data_dir);
                     let _ = win.hide();
@@ -148,7 +146,7 @@ pub fn run() {
                 let _ = state.timer.checkpoint_and_shutdown(&db);
 
                 if let Ok(app_data_dir) = app_handle.path().app_data_dir() {
-                    let mut cfg = backup_sync::load_sync_config(&app_data_dir);
+                    let cfg = backup_sync::load_sync_config(&app_data_dir);
                     let run_local = cfg.local_sync_enabled && cfg.local_sync_dir.is_some();
                     let run_gdrive =
                         cfg.gdrive_connected && backup_sync::gdrive_client_credentials().is_some();
@@ -161,7 +159,7 @@ pub fn run() {
                         };
                         let snap = {
                             db.lock().ok().and_then(|guard| {
-                                backup_sync::build_compressed_snapshot_with_themes(
+                                backup_sync::build_snapshot(
                                     guard.conn(),
                                     chrono::Utc::now(),
                                     themes,
@@ -170,30 +168,27 @@ pub fn run() {
                                 .ok()
                             })
                         };
-                        if let Some((filename, gz_bytes)) = snap {
-                            if run_local {
+                        if let Some(snapshot) = snap {
+                            // Quitting without changes must not push older snapshots out.
+                            if run_local && !cfg.local_snapshot_is_current(&snapshot.fingerprint) {
                                 if let Some(ref dir) = cfg.local_sync_dir {
-                                    if backup_sync::write_local_snapshot_and_rotate(
+                                    if let Err(err) = backup_sync::save_local_snapshot(
+                                        &app_data_dir,
                                         std::path::Path::new(dir),
-                                        &filename,
-                                        &gz_bytes,
-                                    )
-                                    .is_ok()
-                                    {
-                                        cfg.last_local_synced_at =
-                                            Some(chrono::Utc::now().to_rfc3339());
-                                        let _ = backup_sync::save_sync_config(&app_data_dir, &cfg);
+                                        &snapshot,
+                                    ) {
+                                        tauri_plugin_log::log::warn!(
+                                            "Local backup on quit failed: {err}"
+                                        );
                                     }
                                 }
                             }
-                            if run_gdrive {
-                                let dir_clone = app_data_dir.clone();
-                                tauri::async_runtime::block_on(async move {
+                            if run_gdrive && !cfg.gdrive_snapshot_is_current(&snapshot.fingerprint)
+                            {
+                                tauri::async_runtime::block_on(async {
                                     let _ = tokio::time::timeout(
                                         std::time::Duration::from_secs(4),
-                                        backup_sync::upload_snapshot_to_gdrive(
-                                            &dir_clone, &filename, &gz_bytes,
-                                        ),
+                                        backup_sync::save_gdrive_snapshot(&app_data_dir, &snapshot),
                                     )
                                     .await;
                                 });

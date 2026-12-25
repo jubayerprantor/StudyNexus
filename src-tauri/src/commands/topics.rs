@@ -6,6 +6,7 @@ use crate::db::models::{ToggleTopicResult, TopicRecord, TopicResource};
 use crate::db::topic_repo;
 use crate::state::AppState;
 
+use super::timer::unlink_deleted;
 use super::CommandError;
 
 #[tauri::command]
@@ -48,9 +49,14 @@ pub fn update_topic_title(
 }
 
 #[tauri::command]
-pub fn delete_topic(state: State<'_, AppState>, topic_id: String) -> Result<(), CommandError> {
-    let mut db = state.lock_db()?;
-    Ok(topic_repo::delete_topic(db.conn_mut(), &topic_id)?)
+pub fn delete_topic<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    topic_id: String,
+) -> Result<(), CommandError> {
+    topic_repo::delete_topic(state.lock_db()?.conn_mut(), &topic_id)?;
+    unlink_deleted(&app, &state);
+    Ok(())
 }
 
 #[tauri::command]

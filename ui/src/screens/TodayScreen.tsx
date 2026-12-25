@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useId, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { api } from "../api";
 import {
   CURATED_SWATCHES,
@@ -14,15 +14,18 @@ import {
   type TimetableIcsItem,
   type TodayOverview,
 } from "../types";
-import { useDelayedDelete } from "../utils/delayedDelete";
+import type { PendingDeletes } from "../utils/delayedDelete";
 import {
   formatClock,
   formatClockTime,
   formatError,
-  getCurrentHhMmInTz,
-  groupTopicsByRoadmap,
+  parseClockMinutes,
 } from "../utils/format";
+import { blockLateLabel, isTaskOverdue, useNowHhMm } from "../utils/lateness";
+import { useDurationStepper } from "../utils/useDurationStepper";
+import { ConfirmButton } from "../components/ConfirmButton";
 import { SmartTimeInput } from "../components/SmartTimeInput";
+import { TopicPicker } from "../components/TopicPicker";
 
 const MODE_OPTIONS: { id: TimerMode; label: string }[] = [
   { id: "focus", label: "Focus" },
@@ -31,6 +34,7 @@ const MODE_OPTIONS: { id: TimerMode; label: string }[] = [
 ];
 
 interface TodayScreenProps {
+  pendingDeletes: PendingDeletes;
   settings: SettingsRecord | null;
   stats: OverallStats | null;
   overview: TodayOverview | null;
@@ -59,7 +63,6 @@ interface TodayScreenProps {
   onToggleOneOff: (taskId: string, done: boolean, label: string) => void;
   onToggleSchedule: (scheduleId: string, date: string, done: boolean, label: string) => void;
   onCreateOneOff: (title: string, time?: string | null) => Promise<void>;
-  onDeleteOneOff?: (taskId: string, label: string) => void;
   onClearCompletedOneOffs: () => void;
   onCreateFirstRoadmap: (input: {
     name: string;
@@ -73,6 +76,7 @@ interface TodayScreenProps {
 }
 
 export function TodayScreen({
+  pendingDeletes,
   settings,
   stats,
   overview,
@@ -111,7 +115,6 @@ export function TodayScreen({
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
   const [titleError, setTitleError] = useState<string | null>(null);
-  const [confirmReset, setConfirmReset] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [showAddTask, setShowAddTask] = useState(false);
   const [newTaskTitle, setNewTaskTitle] = useState("");
@@ -122,7 +125,6 @@ export function TodayScreen({
   const rmDaysId = useId();
   const rmTopicsId = useId();
   const titleInputId = useId();
-  const topicPickerId = useId();
   const taskInputId = useId();
 
   const roadmapById = useMemo(
@@ -132,30 +134,43 @@ export function TodayScreen({
 
   const availableTopics = overview?.allAvailableTopics ?? overview?.availableTopics ?? [];
 
-  const groupedTopics = useMemo(
-    () => groupTopicsByRoadmap(availableTopics),
-    [availableTopics],
-  );
-
   const activeRoadmap = timer?.roadmapId ? roadmapById.get(timer.roadmapId) : undefined;
-  const linkedTopicMatch = timer?.topicId
-    ? availableTopics.find((t) => t.topicId === timer.topicId)
-    : undefined;
 
   const incrementMins = settings?.timerIncrementMins ?? 10;
   const timeFormat = settings?.timeFormat ?? "12h";
-  const [nowHhMm, setNowHhMm] = useState(() =>
-    getCurrentHhMmInTz(settings?.timezone ?? "UTC"),
-  );
+  const nowHhMm = useNowHhMm(settings?.timezone ?? "UTC");
   const displayName = settings?.nickname?.trim() || settings?.name?.trim() || "";
   const greetingPeriod = overview?.greetingPeriod ?? "afternoon";
-  const [goalPickerOpen, setGoalPickerOpen] = useState(false);
-  const [expandedGoalRm, setExpandedGoalRm] = useState<string | null>(null);
-  const goalPickerRef = useRef<HTMLDivElement | null>(null);
   const [editingClock, setEditingClock] = useState(false);
   const [clockDraft, setClockDraft] = useState(() => String(settings?.focusDurationMins ?? 25));
   const clockCancelRef = useRef(false);
   const clockInputRef = useRef<HTMLInputElement | null>(null);
+  const clockButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const canEditClock = Boolean(
+    timer && timer.phase === "idle" && timer.mode !== "continuous" && onUpdateDurations,
+  );
+  const { pendingMins, flush: flushDuration } = useDurationStepper({
+    enabled: canEditClock,
+    minutes: Math.round(displaySecs / 60),
+    stepMins: incrementMins,
+    targetRef: clockButtonRef,
+    onSave: async (mins) => onUpdateDurations?.(mins, settings?.breakDurationMins ?? 5),
+    onError: (err) => onError(formatError(err)),
+  });
+  const focusMins = pendingMins ?? settings?.focusDurationMins ?? 25;
+  const shownSecs = canEditClock && pendingMins !== null ? pendingMins * 60 : displaySecs;
+
+  /** Runs a timer action after any length change that is still waiting to be saved. */
+  const afterDurationSave = (action: () => void) => {
+    if (pendingMins === null) {
+      action();
+      return;
+    }
+    void flushDuration().then((saved) => {
+      if (saved) action();
+    });
+  };
 
   const commitInlineClock = () => {
     if (clockCancelRef.current) {
@@ -165,46 +180,11 @@ export function TodayScreen({
     }
     setEditingClock(false);
     const currentFocus = settings?.focusDurationMins ?? 25;
-    const trimmed = clockDraft.trim();
-    let parsed = currentFocus;
-    const hm = /^(\d{1,2}):(\d{1,2})$/.exec(trimmed);
-    if (hm) {
-      parsed = Math.min(240, Math.max(1, Number(hm[1]) * 60 + Number(hm[2])));
-    } else if (/^\d+$/.test(trimmed)) {
-      parsed = Math.min(240, Math.max(1, Number(trimmed)));
-    }
+    const parsed = parseClockMinutes(clockDraft) ?? currentFocus;
     if (parsed !== currentFocus && onUpdateDurations) {
       void onUpdateDurations(parsed, settings?.breakDurationMins ?? 5);
     }
   };
-
-  useEffect(() => {
-    setNowHhMm(getCurrentHhMmInTz(settings?.timezone ?? "UTC"));
-    const id = window.setInterval(() => {
-      setNowHhMm(getCurrentHhMmInTz(settings?.timezone ?? "UTC"));
-    }, 60_000);
-    return () => window.clearInterval(id);
-  }, [settings?.timezone]);
-
-  useEffect(() => {
-    if (!goalPickerOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (goalPickerRef.current && !goalPickerRef.current.contains(e.target as Node)) {
-        setGoalPickerOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setGoalPickerOpen(false);
-      }
-    };
-    window.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [goalPickerOpen]);
 
   const statusText = !timer
     ? "Loading"
@@ -218,7 +198,17 @@ export function TodayScreen({
             : "Focusing"
           : `${timer.phase === "break" ? "Break" : "Focus"} paused`;
 
+  const elapsedFocusSecs = !timer
+    ? 0
+    : timer.mode === "continuous"
+      ? displaySecs
+      : Math.floor((timer.sessionFocusMs ?? 0) / 1000) +
+        (timer.phase === "focus" ? Math.max(0, timer.phaseTargetSecs - displaySecs) : 0);
+  const hasFocusToDiscard = elapsedFocusSecs >= 60;
+
   const handleTopicSelection = (selectedTopicId: string) => {
+    // Picking the current topic again would only undo a rename.
+    if (selectedTopicId === (timer?.topicId ?? "") && (selectedTopicId || !timer?.roadmapId)) return;
     if (!selectedTopicId) {
       onConfigureSession({
         roadmapId: null,
@@ -262,16 +252,13 @@ export function TodayScreen({
     setShowAddTask(false);
   };
 
-  const [planFilter, setPlanFilter] = useState<"all" | "classes" | "tasks" | "goals">("all");
+  const [planFilter, setPlanFilter] = useState<"all" | "schedule" | "tasks" | "goals">("all");
   const [showCompletedTasks, setShowCompletedTasks] = useState(false);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [editTaskTitle, setEditTaskTitle] = useState("");
   const [editTaskTime, setEditTaskTime] = useState("");
 
-  const { hiddenIds: hiddenTaskIds, scheduleDelete: scheduleTaskDelete } = useDelayedDelete(
-    onNotify,
-    onError,
-  );
+  const { hiddenKeys, scheduleDelete } = pendingDeletes;
 
   const handleSaveTaskEdit = async (e: FormEvent, taskId: string) => {
     e.preventDefault();
@@ -312,24 +299,14 @@ export function TodayScreen({
     }
   };
 
-  const classItems = useMemo(
+  const scheduleItems = useMemo(
     () =>
       (overview?.nextUp ?? []).filter(
         (e): e is NextUpScheduleItem | TimetableIcsItem =>
-          e.itemType === "ics" || (e.itemType === "schedule" && e.kind === "class"),
+          e.itemType === "ics" ||
+          (e.itemType === "schedule" && (e.kind === "class" || e.kind === "event")),
       ),
     [overview?.nextUp],
-  );
-  const eventItems = useMemo(
-    () =>
-      (overview?.nextUp ?? []).filter(
-        (e): e is NextUpScheduleItem => e.itemType === "schedule" && e.kind === "event",
-      ),
-    [overview?.nextUp],
-  );
-  const scheduleItems = useMemo(
-    () => [...classItems, ...eventItems],
-    [classItems, eventItems],
   );
   const taskScheduleItems = useMemo(
     () =>
@@ -343,10 +320,11 @@ export function TodayScreen({
   const oneOffItems = useMemo(
     () =>
       (overview?.nextUp ?? []).filter(
-        (e): e is NextUpOneOffItem => e.itemType === "oneOff" && !hiddenTaskIds.has(e.id),
+        (e): e is NextUpOneOffItem => e.itemType === "oneOff" && !hiddenKeys.has(`oneOff:${e.id}`),
       ),
-    [overview?.nextUp, hiddenTaskIds],
+    [overview?.nextUp, hiddenKeys],
   );
+  const todayDate = overview?.todayDate ?? "";
   const activeTasks = useMemo(() => oneOffItems.filter((e) => !e.done), [oneOffItems]);
   const completedTasks = useMemo(() => oneOffItems.filter((e) => e.done), [oneOffItems]);
   const topicGoalItems = useMemo(
@@ -385,6 +363,7 @@ export function TodayScreen({
                     Roadmap name
                   </label>
                   <input
+                    autoComplete="off"
                     id={rmNameId}
                     type="text"
                     className="sn-input"
@@ -399,6 +378,7 @@ export function TodayScreen({
                     Target days
                   </label>
                   <input
+                    autoComplete="off"
                     id={rmDaysId}
                     type="number"
                     min={1}
@@ -415,6 +395,7 @@ export function TodayScreen({
                   Initial topics (optional, comma-separated)
                 </label>
                 <input
+                  autoComplete="off"
                   id={rmTopicsId}
                   type="text"
                   className="sn-input"
@@ -496,7 +477,7 @@ export function TodayScreen({
                 className="sn-btn sn-btn-danger"
                 onClick={() => {
                   setConfirmDiscard(false);
-                  onResetTimer();
+                  onDiscardTimer();
                 }}
               >
                 Confirm discard
@@ -512,7 +493,7 @@ export function TodayScreen({
           ) : (
             <button
               type="button"
-              className="sn-btn-quiet text-[var(--danger)]"
+              className="sn-btn-quiet sn-btn-quiet-danger"
               onClick={() => setConfirmDiscard(true)}
             >
               Discard
@@ -523,7 +504,7 @@ export function TodayScreen({
 
       <div className="sn-today-grid">
         {/* LEFT COLUMN: UNBOXED FOCUS TIMER */}
-        <div className="min-w-0">
+        <div className="sn-today-timer">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
             <div className="sn-eyebrow">{overview?.dateLabel ?? ""}</div>
             {showStreakProgress && stats && (
@@ -569,7 +550,7 @@ export function TodayScreen({
                     aria-selected={selected}
                     disabled={locked && !selected}
                     className="sn-mode-tab"
-                    onClick={() => onSetMode(opt.id)}
+                    onClick={() => afterDurationSave(() => onSetMode(opt.id))}
                   >
                     {opt.label}
                   </button>
@@ -580,7 +561,7 @@ export function TodayScreen({
               {timer?.mode === "pomodoro" && (
                 <>
                   <span className="tracking-[0.06em] inline-flex items-center gap-1">
-                    <span>{settings?.focusDurationMins ?? 25}m focus ·</span>
+                    <span>{focusMins}m focus ·</span>
                     {timer.phase === "idle" && onUpdateDurations ? (
                       <button
                         type="button"
@@ -591,7 +572,7 @@ export function TodayScreen({
                           const cycle = [5, 10, 15];
                           const idx = cycle.indexOf(cur);
                           const next = cycle[(idx + 1) % cycle.length];
-                          void onUpdateDurations(settings?.focusDurationMins ?? 25, next);
+                          afterDurationSave(() => void onUpdateDurations(focusMins, next));
                         }}
                       >
                         {settings?.breakDurationMins ?? 5}m break
@@ -611,111 +592,18 @@ export function TodayScreen({
           </div>
 
           {!editingTitle ? (
-            <div className="flex flex-wrap items-center gap-2.5 mb-4">
-              <label htmlFor={topicPickerId} className="visually-hidden">
-                Link session to topic
-              </label>
-              <div className="relative flex items-center gap-2 min-w-0 max-w-md flex-1">
-                {activeRoadmap && (
-                  <span
-                    className="sn-swatch-dot shrink-0"
-                    style={{ backgroundColor: activeRoadmap.color }}
-                    aria-hidden="true"
-                  />
-                )}
-                <button
-                  ref={(el) => {
-                    goalPickerRef.current = el?.parentElement as HTMLDivElement | null;
-                  }}
-                  id={topicPickerId}
-                  type="button"
-                  aria-expanded={goalPickerOpen}
-                  aria-haspopup="listbox"
-                  className="sn-input flex items-center justify-between gap-2 text-left min-w-0 w-full"
-                  onClick={() => setGoalPickerOpen((v) => !v)}
-                >
-                  <span className="truncate">
-                    {linkedTopicMatch
-                      ? `${linkedTopicMatch.roadmapName} · ${linkedTopicMatch.title}`
-                      : activeRoadmap
-                        ? `${activeRoadmap.name} · ${timer?.title || "Session"}`
-                        : "Personal study (unlinked)"}
-                  </span>
-                  <span className="text-[11px] text-[var(--muted)] shrink-0" aria-hidden="true">
-                    {goalPickerOpen ? "▴" : "▾"}
-                  </span>
-                </button>
-
-                {goalPickerOpen && (
-                  <div
-                    role="listbox"
-                    aria-label="Link session to roadmap topic"
-                    className="absolute left-0 top-full z-30 mt-1.5 w-full max-h-64 overflow-y-auto rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] shadow-lg p-1.5 space-y-1"
-                  >
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected={!linkedTopicMatch && !activeRoadmap}
-                      className={`w-full text-left px-2.5 py-1.5 rounded-[var(--radius-sm)] text-[0.8125rem] truncate cursor-pointer ${
-                        !linkedTopicMatch && !activeRoadmap
-                          ? "bg-[var(--sidebar-active)] font-medium text-[var(--ink)]"
-                          : "hover:bg-[var(--surface-hover)] text-[var(--text-primary)]"
-                      }`}
-                      onClick={() => {
-                        handleTopicSelection("");
-                        setGoalPickerOpen(false);
-                      }}
-                    >
-                      Personal study (unlinked)
-                    </button>
-                    {groupedTopics.map(([rmName, items]) => {
-                      const isExpanded = expandedGoalRm === rmName;
-                      return (
-                        <div key={rmName} className="border-t border-[var(--border-subtle)] pt-1">
-                          <button
-                            type="button"
-                            aria-expanded={isExpanded}
-                            className="w-full flex items-center justify-between gap-2 px-2.5 py-1 text-[11px] font-mono uppercase tracking-[0.06em] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
-                            onClick={() =>
-                              setExpandedGoalRm((prev) => (prev === rmName ? null : rmName))
-                            }
-                          >
-                            <span className="truncate">{rmName}</span>
-                            <span className="flex items-center gap-1.5 shrink-0">
-                              <span className="opacity-70">{items.length}</span>
-                              <span>{isExpanded ? "▾" : "▸"}</span>
-                            </span>
-                          </button>
-                          {isExpanded && (
-                            <div className="space-y-0.5 pl-2 pb-1">
-                              {items.map((topic) => (
-                                <button
-                                  key={topic.topicId}
-                                  type="button"
-                                  role="option"
-                                  aria-selected={linkedTopicMatch?.topicId === topic.topicId}
-                                  className={`w-full text-left px-2.5 py-1 rounded-[var(--radius-sm)] text-[0.8125rem] truncate cursor-pointer ${
-                                    linkedTopicMatch?.topicId === topic.topicId
-                                      ? "bg-[var(--sidebar-active)] font-medium text-[var(--ink)]"
-                                      : "hover:bg-[var(--surface-hover)] text-[var(--text-primary)]"
-                                  }`}
-                                  onClick={() => {
-                                    handleTopicSelection(topic.topicId);
-                                    setGoalPickerOpen(false);
-                                  }}
-                                >
-                                  {topic.title}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
+            <div className="sn-session-title">
+              {activeRoadmap && (
+                <span
+                  className="sn-swatch-dot shrink-0"
+                  style={{ backgroundColor: activeRoadmap.color }}
+                  aria-hidden="true"
+                />
+              )}
+              <span className="truncate" dir="auto">
+                {activeRoadmap ? `${activeRoadmap.name} · ` : ""}
+                {timer?.title || "Personal study session"}
+              </span>
               <button
                 type="button"
                 className="sn-btn-quiet"
@@ -730,7 +618,7 @@ export function TodayScreen({
             </div>
           ) : (
             <form
-              className="mb-4 flex flex-col gap-1.5 max-w-md"
+              className="flex flex-col gap-1.5 max-w-md"
               onSubmit={(e) => {
                 e.preventDefault();
                 const trimmed = titleDraft.trim();
@@ -750,6 +638,7 @@ export function TodayScreen({
                   Session title
                 </label>
                 <input
+                  autoComplete="off"
                   id={titleInputId}
                   type="text"
                   autoFocus
@@ -790,192 +679,148 @@ export function TodayScreen({
             </form>
           )}
 
-          {timer && timer.phase === "idle" && timer.mode !== "continuous" && onUpdateDurations ? (
-            editingClock ? (
-              <div className="sn-timer-digits tabular inline-flex items-baseline">
-                <input
-                  ref={clockInputRef}
-                  type="text"
-                  inputMode="text"
-                  maxLength={5}
-                  aria-label="Timer duration in minutes"
-                  className="w-[3.1ch] bg-transparent border-0 border-b-2 border-[var(--accent)] text-[var(--accent)] font-inherit leading-none text-center outline-none p-0 m-0"
-                  value={clockDraft}
-                  onChange={(e) => setClockDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      commitInlineClock();
-                    } else if (e.key === "Escape") {
-                      e.preventDefault();
-                      clockCancelRef.current = true;
-                      setEditingClock(false);
-                    }
-                  }}
-                  onBlur={commitInlineClock}
-                />
-                <span className="text-[var(--muted)]">:00</span>
-              </div>
-            ) : (
-              <button
-                type="button"
-                className="sn-timer-digits tabular text-left cursor-pointer hover:opacity-80 transition-opacity"
-                data-running="false"
-                title="Click to edit minutes (e.g. 25, 90, or 1:30)"
-                onClick={() => {
-                  clockCancelRef.current = false;
-                  setClockDraft(String(settings?.focusDurationMins ?? 25));
-                  setEditingClock(true);
-                  window.setTimeout(() => {
-                    clockInputRef.current?.focus();
-                    clockInputRef.current?.select();
-                  }, 0);
-                }}
-              >
-                {formatClock(displaySecs)}
-              </button>
-            )
-          ) : (
+          <div className="sn-timer-row">
             <div
-              className="sn-timer-digits tabular"
-              data-running={timer?.isRunning ? "true" : "false"}
+              className="sn-timer-clock"
+              style={{ "--clock-chars": editingClock ? 6.2 : formatClock(shownSecs).length } as CSSProperties}
             >
-              {formatClock(displaySecs)}
+              {canEditClock ? (
+                editingClock ? (
+                  <div className="sn-timer-digits tabular inline-flex items-baseline">
+                    <input
+                      autoComplete="off"
+                      ref={clockInputRef}
+                      type="text"
+                      inputMode="text"
+                      maxLength={5}
+                      aria-label="Timer duration in minutes"
+                      className="w-[3.1ch] bg-transparent border-0 border-b-2 border-[var(--accent)] text-[var(--accent)] font-inherit leading-none text-center outline-none p-0 m-0"
+                      value={clockDraft}
+                      onChange={(e) => setClockDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          commitInlineClock();
+                        } else if (e.key === "Escape") {
+                          e.preventDefault();
+                          clockCancelRef.current = true;
+                          setEditingClock(false);
+                        }
+                      }}
+                      onBlur={commitInlineClock}
+                    />
+                    <span className="text-[var(--muted)]">:00</span>
+                  </div>
+                ) : (
+                  <button
+                    ref={clockButtonRef}
+                    type="button"
+                    className="sn-timer-digits tabular text-left cursor-pointer hover:opacity-80 transition-opacity"
+                    data-running="false"
+                    title="Scroll or press ↑/↓ to change, or click to type minutes (e.g. 25, 90, or 1:30)"
+                    onClick={() => {
+                      void flushDuration();
+                      clockCancelRef.current = false;
+                      setClockDraft(String(focusMins));
+                      setEditingClock(true);
+                      window.setTimeout(() => {
+                        clockInputRef.current?.focus();
+                        clockInputRef.current?.select();
+                      }, 0);
+                    }}
+                  >
+                    {formatClock(shownSecs)}
+                  </button>
+                )
+              ) : (
+                <div
+                  className="sn-timer-digits tabular"
+                  data-running={timer?.isRunning ? "true" : "false"}
+                >
+                  {formatClock(displaySecs)}
+                </div>
+              )}
             </div>
-          )}
 
-          <div className="flex flex-wrap items-center gap-3">
-            {timer?.isRunning ? (
+            <div className="sn-timer-actions" role="group" aria-label="Timer controls">
+              {timer?.isRunning ? (
+                <button type="button" className="sn-btn sn-btn-running" onClick={onPauseTimer}>
+                  Pause
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="sn-btn sn-btn-primary"
+                  onClick={() => afterDurationSave(onStartTimer)}
+                >
+                  {!timer || timer.phase === "idle" ? "Start session" : "Resume"}
+                </button>
+              )}
               <button
                 type="button"
-                className="sn-btn sn-btn-running"
-                onClick={onPauseTimer}
+                className="sn-btn"
+                disabled={!timer || timer.phase === "idle"}
+                onClick={onStopTimer}
               >
-                Pause
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="sn-btn sn-btn-primary"
-                onClick={onStartTimer}
-              >
-                {timer?.phase === "idle" ? "Start session" : "Resume"}
-              </button>
-            )}
-
-            {timer && timer.phase !== "idle" && (
-              <button type="button" className="sn-btn" onClick={onStopTimer}>
                 Stop &amp; Log
               </button>
-            )}
-
-            {timer?.mode === "pomodoro" && timer.phase === "break" && (
-              <button type="button" className="sn-btn" onClick={onSkipBreak}>
-                Skip break
-              </button>
-            )}
-
-            {timer?.mode !== "continuous" && (
               <button
                 type="button"
                 className="sn-btn tabular"
-                disabled={!timer}
-                onClick={() => onAddTime(incrementMins)}
+                disabled={!timer || timer.mode === "continuous"}
+                onClick={() => afterDurationSave(() => onAddTime(incrementMins))}
               >
                 +{incrementMins} min
               </button>
-            )}
-
-            {timer && timer.phase !== "idle" && (
-              confirmReset ? (() => {
-                const elapsedFocusSecs =
-                  timer.mode === "continuous"
-                    ? displaySecs
-                    : timer.phase === "focus"
-                      ? Math.floor((timer.sessionFocusMs ?? 0) / 1000) +
-                        Math.max(0, timer.phaseTargetSecs - displaySecs)
-                      : Math.floor((timer.sessionFocusMs ?? 0) / 1000);
-                if (elapsedFocusSecs >= 60) {
-                  const mins = Math.max(1, Math.round(elapsedFocusSecs / 60));
-                  return (
-                    <div
-                      role="alert"
-                      className="inline-flex items-center gap-1.5"
-                    >
-                      <button
-                        type="button"
-                        className="sn-btn sn-btn-danger"
-                        title={`Discard ${mins}m session without logging`}
-                        onClick={() => {
-                          setConfirmReset(false);
-                          onDiscardTimer();
-                        }}
-                      >
-                        Discard {mins}m
-                      </button>
-                      <button
-                        type="button"
-                        className="sn-btn"
-                        onClick={() => setConfirmReset(false)}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  );
+              <button
+                type="button"
+                className="sn-btn"
+                disabled={timer?.mode !== "pomodoro" || timer.phase !== "break"}
+                onClick={onSkipBreak}
+              >
+                Skip break
+              </button>
+              <ConfirmButton
+                label="Reset"
+                disarmAfterMs={4000}
+                disabled={!timer || timer.phase === "idle"}
+                confirmLabel={
+                  hasFocusToDiscard
+                    ? `Discard ${Math.round(elapsedFocusSecs / 60)}m?`
+                    : "Confirm reset"
                 }
-                return (
-                  <div className="inline-flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      className="sn-btn sn-btn-danger"
-                      onClick={() => {
-                        setConfirmReset(false);
-                        onResetTimer();
-                      }}
-                    >
-                      Confirm reset
-                    </button>
-                    <button
-                      type="button"
-                      className="sn-btn"
-                      onClick={() => setConfirmReset(false)}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                );
-              })() : (
-                <button
-                  type="button"
-                  className="sn-btn sn-btn-danger"
-                  onClick={() => setConfirmReset(true)}
-                >
-                  Reset
-                </button>
-              )
-            )}
-
-            <div className="ml-auto flex items-center gap-2">
-              <button type="button" className="sn-btn" onClick={onEnterFullscreen}>
+                onConfirm={hasFocusToDiscard ? onDiscardTimer : onResetTimer}
+              />
+              <button
+                type="button"
+                className="sn-btn"
+                onClick={() => afterDurationSave(onEnterFullscreen)}
+              >
                 Fullscreen
               </button>
             </div>
           </div>
 
-            {timer && (timer.interruptions > 0 || timer.sessionFocusMs > 0) ? (
-              <p className="mt-5 text-xs text-[var(--muted)] tabular">
-                Interruptions: {timer.interruptions}
-                {timer.sessionFocusMs > 0
-                  ? ` · Accumulated focus: ${Math.floor(timer.sessionFocusMs / 60000)}m`
-                  : ""}{" "}
-                · Strict focus: {settings?.strictFocus ? "On" : "Off"} · Sessions 60s or longer log automatically.
-              </p>
-            ) : (
-              <p className="mt-5 text-xs text-[var(--muted)]">
-                Strict focus: {settings?.strictFocus ? "On" : "Off"} · Sessions 60s or longer log automatically.
-              </p>
-            )}
-          </div>
+          {timer && (timer.interruptions > 0 || timer.sessionFocusMs > 0) ? (
+            <p className="mt-3 text-xs text-[var(--muted)] tabular">
+              Interruptions: {timer.interruptions}
+              {timer.sessionFocusMs > 0
+                ? ` · Accumulated focus: ${Math.floor(timer.sessionFocusMs / 60000)}m`
+                : ""}{" "}
+              · Strict focus: {settings?.strictFocus ? "On" : "Off"} · Sessions 60s or longer log automatically.
+            </p>
+          ) : (
+            <p className="mt-3 text-xs text-[var(--muted)]">
+              Strict focus: {settings?.strictFocus ? "On" : "Off"} · Sessions 60s or longer log automatically.
+            </p>
+          )}
+
+          <TopicPicker
+            topics={availableTopics}
+            selectedId={timer?.topicId ?? ""}
+            onSelect={handleTopicSelection}
+          />
+        </div>
 
         {/* 1PX VERTICAL HAIRLINE */}
         <div className="sn-vertical-rule" aria-hidden="true" />
@@ -988,7 +833,7 @@ export function TodayScreen({
               {(
                 [
                   { id: "all", label: "All" },
-                  { id: "classes", label: "Classes" },
+                  { id: "schedule", label: "Schedule" },
                   { id: "tasks", label: "Tasks" },
                   { id: "goals", label: "Goals" },
                 ] as const
@@ -1006,282 +851,361 @@ export function TodayScreen({
             </div>
           </div>
 
-          {/* Classes & Events */}
-          {(planFilter === "all" || planFilter === "classes") && (
-            <div className={scheduleItems.length === 0 ? "pb-3 mb-3 border-b border-[var(--border)]" : "sn-plan-section"}>
-              {scheduleItems.length === 0 ? (
-                <p className="text-[12px] text-[var(--muted)]">
-                  No classes or events today.
-                </p>
-              ) : (
-                <div className="space-y-3 max-h-[260px] overflow-y-auto pr-1">
-                  {classItems.length > 0 && (
-                    <div>
-                      <div className="sn-plan-section-title">Classes</div>
-                      <ul className="space-y-1.5">
-                        {classItems.map((entry) => {
-                          if (entry.itemType === "ics") {
-                            const isPast = !entry.isAllDay && nowHhMm > entry.endTime;
-                            return (
-                              <li key={`ics-${entry.id}`} className="sn-plan-row items-start">
-                                <span
-                                  className="sn-event-square"
-                                  style={{ backgroundColor: entry.color }}
-                                  aria-hidden="true"
-                                />
-                                <div className={`min-w-0 flex-1 ${isPast ? "opacity-55" : ""}`}>
-                                  <div
-                                    className={`text-[13px] font-medium leading-snug ${
-                                      isPast ? "line-through text-[var(--muted)]" : "text-[var(--ink)]"
-                                    }`}
-                                  >
-                                    {entry.title}
-                                  </div>
-                                  <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
-                                    {entry.isAllDay
-                                      ? "All day"
-                                      : `${formatClockTime(entry.startTime, timeFormat)}–${formatClockTime(entry.endTime, timeFormat)}`}
-                                    {` · ${entry.sourceName}`}
-                                  </div>
-                                </div>
-                              </li>
-                            );
-                          }
-                          const isPast = nowHhMm > entry.endTime;
-                          return (
-                            <li key={`sched-${entry.id}`} className="sn-plan-row items-start">
-                              <span
-                                className="sn-event-square"
-                                style={entry.color ? { backgroundColor: entry.color } : undefined}
-                                aria-hidden="true"
-                              />
-                              <div className={`min-w-0 flex-1 ${isPast ? "opacity-55" : ""}`}>
-                                <div
-                                  className={`text-[13px] font-medium leading-snug ${
-                                    entry.done || isPast
-                                      ? "line-through text-[var(--muted)]"
-                                      : "text-[var(--ink)]"
-                                  }`}
-                                >
-                                  {entry.title}
-                                </div>
-                                <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
-                                  {formatClockTime(entry.startTime, timeFormat)}–
-                                  {formatClockTime(entry.endTime, timeFormat)}
-                                  {entry.roadmapName ? ` · ${entry.roadmapName}` : ""}
-                                </div>
+          <div className="sn-plan-body">
+            {/* Classes, events and calendar feeds */}
+            {(planFilter === "all" || planFilter === "schedule") && (
+              <div className="sn-plan-section">
+                <div className="sn-plan-section-title">Schedule</div>
+                {scheduleItems.length === 0 ? (
+                  <p className="text-[12px] text-[var(--muted)]">Nothing scheduled today.</p>
+                ) : (
+                  <ul className="space-y-1.5">
+                    {scheduleItems.map((entry) => {
+                      if (entry.itemType === "ics") {
+                        const isPast = !entry.isAllDay && nowHhMm > entry.endTime;
+                        return (
+                          <li key={`ics-${entry.id}`} className="sn-plan-row items-start">
+                            <span
+                              className="sn-event-square"
+                              style={{ backgroundColor: entry.color }}
+                              aria-hidden="true"
+                            />
+                            <div className={`min-w-0 flex-1 ${isPast ? "opacity-55" : ""}`}>
+                              <div
+                                className={`text-[13px] font-medium leading-snug ${
+                                  isPast ? "line-through text-[var(--muted)]" : "text-[var(--ink)]"
+                                }`}
+                              >
+                                {entry.title}
                               </div>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </div>
-                  )}
-
-                  {eventItems.length > 0 && (
-                    <div>
-                      <div className="sn-plan-section-title">Events</div>
-                      <ul className="space-y-1.5">
-                        {eventItems.map((entry) => {
-                          const isPast = nowHhMm > entry.endTime;
-                          return (
-                            <li key={`event-${entry.id}`} className="sn-plan-row items-start">
-                              <span
-                                className="sn-event-square"
-                                style={entry.color ? { backgroundColor: entry.color } : undefined}
-                                aria-hidden="true"
-                              />
-                              <div className={`min-w-0 flex-1 ${isPast ? "opacity-55" : ""}`}>
-                                <div
-                                  className={`text-[13px] font-medium leading-snug ${
-                                    entry.done || isPast
-                                      ? "line-through text-[var(--muted)]"
-                                      : "text-[var(--ink)]"
-                                  }`}
-                                >
-                                  {entry.title}
-                                </div>
-                                <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
-                                  {formatClockTime(entry.startTime, timeFormat)}–
-                                  {formatClockTime(entry.endTime, timeFormat)}
-                                  {entry.roadmapName ? ` · ${entry.roadmapName}` : ""}
-                                </div>
+                              <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
+                                {entry.isAllDay
+                                  ? "All day"
+                                  : `${formatClockTime(entry.startTime, timeFormat)}–${formatClockTime(entry.endTime, timeFormat)}`}
+                                {` · ${entry.sourceName}`}
                               </div>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Tasks */}
-          {(planFilter === "all" || planFilter === "tasks") && (
-            <div className="sn-plan-section">
-              <div className="sn-plan-section-title flex items-center justify-between gap-2">
-                <span>Tasks</span>
-                {activeTasks.length > 0 && (
-                  <button
-                    type="button"
-                    className="sn-btn-quiet text-[11px] font-normal normal-case tracking-normal"
-                    onClick={() => void handleMoveAllUnfinishedTomorrow()}
-                  >
-                    Move unfinished to tomorrow
-                  </button>
+                            </div>
+                          </li>
+                        );
+                      }
+                      const isPast = nowHhMm > entry.endTime;
+                      return (
+                        <li key={`sched-${entry.id}`} className="sn-plan-row items-start">
+                          <span
+                            className="sn-event-square"
+                            style={entry.color ? { backgroundColor: entry.color } : undefined}
+                            aria-hidden="true"
+                          />
+                          <div className={`min-w-0 flex-1 ${isPast ? "opacity-55" : ""}`}>
+                            <div
+                              className={`text-[13px] font-medium leading-snug ${
+                                entry.done || isPast
+                                  ? "line-through text-[var(--muted)]"
+                                  : "text-[var(--ink)]"
+                              }`}
+                            >
+                              {entry.title}
+                            </div>
+                            <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
+                              {formatClockTime(entry.startTime, timeFormat)}–
+                              {formatClockTime(entry.endTime, timeFormat)}
+                              {entry.roadmapName ? ` · ${entry.roadmapName}` : ""}
+                            </div>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
                 )}
               </div>
-              {taskScheduleItems.length > 0 && (
-                <ul className="space-y-1.5 mb-2">
-                  {taskScheduleItems.map((entry) => {
-                    if (entry.itemType !== "schedule") return null;
-                    const date = overview?.todayDate ?? "";
-                    return (
-                      <li key={`sched-task-${entry.id}`} className="sn-plan-row items-start">
-                        <button
-                          type="button"
-                          role="checkbox"
-                          className="sn-chk-btn -mt-1.5"
-                          aria-label={`Mark ${entry.title} done`}
-                          aria-checked={entry.done}
-                          onClick={() =>
-                            onToggleSchedule(entry.id, date, !entry.done, entry.title)
-                          }
-                        >
-                          <span className="sn-chk-box" />
-                        </button>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-baseline justify-between gap-2">
-                            <span
+            )}
+
+            {/* Tasks */}
+            {(planFilter === "all" || planFilter === "tasks") && (
+              <div className="sn-plan-section">
+                <div className="sn-plan-section-title flex items-center justify-between gap-2">
+                  <span>Tasks</span>
+                  {activeTasks.length > 0 && (
+                    <button
+                      type="button"
+                      className="sn-btn-quiet text-[11px] font-normal normal-case tracking-normal"
+                      onClick={() => void handleMoveAllUnfinishedTomorrow()}
+                    >
+                      Move unfinished to tomorrow
+                    </button>
+                  )}
+                </div>
+                {taskScheduleItems.length > 0 && (
+                  <ul className="space-y-1.5 mb-2">
+                    {taskScheduleItems.map((entry) => {
+                      if (entry.itemType !== "schedule") return null;
+                      const lateLabel = blockLateLabel(entry, todayDate, nowHhMm);
+                      return (
+                        <li key={`sched-task-${entry.id}`} className="sn-plan-row items-start">
+                          <button
+                            type="button"
+                            role="checkbox"
+                            className="sn-chk-btn -mt-1.5"
+                            aria-label={`Mark ${entry.title} done`}
+                            aria-checked={entry.done}
+                            onClick={() =>
+                              onToggleSchedule(entry.id, entry.date, !entry.done, entry.title)
+                            }
+                          >
+                            <span className="sn-chk-box" />
+                          </button>
+                          <div className="min-w-0 flex-1">
+                            <div
                               className={`text-[13px] font-medium leading-snug ${
                                 entry.done ? "line-through text-[var(--muted)]" : "text-[var(--ink)]"
                               }`}
                             >
                               {entry.title}
-                            </span>
-                            {!entry.done && nowHhMm > entry.endTime && (
-                              <span className="font-mono text-[10px] uppercase tracking-[0.05em] text-[var(--muted)] shrink-0">
-                                Past
-                              </span>
-                            )}
-                          </div>
-                          <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
-                            {formatClockTime(entry.startTime, timeFormat)}–
-                            {formatClockTime(entry.endTime, timeFormat)}
-                            {entry.roadmapName ? ` · ${entry.roadmapName}` : ""}
-                          </div>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-              {taskScheduleItems.length === 0 && activeTasks.length === 0 && completedTasks.length === 0 ? (
-                <p className="text-[12px] text-[var(--muted)] mb-1">
-                  A blank slate for today.
-                </p>
-              ) : activeTasks.length === 0 && completedTasks.length === 0 ? null : activeTasks.length === 0 ? (
-                <p className="text-[12px] text-[var(--muted)] mb-1">
-                  All tasks completed.
-                </p>
-              ) : (
-                <ul className="mb-1">
-                  {activeTasks.map((entry) => (
-                    <li key={`oneoff-${entry.id}`} className="sn-plan-row group">
-                      {editingTaskId === entry.id ? (
-                        <form
-                          onSubmit={(e) => void handleSaveTaskEdit(e, entry.id)}
-                          className="flex flex-1 flex-wrap items-center gap-2 py-1"
-                        >
-                          <input
-                            type="text"
-                            className="sn-input flex-1 min-w-[140px]"
-                            value={editTaskTitle}
-                            onChange={(e) => setEditTaskTitle(e.target.value)}
-                            aria-label="Edit task title"
-                            required
-                          />
-                          <SmartTimeInput
-                            className="sn-input w-[112px] tabular-nums"
-                            value={editTaskTime}
-                            onChange={setEditTaskTime}
-                            timeFormat={timeFormat}
-                            allowEmpty
-                            aria-label="Edit task time"
-                          />
-                          <button type="submit" className="sn-btn sn-btn-primary">
-                            Save
-                          </button>
-                          <button
-                            type="button"
-                            className="sn-btn"
-                            onClick={() => setEditingTaskId(null)}
-                          >
-                            Cancel
-                          </button>
-                        </form>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            role="checkbox"
-                            className="sn-chk-btn"
-                            aria-label={`Mark ${entry.title} done`}
-                            aria-checked={entry.done}
-                            onClick={() => onToggleOneOff(entry.id, !entry.done, entry.title)}
-                          >
-                            <span className="sn-chk-box" />
-                          </button>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-baseline justify-between gap-2">
-                              <span className="text-[13px] text-[var(--ink)] leading-snug">
-                                {entry.title}
-                              </span>
-                              {!entry.done && entry.time && nowHhMm > entry.time && (
-                                <span className="font-mono text-[10px] uppercase tracking-[0.05em] text-[var(--muted)] shrink-0">
-                                  Past
-                                </span>
+                            </div>
+                            <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
+                              {entry.date !== todayDate && `${entry.date} · `}
+                              {formatClockTime(entry.startTime, timeFormat)}–
+                              {formatClockTime(entry.endTime, timeFormat)}
+                              {entry.roadmapName ? ` · ${entry.roadmapName}` : ""}
+                              {lateLabel && (
+                                <>
+                                  {" · "}
+                                  <span
+                                    className={
+                                      lateLabel === "Overdue" ? "text-[var(--danger)]" : undefined
+                                    }
+                                  >
+                                    {lateLabel}
+                                  </span>
+                                </>
                               )}
                             </div>
-                            {entry.time && (
-                              <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
-                                {formatClockTime(entry.time, timeFormat)}
-                              </div>
-                            )}
                           </div>
-                          <div className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100 transition-opacity flex items-center gap-0.5 shrink-0">
-                            <button
-                              type="button"
-                              className="sn-btn-quiet text-[11px] px-1.5"
-                              title="Edit task"
-                              onClick={() => {
-                                setEditingTaskId(entry.id);
-                                setEditTaskTitle(entry.title);
-                                setEditTaskTime(entry.time ?? "");
-                              }}
-                            >
-                              Edit
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                {taskScheduleItems.length === 0 && activeTasks.length === 0 && completedTasks.length === 0 ? (
+                  <p className="text-[12px] text-[var(--muted)] mb-1">
+                    A blank slate for today.
+                  </p>
+                ) : activeTasks.length === 0 && completedTasks.length === 0 ? null : activeTasks.length === 0 ? (
+                  <p className="text-[12px] text-[var(--muted)] mb-1">
+                    All tasks completed.
+                  </p>
+                ) : (
+                  <ul className="mb-1">
+                    {activeTasks.map((entry) => (
+                      <li key={`oneoff-${entry.id}`} className="sn-plan-row group">
+                        {editingTaskId === entry.id ? (
+                          <form
+                            onSubmit={(e) => void handleSaveTaskEdit(e, entry.id)}
+                            className="flex flex-1 flex-wrap items-center gap-2 py-1"
+                          >
+                            <input
+                              autoComplete="off"
+                              type="text"
+                              className="sn-input flex-1 min-w-[140px]"
+                              value={editTaskTitle}
+                              onChange={(e) => setEditTaskTitle(e.target.value)}
+                              aria-label="Edit task title"
+                              required
+                            />
+                            <SmartTimeInput
+                              className="sn-input w-[112px] tabular-nums"
+                              value={editTaskTime}
+                              onChange={setEditTaskTime}
+                              timeFormat={timeFormat}
+                              allowEmpty
+                              aria-label="Edit task time"
+                            />
+                            <button type="submit" className="sn-btn sn-btn-primary">
+                              Save
                             </button>
                             <button
                               type="button"
-                              className="sn-btn-quiet text-[11px] px-1.5"
-                              title="Move to tomorrow"
-                              onClick={() => void handleMoveTaskTomorrow(entry.id, entry.title)}
+                              className="sn-btn"
+                              onClick={() => setEditingTaskId(null)}
                             >
-                              Tomorrow
+                              Cancel
                             </button>
+                          </form>
+                        ) : (
+                          <>
                             <button
                               type="button"
-                              className="inline-flex items-center justify-center min-w-[28px] min-h-[28px] rounded-[var(--radius-sm)] text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer shrink-0"
+                              role="checkbox"
+                              className="sn-chk-btn"
+                              aria-label={`Mark ${entry.title} done`}
+                              aria-checked={entry.done}
+                              onClick={() => onToggleOneOff(entry.id, !entry.done, entry.title)}
+                            >
+                              <span className="sn-chk-box" />
+                            </button>
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[13px] text-[var(--ink)] leading-snug">
+                                {entry.title}
+                              </div>
+                              {(entry.time || entry.date < todayDate) && (
+                                <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] tabular">
+                                  {[
+                                    entry.date < todayDate && entry.date,
+                                    entry.time && formatClockTime(entry.time, timeFormat),
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                  {isTaskOverdue(entry, todayDate, nowHhMm) && (
+                                    <>
+                                      {" · "}
+                                      <span className="text-[var(--danger)]">Overdue</span>
+                                    </>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                            <div className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100 transition-opacity flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                className="sn-btn-quiet text-[11px] px-1.5"
+                                title="Edit task"
+                                onClick={() => {
+                                  setEditingTaskId(entry.id);
+                                  setEditTaskTitle(entry.title);
+                                  setEditTaskTime(entry.time ?? "");
+                                }}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="sn-btn-quiet text-[11px] px-1.5"
+                                title="Move to tomorrow"
+                                onClick={() => void handleMoveTaskTomorrow(entry.id, entry.title)}
+                              >
+                                Tomorrow
+                              </button>
+                              <button
+                                type="button"
+                                className="inline-flex items-center justify-center min-w-[28px] min-h-[28px] rounded-[var(--radius-sm)] text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer shrink-0"
+                                aria-label={`Delete ${entry.title}`}
+                                title="Delete task"
+                                onClick={() =>
+                                  scheduleDelete(`oneOff:${entry.id}`, entry.title, () =>
+                                    api.deleteOneOffTask(entry.id),
+                                  )
+                                }
+                              >
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                                  <line x1="6" y1="6" x2="18" y2="18" />
+                                  <line x1="18" y1="6" x2="6" y2="18" />
+                                </svg>
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                <button
+                  type="button"
+                  className="flex min-h-[38px] w-full items-center text-left text-[12.5px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                  onClick={() => setShowAddTask((v) => !v)}
+                >
+                  + Add a task
+                </button>
+
+                {showAddTask && (
+                  <form
+                    onSubmit={(e) => void handleAddTaskSubmit(e)}
+                    className="mt-2 border-t border-[var(--border)] pt-2.5"
+                  >
+                    <label htmlFor={taskInputId} className="section-lbl mb-1.5 block">
+                      New one-off task
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        autoComplete="off"
+                        id={taskInputId}
+                        type="text"
+                        className="sn-input flex-1 min-w-[140px]"
+                        placeholder="e.g., Review lecture slides"
+                        value={newTaskTitle}
+                        onChange={(e) => setNewTaskTitle(e.target.value)}
+                        required
+                      />
+                      <SmartTimeInput
+                        className="sn-input w-[112px] tabular-nums"
+                        aria-label="Optional reminder time"
+                        value={newTaskTime}
+                        onChange={setNewTaskTime}
+                        timeFormat={timeFormat}
+                        allowEmpty
+                      />
+                      <button type="submit" className="sn-btn sn-btn-primary">
+                        Add
+                      </button>
+                    </div>
+                    <p className="mt-1 text-[10.5px] text-[var(--muted)]">
+                      Time tip: shorthand like <code className="font-mono">9</code>,{" "}
+                      <code className="font-mono">930</code>, <code className="font-mono">1430</code>,
+                      or <code className="font-mono">230p</code> converts automatically.
+                    </p>
+                  </form>
+                )}
+
+                {completedTasks.length > 0 && (
+                  <div className="mt-2 pt-2 border-t border-[var(--border-subtle)]">
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        className="flex items-center gap-1.5 text-[11.5px] font-mono text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer py-1"
+                        aria-expanded={showCompletedTasks}
+                        onClick={() => setShowCompletedTasks((v) => !v)}
+                      >
+                        <span>{showCompletedTasks ? "▾" : "▸"}</span>
+                        <span>Completed ({completedTasks.length})</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="text-[11px] font-mono text-[var(--muted)] hover:text-[var(--danger)] cursor-pointer px-1.5 py-0.5 rounded-[var(--radius-sm)] transition-colors"
+                        title="Delete all completed one-off tasks"
+                        onClick={onClearCompletedOneOffs}
+                      >
+                        Clear
+                      </button>
+                    </div>
+
+                    {showCompletedTasks && (
+                      <ul className="mt-1">
+                        {completedTasks.map((entry) => (
+                          <li key={`oneoff-done-${entry.id}`} className="sn-plan-row group opacity-70">
+                            <button
+                              type="button"
+                              role="checkbox"
+                              className="sn-chk-btn"
+                              aria-label={`Mark ${entry.title} incomplete`}
+                              aria-checked={entry.done}
+                              onClick={() => onToggleOneOff(entry.id, !entry.done, entry.title)}
+                            >
+                              <span className="sn-chk-box" />
+                            </button>
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[12.5px] line-through text-[var(--muted)] leading-snug">
+                                {entry.title}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity inline-flex items-center justify-center min-w-[28px] min-h-[28px] rounded-[var(--radius-sm)] text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer shrink-0"
                               aria-label={`Delete ${entry.title}`}
                               title="Delete task"
                               onClick={() =>
-                                scheduleTaskDelete(entry.id, entry.title, async () => {
-                                  await api.deleteOneOffTask(entry.id);
-                                  await onDataChanged();
-                                })
+                                scheduleDelete(`oneOff:${entry.id}`, entry.title, () =>
+                                    api.deleteOneOffTask(entry.id),
+                                  )
                               }
                             >
                               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
@@ -1289,177 +1213,66 @@ export function TodayScreen({
                                 <line x1="18" y1="6" x2="6" y2="18" />
                               </svg>
                             </button>
-                          </div>
-                        </>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              <button
-                type="button"
-                className="flex min-h-[38px] w-full items-center text-left text-[12.5px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
-                onClick={() => setShowAddTask((v) => !v)}
-              >
-                + Add a task
-              </button>
-
-              {showAddTask && (
-                <form
-                  onSubmit={(e) => void handleAddTaskSubmit(e)}
-                  className="mt-2 border-t border-[var(--border)] pt-2.5"
-                >
-                  <label htmlFor={taskInputId} className="section-lbl mb-1.5 block">
-                    New one-off task
-                  </label>
-                  <div className="flex flex-wrap gap-2">
-                    <input
-                      id={taskInputId}
-                      type="text"
-                      className="sn-input flex-1 min-w-[140px]"
-                      placeholder="e.g., Review lecture slides"
-                      value={newTaskTitle}
-                      onChange={(e) => setNewTaskTitle(e.target.value)}
-                      required
-                    />
-                    <SmartTimeInput
-                      className="sn-input w-[112px] tabular-nums"
-                      aria-label="Optional reminder time"
-                      value={newTaskTime}
-                      onChange={setNewTaskTime}
-                      timeFormat={timeFormat}
-                      allowEmpty
-                    />
-                    <button type="submit" className="sn-btn sn-btn-primary">
-                      Add
-                    </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
-                  <p className="mt-1 text-[10.5px] text-[var(--muted)]">
-                    Time tip: shorthand like <code className="font-mono">9</code>,{" "}
-                    <code className="font-mono">930</code>, <code className="font-mono">1430</code>,
-                    or <code className="font-mono">230p</code> converts automatically.
+                )}
+              </div>
+            )}
+
+            {/* Roadmap Goals */}
+            {(planFilter === "all" || planFilter === "goals") && (
+              <div className="sn-plan-section">
+                <div className="sn-plan-section-title">Roadmap Goals</div>
+                {topicGoalItems.length === 0 ? (
+                  <p className="text-[12px] text-[var(--muted)]">
+                    No active roadmap topics queued.
                   </p>
-                </form>
-              )}
-
-              {completedTasks.length > 0 && (
-                <div className="mt-2 pt-2 border-t border-[var(--border-subtle)]">
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      className="flex items-center gap-1.5 text-[11.5px] font-mono text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer py-1"
-                      aria-expanded={showCompletedTasks}
-                      onClick={() => setShowCompletedTasks((v) => !v)}
-                    >
-                      <span>{showCompletedTasks ? "▾" : "▸"}</span>
-                      <span>Completed ({completedTasks.length})</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="text-[11px] font-mono text-[var(--muted)] hover:text-[var(--danger)] cursor-pointer px-1.5 py-0.5 rounded-[var(--radius-sm)] transition-colors"
-                      title="Delete all completed one-off tasks"
-                      onClick={onClearCompletedOneOffs}
-                    >
-                      Clear
-                    </button>
-                  </div>
-
-                  {showCompletedTasks && (
-                    <ul className="mt-1">
-                      {completedTasks.map((entry) => (
-                        <li key={`oneoff-done-${entry.id}`} className="sn-plan-row group opacity-70">
-                          <button
-                            type="button"
-                            role="checkbox"
-                            className="sn-chk-btn"
-                            aria-label={`Mark ${entry.title} incomplete`}
-                            aria-checked={entry.done}
-                            onClick={() => onToggleOneOff(entry.id, !entry.done, entry.title)}
-                          >
-                            <span className="sn-chk-box" />
-                          </button>
-                          <div className="min-w-0 flex-1">
-                            <div className="text-[12.5px] line-through text-[var(--muted)] leading-snug">
-                              {entry.title}
-                            </div>
+                ) : (
+                  <ul>
+                    {topicGoalItems.map((entry) => (
+                      <li key={`topic-${entry.topicId}`} className="sn-plan-row">
+                        <button
+                          type="button"
+                          role="checkbox"
+                          className="sn-chk-btn"
+                          aria-label={`Mark ${entry.title} done`}
+                          aria-checked={entry.done}
+                          onClick={() => onToggleTopic(entry.topicId, !entry.done, entry.title)}
+                        >
+                          <span className="sn-chk-box" />
+                        </button>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[13px] text-[var(--ink)] leading-snug">
+                            {entry.title}
                           </div>
-                          <button
-                            type="button"
-                            className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity inline-flex items-center justify-center min-w-[28px] min-h-[28px] rounded-[var(--radius-sm)] text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer shrink-0"
-                            aria-label={`Delete ${entry.title}`}
-                            title="Delete task"
-                            onClick={() =>
-                              scheduleTaskDelete(entry.id, entry.title, async () => {
-                                await api.deleteOneOffTask(entry.id);
-                                await onDataChanged();
-                              })
-                            }
-                          >
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-                              <line x1="6" y1="6" x2="18" y2="18" />
-                              <line x1="18" y1="6" x2="6" y2="18" />
-                            </svg>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Roadmap Goals */}
-          {(planFilter === "all" || planFilter === "goals") && (
-            <div className="sn-plan-section">
-              <div className="sn-plan-section-title">Roadmap Goals</div>
-              {topicGoalItems.length === 0 ? (
-                <p className="text-[12px] text-[var(--muted)]">
-                  No active roadmap topics queued.
-                </p>
-              ) : (
-                <ul>
-                  {topicGoalItems.map((entry) => (
-                    <li key={`topic-${entry.topicId}`} className="sn-plan-row">
-                      <button
-                        type="button"
-                        role="checkbox"
-                        className="sn-chk-btn"
-                        aria-label={`Mark ${entry.title} done`}
-                        aria-checked={entry.done}
-                        onClick={() => onToggleTopic(entry.topicId, !entry.done, entry.title)}
-                      >
-                        <span className="sn-chk-box" />
-                      </button>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-[13px] text-[var(--ink)] leading-snug">
-                          {entry.title}
+                          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--muted)]">
+                            <span
+                              className="sn-swatch-dot"
+                              style={{ backgroundColor: entry.color }}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">
+                              {entry.roadmapName} · {entry.milestoneTitle}
+                            </span>
+                          </div>
                         </div>
-                        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--muted)]">
-                          <span
-                            className="sn-swatch-dot"
-                            style={{ backgroundColor: entry.color }}
-                            aria-hidden="true"
-                          />
-                          <span className="truncate">
-                            {entry.roadmapName} · {entry.milestoneTitle}
-                          </span>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className="sn-btn-quiet shrink-0"
-                        onClick={() => onFocusTopic(entry)}
-                      >
-                        Focus
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
+                        <button
+                          type="button"
+                          className="sn-btn-quiet shrink-0"
+                          onClick={() => afterDurationSave(() => onFocusTopic(entry))}
+                        >
+                          Focus
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
         </section>
       </div>
     </section>

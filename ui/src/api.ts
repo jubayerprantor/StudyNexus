@@ -22,6 +22,7 @@ import type {
   RoadmapSummary,
   ScheduleKind,
   ScheduleRecord,
+  ScheduleRepeat,
   SessionRecord,
   SettingsRecord,
   StreakPolicyState,
@@ -225,11 +226,14 @@ export const api = {
   getTimetableWeek: (weekOffset = 0) =>
     invoke<TimetableWeekView>("get_timetable_week", { weekOffset }),
   listSchedules: () => invoke<ScheduleRecord[]>("list_schedules"),
+  previewRepeatDates: (date: string, repeat: ScheduleRepeat) =>
+    invoke<string[]>("preview_repeat_dates", { date, repeat }),
   createSchedule: (input: {
     title: string;
     kind: ScheduleKind;
     daysOfWeek: number[];
     date?: string | null;
+    repeat?: ScheduleRepeat | null;
     startTime: string;
     endTime: string;
     roadmapId?: string | null;
@@ -242,6 +246,7 @@ export const api = {
       kind?: ScheduleKind;
       dayOfWeek?: number | null;
       date?: string | null;
+      repeat?: ScheduleRepeat | null;
       startTime?: string;
       endTime?: string;
       roadmapId?: string | null;

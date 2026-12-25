@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { api } from "../api";
+import { ConfirmButton } from "../components/ConfirmButton";
 import { RoadmapDetailView } from "../components/RoadmapDetailView";
+import { RoadmapMenu } from "../components/RoadmapMenu";
 import {
   CURATED_SWATCHES,
   type NextUpTopicItem,
@@ -8,9 +10,12 @@ import {
   type RoadmapSummary,
   type TimerMode,
 } from "../types";
+import type { PendingDeletes } from "../utils/delayedDelete";
 import { formatDuration, formatError } from "../utils/format";
+import { describeDeletion, roadmapActions } from "../utils/roadmapActions";
 
 interface RoadmapsScreenProps {
+  pendingDeletes: PendingDeletes;
   selectedRoadmapId: string | null;
   refreshSignal?: number;
   onSelectRoadmap: (roadmapId: string | null) => void;
@@ -38,6 +43,7 @@ Target Days:
 Additional Info (e.g. daily hours, focus areas, depth): `;
 
 export function RoadmapsScreen({
+  pendingDeletes,
   selectedRoadmapId,
   refreshSignal = 0,
   onSelectRoadmap,
@@ -48,8 +54,15 @@ export function RoadmapsScreen({
   onError,
 }: RoadmapsScreenProps) {
   const [tab, setTab] = useState<"active" | "archived" | "create">("active");
-  const [roadmaps, setRoadmaps] = useState<RoadmapSummary[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState<{ tab: string; roadmaps: RoadmapSummary[] } | null>(null);
+  // Only a tab switch shows the loading text. A refresh keeps the list and its scroll position.
+  const loading = loaded?.tab !== tab;
+  const roadmaps = loading ? [] : loaded.roadmaps;
+
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const selected = roadmaps.filter((r) => selectedIds.has(r.id));
 
   const [createMode, setCreateMode] = useState<"quick" | "markdown">("quick");
   const [name, setName] = useState("");
@@ -73,31 +86,39 @@ export function RoadmapsScreen({
   const topicsId = useId();
   const mdId = useId();
 
+  const loadSeqRef = useRef(0);
   const loadList = useCallback(async () => {
-    if (tab === "create") {
-      setLoading(false);
-      return;
-    }
+    if (tab === "create") return;
+    const seq = ++loadSeqRef.current;
     try {
       const list = await api.listRoadmaps(tab);
-      setRoadmaps(list);
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoaded({ tab, roadmaps: list });
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       onError(formatError(err));
-      setLoading(false);
+      setLoaded((prev) => (prev?.tab === tab ? prev : { tab, roadmaps: [] }));
     }
   }, [onError, tab]);
 
   useEffect(() => {
-    if (!selectedRoadmapId) {
-      setLoading(true);
-      void loadList();
-    }
+    if (!selectedRoadmapId) void loadList();
   }, [loadList, refreshSignal, selectedRoadmapId]);
+
+  const actions = roadmapActions({ onDataChanged, onNotify, onError });
+
+  const stopSelecting = () => {
+    setSelectMode(false);
+    setSelectedIds(new Set());
+  };
+  const switchTab = (next: typeof tab) => {
+    stopSelecting();
+    setTab(next);
+  };
 
   if (selectedRoadmapId) {
     return (
       <RoadmapDetailView
+        pendingDeletes={pendingDeletes}
         roadmapId={selectedRoadmapId}
         refreshSignal={refreshSignal}
         onBack={() => onSelectRoadmap(null)}
@@ -178,15 +199,6 @@ export function RoadmapsScreen({
     }
   };
 
-  const handleQuickPin = async (rm: RoadmapSummary) => {
-    try {
-      await api.updateRoadmap(rm.id, { isPinned: !rm.isPinned });
-      await Promise.all([loadList(), onDataChanged()]);
-    } catch (err) {
-      onError(formatError(err));
-    }
-  };
-
   return (
     <section className="sn-screen-fit" aria-labelledby={headingId}>
       <header className="mb-3 flex flex-wrap items-end justify-between gap-4">
@@ -196,6 +208,16 @@ export function RoadmapsScreen({
             Learning roadmaps
           </h1>
         </div>
+        {tab !== "create" && (roadmaps.length > 0 || selectMode) && (
+          <button
+            type="button"
+            className="sn-btn"
+            aria-pressed={selectMode}
+            onClick={() => (selectMode ? stopSelecting() : setSelectMode(true))}
+          >
+            {selectMode ? "Done selecting" : "Select"}
+          </button>
+        )}
       </header>
 
       <div role="tablist" aria-label="Roadmap views" className="sn-mode-bar mb-5">
@@ -204,7 +226,7 @@ export function RoadmapsScreen({
           role="tab"
           aria-selected={tab === "active"}
           className="sn-mode-tab"
-          onClick={() => setTab("active")}
+          onClick={() => switchTab("active")}
         >
           Active
         </button>
@@ -213,7 +235,7 @@ export function RoadmapsScreen({
           role="tab"
           aria-selected={tab === "archived"}
           className="sn-mode-tab"
-          onClick={() => setTab("archived")}
+          onClick={() => switchTab("archived")}
         >
           Archived
         </button>
@@ -222,11 +244,69 @@ export function RoadmapsScreen({
           role="tab"
           aria-selected={tab === "create"}
           className="sn-mode-tab"
-          onClick={() => setTab("create")}
+          onClick={() => switchTab("create")}
         >
           Create
         </button>
       </div>
+
+      {selectMode && tab !== "create" && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2">
+          <div className="flex items-center gap-3 text-xs">
+            <span className="font-mono tabular-nums">{selected.length} selected</span>
+            <button
+              type="button"
+              className="sn-btn-quiet"
+              onClick={() =>
+                setSelectedIds(
+                  selected.length === roadmaps.length
+                    ? new Set()
+                    : new Set(roadmaps.map((r) => r.id)),
+                )
+              }
+            >
+              {selected.length === roadmaps.length
+                ? "Clear selection"
+                : `Select all (${roadmaps.length})`}
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {tab === "active" ? (
+              <button
+                type="button"
+                className="sn-btn"
+                disabled={selected.length === 0}
+                onClick={() => void actions.archive(selected, stopSelecting)}
+              >
+                Archive selected
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="sn-btn"
+                  disabled={selected.length === 0}
+                  onClick={() => void actions.restore(selected, stopSelecting)}
+                >
+                  Restore selected
+                </button>
+                <ConfirmButton
+                  // A changed selection must be confirmed again.
+                  key={selected.map((r) => r.id).join()}
+                  label="Delete permanently"
+                  confirmLabel="Confirm delete"
+                  disabled={selected.length === 0}
+                  onArmedChange={setConfirmingDelete}
+                  onConfirm={() => void actions.remove(selected, stopSelecting)}
+                />
+              </>
+            )}
+          </div>
+          {confirmingDelete && selected.length > 0 && (
+            <p className="basis-full text-xs text-[var(--danger)]">{describeDeletion(selected)}</p>
+          )}
+        </div>
+      )}
 
       {tab === "create" ? (
         <div className="sn-screen-scroll-pane">
@@ -282,6 +362,7 @@ export function RoadmapsScreen({
                       Roadmap name
                     </label>
                     <input
+                      autoComplete="off"
                       id={nameId}
                       type="text"
                       dir="auto"
@@ -303,6 +384,7 @@ export function RoadmapsScreen({
                         Target days
                       </label>
                       <input
+                        autoComplete="off"
                         id={daysId}
                         type="number"
                         min={1}
@@ -353,6 +435,7 @@ export function RoadmapsScreen({
                       Description (optional)
                     </label>
                     <input
+                      autoComplete="off"
                       id={descId}
                       type="text"
                       className="sn-input"
@@ -385,6 +468,7 @@ export function RoadmapsScreen({
                         Columns: Day · Milestone · Objective · Topics ([ ] / [x]) · Duration
                       </p>
                       <textarea
+                        autoComplete="off"
                         id={mdId}
                         className="sn-textarea font-mono text-[13px] leading-6 p-3.5"
                         placeholder={
@@ -425,6 +509,7 @@ export function RoadmapsScreen({
                       First milestone topics (optional, comma-separated)
                     </label>
                     <input
+                      autoComplete="off"
                       id={topicsId}
                       type="text"
                       className="sn-input"
@@ -551,6 +636,22 @@ export function RoadmapsScreen({
                     : 0;
                 return (
                   <li key={rm.id} className="sn-nextup-row">
+                    {selectMode && (
+                      <label className="sn-chk">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${rm.name}`}
+                          checked={selectedIds.has(rm.id)}
+                          onChange={(e) => {
+                            const next = new Set(selectedIds);
+                            if (e.target.checked) next.add(rm.id);
+                            else next.delete(rm.id);
+                            setSelectedIds(next);
+                          }}
+                        />
+                        <span className="sn-chk-box" aria-hidden="true" />
+                      </label>
+                    )}
                     <span
                       className="sn-swatch-dot"
                       style={{ backgroundColor: rm.color }}
@@ -559,7 +660,7 @@ export function RoadmapsScreen({
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-baseline gap-2">
                         <span className="font-medium">{rm.name}</span>
-                        <span className="section-lbl">{rm.status}</span>
+                        {rm.status !== "active" && <span className="section-lbl">{rm.status}</span>}
                       </div>
                       <div className="mt-0.5 text-xs text-[var(--muted)] tabular">
                         {rm.completedTopics}/{rm.totalTopics} topics ·{" "}
@@ -580,24 +681,51 @@ export function RoadmapsScreen({
                       </span>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      {tab === "active" && (
+                    {!selectMode && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        {tab === "active" ? (
+                          <button
+                            type="button"
+                            className="sn-btn-quiet sn-pin-btn"
+                            aria-pressed={rm.isPinned}
+                            aria-label={`Pin ${rm.name} to sidebar`}
+                            title={rm.isPinned ? "Unpin from sidebar" : "Pin to sidebar"}
+                            onClick={() => void actions.togglePin(rm)}
+                          >
+                            <svg
+                              width="16"
+                              height="16"
+                              viewBox="0 0 24 24"
+                              fill={rm.isPinned ? "currentColor" : "none"}
+                              stroke="currentColor"
+                              strokeWidth="1.5"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              aria-hidden="true"
+                            >
+                              <path d="M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6z" />
+                              <path d="M12 15v5" />
+                            </svg>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="sn-btn-quiet"
+                            onClick={() => void actions.restore([rm])}
+                          >
+                            Restore
+                          </button>
+                        )}
                         <button
                           type="button"
-                          className="sn-btn-quiet"
-                          onClick={() => void handleQuickPin(rm)}
+                          className="sn-btn"
+                          onClick={() => onSelectRoadmap(rm.id)}
                         >
-                          {rm.isPinned ? "Unpin" : "Pin to Top"}
+                          Open
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        className="sn-btn"
-                        onClick={() => onSelectRoadmap(rm.id)}
-                      >
-                        Open
-                      </button>
-                    </div>
+                        <RoadmapMenu roadmap={rm} actions={actions} />
+                      </div>
+                    )}
                   </li>
                 );
               })}

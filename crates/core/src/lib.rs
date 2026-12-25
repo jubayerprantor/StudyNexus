@@ -6,6 +6,7 @@
 pub mod calendar;
 pub mod parser;
 pub mod quotes;
+pub mod repeat;
 pub mod stats;
 pub mod streak;
 pub mod timer;

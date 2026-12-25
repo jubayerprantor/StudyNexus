@@ -117,7 +117,7 @@
   --text-primary: #181817;
   --text-main: #181817;
   --text-secondary: #4A4945;
-  --text-muted: #73716A;
+  --text-muted: #5F5D57;
 
   --accent: #C84B31;
   --accent-hover: #B23F27;
@@ -127,8 +127,8 @@
   --btn-primary-ink: #F4F2ED;
   --btn-primary-hover: #B23F27;
 
-  --danger: #C0392B;
-  --danger-soft: rgba(192, 57, 43, 0.1);
+  --danger: #B03024;
+  --danger-soft: rgba(176, 48, 36, 0.1);
   --amber: #9A5B13;
   --amber-soft: rgba(154, 91, 19, 0.12);
   --overlay: rgba(20, 20, 19, 0.35);
@@ -140,13 +140,13 @@
   --active-nav-bg: #E6E3DC;
   --ink: #181817;
   --ink-secondary: #4A4945;
-  --ink-muted: #73716A;
-  --muted-soft: #73716A;
+  --ink-muted: #5F5D57;
+  --muted-soft: #5F5D57;
 
   --sidebar-surface: #F4F2ED;
   --sidebar-ink: #181817;
   --sidebar-secondary: #4A4945;
-  --sidebar-muted: #73716A;
+  --sidebar-muted: #5F5D57;
   --sidebar-hover: #E1DDD4;
   --sidebar-border: #E5E1D8;
   --sidebar-border-strong: #C6C1B5;
@@ -155,7 +155,7 @@
   --bg-subtle: #EAE7DF;
   --bg-hover: #E1DDD4;
   --bg-active: #E6E3DC;
-  --muted: #73716A;
+  --muted: #5F5D57;
   --running: #C84B31;
   --surface-inverse: #181817;
   --ink-inverse: #F4F2ED;
@@ -759,8 +759,7 @@
 /* Today Layout (Unboxed 2-Column Editorial Split) */
 .sn-today-shell {
   inline-size: 100%;
-  block-size: 100%;
-  min-block-size: 0;
+  min-block-size: 100%;
   display: flex;
   flex-direction: column;
 }
@@ -790,10 +789,11 @@
   max-inline-size: 62ch;
 }
 
+/* Fills the window. The timer side sets the least height, below which the page scrolls. */
 .sn-today-grid {
-  flex: 1;
-  min-block-size: 0;
+  flex: 1 0 auto;
   display: grid;
+  grid-template-rows: minmax(min-content, 1fr);
   grid-template-columns: minmax(0, 1.35fr) 1px minmax(280px, 0.9fr);
   gap: var(--section-gap);
   align-items: stretch;
@@ -806,10 +806,28 @@
   min-block-size: 360px;
 }
 
-.sn-plan-rail {
+.sn-today-timer {
+  display: flex;
+  flex-direction: column;
   min-inline-size: 0;
+}
+
+/* `contain: size` keeps a long plan from making the page taller. It scrolls instead. */
+.sn-plan-rail {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  contain: size;
+}
+
+/* The sections share the height. One that needs more takes it from the others. */
+.sn-plan-body {
+  flex: 1;
   min-block-size: 0;
   overflow-y: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: minmax(min-content, 1fr);
   padding-inline-end: 0.375rem;
 }
 
@@ -936,13 +954,184 @@
   cursor: not-allowed;
 }
 
+.sn-session-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  font-size: 0.875rem;
+  color: var(--text-main);
+}
+
+.sn-timer-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1.5rem;
+  margin-block-start: 0.5rem;
+}
+
+.sn-timer-clock {
+  container-type: inline-size;
+}
+
+.sn-timer-actions {
+  display: grid;
+  grid-template-columns: repeat(2, 8.25rem);
+  gap: 0.5rem;
+}
+
+.sn-timer-actions .sn-btn {
+  padding-inline: 0.5rem;
+  white-space: nowrap;
+}
+
+.sn-btn-danger.sn-btn-armed,
+.sn-btn-danger.sn-btn-armed:hover:not(:disabled) {
+  background-color: var(--danger);
+  border-color: var(--danger);
+  color: var(--canvas-bg);
+}
+
+/* Menus are placed by script, next to the button that opens them. */
+.sn-menu {
+  position: fixed;
+  z-index: 60;
+  inline-size: 15rem;
+  padding: 0.25rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--surface);
+  color: var(--text-main);
+}
+
+.sn-menu-item {
+  display: block;
+  inline-size: 100%;
+  min-block-size: 40px;
+  padding-inline: 0.625rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font-size: 0.8125rem;
+  text-align: start;
+  cursor: pointer;
+}
+
+.sn-menu-item:hover,
+.sn-menu-item:focus-visible {
+  background-color: var(--hover-bg);
+}
+
+.sn-menu-item-danger {
+  color: var(--danger);
+}
+
+.sn-menu-item-danger[data-armed="true"] {
+  background-color: var(--danger);
+  color: var(--canvas-bg);
+  font-weight: 500;
+}
+
+.sn-menu-note:not(:empty) {
+  padding: 0.5rem 0.625rem;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--text-main);
+}
+
+.sn-pin-btn[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+.sn-topic-picker {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  margin-block-start: 1.25rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.sn-topic-search {
+  padding: 0.625rem;
+  border-block-end: 1px solid var(--border);
+}
+
+.sn-topic-list {
+  position: relative;
+  flex: 1 1 0;
+  min-block-size: 7.5rem;
+  overflow-y: auto;
+  padding-block-end: 0.375rem;
+}
+
+.sn-topic-list:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.sn-topic-group {
+  position: sticky;
+  inset-block-start: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  block-size: 32px;
+  padding-inline: 0.75rem;
+  background-color: var(--canvas-bg);
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.sn-topic-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-block-size: 36px;
+  padding-inline: 0.75rem;
+  font-size: 0.8125rem;
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+.sn-topic-milestone {
+  flex-shrink: 0;
+  max-inline-size: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.sn-topic-option:hover,
+.sn-topic-picker:focus-within .sn-topic-option[data-active="true"] {
+  background-color: var(--surface-hover);
+}
+
+.sn-topic-option[aria-selected="true"] {
+  background-color: var(--sidebar-active);
+  font-weight: 600;
+}
+
+.sn-topic-picker:focus-within .sn-topic-option[data-active="true"] {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+/* The digits fill their space, so a longer time such as 01:30:00 gets smaller digits. */
 .sn-timer-digits {
   font-family: var(--font-mono);
-  font-size: clamp(4rem, 7.5cqi, 7rem);
+  font-size: clamp(2.25rem, calc(100cqi / (var(--clock-chars, 5) * 0.57)), 9.5rem);
+  white-space: nowrap;
   font-weight: 600;
   letter-spacing: -0.04em;
   line-height: 1.05;
-  margin-block: 0.75rem clamp(1.25rem, 2.2cqi, 2rem);
   color: var(--text-main);
 }
 
@@ -1082,6 +1271,16 @@
 .sn-btn-quiet:hover:not(:disabled) {
   color: var(--ink);
   background-color: var(--hover-bg);
+}
+
+/* A class, because the colour in .sn-btn-quiet overrides Tailwind text utilities. */
+.sn-btn-quiet-danger,
+.sn-btn-quiet-danger:hover:not(:disabled) {
+  color: var(--danger);
+}
+
+.sn-btn-quiet-danger:hover:not(:disabled) {
+  background-color: var(--danger-soft);
 }
 
 .sn-input {
@@ -1483,12 +1682,19 @@ dialog.sn-cmd-dialog::backdrop {
 
 .sn-heatmap-labels {
   display: grid;
-  grid-template-rows: repeat(7, 1fr);
+  grid-template-rows: repeat(7, 16px);
   gap: 0.375rem;
+  align-items: center;
   font-size: 0.625rem;
   color: var(--ink-muted);
   line-height: 1;
 }
+
+/* Rows run Sunday to Saturday, and only every other day has a label. */
+.sn-heatmap-labels > :nth-child(1) { grid-row: 1; }
+.sn-heatmap-labels > :nth-child(2) { grid-row: 3; }
+.sn-heatmap-labels > :nth-child(3) { grid-row: 5; }
+.sn-heatmap-labels > :nth-child(4) { grid-row: 7; }
 
 .sn-heatmap-grid {
   display: grid;
@@ -1730,16 +1936,23 @@ dialog.sn-cmd-dialog::backdrop {
 }
 
 @container (max-width: 820px) {
-  .sn-today-shell {
-    block-size: auto;
-  }
-
   .sn-today-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
     gap: 1.75rem;
   }
 
+  .sn-topic-list {
+    flex: none;
+    block-size: 11rem;
+  }
+
   .sn-plan-rail {
+    contain: none;
+  }
+
+  .sn-plan-body {
+    grid-auto-rows: auto;
     overflow-y: visible;
     padding-inline-end: 0;
   }
@@ -1774,8 +1987,15 @@ dialog.sn-cmd-dialog::backdrop {
 
   .sn-sidebar-nav-group {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem 0.5rem;
+    justify-content: space-between;
+    gap: 0.25rem;
+  }
+
+  /* The menu sits above the page here, so it keeps to two rows and leaves room for the page. */
+  .sn-pin-scroll,
+  .sn-sidebar-footer,
+  .sn-nav-badge {
+    display: none;
   }
 
   .sn-nav-link {
@@ -1785,6 +2005,21 @@ dialog.sn-cmd-dialog::backdrop {
 
   .sn-main {
     padding: 1.5rem 1.25rem 2.5rem;
+  }
+}
+
+/* A short window, or a high zoom, leaves no room for a scroll area inside the page.
+   The whole page scrolls instead. */
+@media (max-height: 560px) {
+  .sn-screen-fit {
+    block-size: auto;
+  }
+
+  .sn-screen-scroll-pane,
+  .sn-table-scroll,
+  .sn-settings-body {
+    flex: none;
+    block-size: auto;
   }
 }
 

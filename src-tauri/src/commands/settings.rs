@@ -23,17 +23,16 @@ pub fn update_settings<R: Runtime>(
     state: State<'_, AppState>,
     input: UpdateSettingsInput,
 ) -> Result<SettingsRecord, CommandError> {
-    let (updated, cleaned) = {
+    let updated = {
         let db = state.lock_db()?;
         let updated = settings_repo::update_settings(db.conn(), input)?;
-        let cleaned = today_repo::cleanup_completed_one_off_tasks(db.conn(), Utc::now())?;
-        (updated, cleaned)
+        today_repo::cleanup_completed_one_off_tasks(db.conn(), Utc::now())?;
+        updated
     };
     let timer_payload = state.timer.sync_from_settings(&updated)?;
     let _ = app.emit("timer:state", &timer_payload);
-    if cleaned > 0 {
-        let _ = app.emit("data:changed", ());
-    }
+    // The companion widget shows settings too, such as the time format.
+    let _ = app.emit("data:changed", ());
     Ok(updated)
 }
 

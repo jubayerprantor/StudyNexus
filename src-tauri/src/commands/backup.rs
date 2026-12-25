@@ -11,6 +11,7 @@ use crate::db::backup_repo::{self, BackupImportSummary, ImportMode, RestoreDiffP
 use crate::desktop;
 use crate::state::AppState;
 
+use super::timer::unlink_deleted;
 use super::CommandError;
 
 fn err_internal(msg: impl ToString) -> CommandError {
@@ -48,22 +49,35 @@ fn maybe_restore_themes_and_emit<R: Runtime>(
     }
 }
 
-fn maybe_write_safety_backup_if_replace<R: Runtime>(
-    app: &AppHandle<R>,
-    conn: &rusqlite::Connection,
-    mode: ImportMode,
-) -> Result<(), CommandError> {
-    if mode != ImportMode::Replace {
-        return Ok(());
+type BackupThemes = (Option<Vec<desktop::BackupCustomTheme>>, Option<String>);
+
+fn themes_for_backup<R: Runtime>(app: &AppHandle<R>) -> BackupThemes {
+    match (app.path().app_data_dir(), app.path().app_config_dir()) {
+        (Ok(data_dir), Ok(cfg_dir)) => desktop::collect_themes_for_backup(&data_dir, &cfg_dir),
+        _ => (None, None),
     }
+}
+
+/// Imports a backup, saving the current data first when it is about to be replaced.
+fn import_backup<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &AppState,
+    raw_json: &str,
+    mode: ImportMode,
+) -> Result<BackupImportSummary, CommandError> {
     let app_data_dir = app.path().app_data_dir().map_err(err_internal)?;
-    let (themes, active) = match app.path().app_config_dir() {
-        Ok(cfg_dir) => desktop::collect_themes_for_backup(&app_data_dir, &cfg_dir),
-        Err(_) => (None, None),
-    };
-    backup_sync::write_pre_restore_safety_backup(&app_data_dir, conn, Utc::now(), themes, active)
-        .map_err(err_internal)?;
-    Ok(())
+    let (themes, active) = themes_for_backup(app);
+    let summary = backup_sync::import_with_safety_backup(
+        &app_data_dir,
+        state.lock_db()?.conn_mut(),
+        raw_json,
+        mode,
+        Utc::now(),
+        themes,
+        active,
+    )?;
+    unlink_deleted(app, state);
+    Ok(summary)
 }
 
 #[tauri::command]
@@ -71,10 +85,7 @@ pub fn export_backup_json<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
 ) -> Result<String, CommandError> {
-    let (themes, active) = match (app.path().app_data_dir(), app.path().app_config_dir()) {
-        (Ok(data_dir), Ok(cfg_dir)) => desktop::collect_themes_for_backup(&data_dir, &cfg_dir),
-        _ => (None, None),
-    };
+    let (themes, active) = themes_for_backup(&app);
     let db = state.lock_db()?;
     Ok(backup_repo::export_backup_json_with_themes(
         db.conn(),
@@ -91,11 +102,7 @@ pub fn import_backup_json<R: Runtime>(
     raw_json: String,
     mode: ImportMode,
 ) -> Result<BackupImportSummary, CommandError> {
-    let summary = {
-        let mut db = state.lock_db()?;
-        maybe_write_safety_backup_if_replace(&app, db.conn(), mode)?;
-        backup_repo::import_backup_json(db.conn_mut(), &raw_json, mode, Utc::now())?
-    };
+    let summary = import_backup(&app, &state, &raw_json, mode)?;
     maybe_restore_themes_and_emit(&app, &raw_json, mode == ImportMode::Replace);
     let _ = app.emit("backup-sync:changed", ());
     let _ = app.emit("data:changed", ());
@@ -264,11 +271,7 @@ pub fn configure_local_sync<R: Runtime>(
     cfg.local_sync_enabled = enabled;
     if let Some(d) = dir {
         let trimmed = d.trim();
-        cfg.local_sync_dir = if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_string())
-        };
+        cfg.set_local_sync_dir((!trimmed.is_empty()).then(|| trimmed.to_string()));
     }
     if cfg.local_sync_enabled && cfg.local_sync_dir.is_none() {
         return Err(err_internal(
@@ -313,14 +316,11 @@ pub async fn sync_backups_now<R: Runtime>(
     target: Option<String>,
 ) -> Result<SyncExecutionResult, CommandError> {
     let app_data_dir = app.path().app_data_dir().map_err(err_internal)?;
-    let mut cfg = backup_sync::load_sync_config(&app_data_dir);
-    let (themes, active) = match (app.path().app_data_dir(), app.path().app_config_dir()) {
-        (Ok(data_dir), Ok(cfg_dir)) => desktop::collect_themes_for_backup(&data_dir, &cfg_dir),
-        _ => (None, None),
-    };
-    let (filename, gz_bytes) = {
+    let cfg = backup_sync::load_sync_config(&app_data_dir);
+    let (themes, active) = themes_for_backup(&app);
+    let snapshot = {
         let db = state.lock_db()?;
-        backup_sync::build_compressed_snapshot_with_themes(db.conn(), Utc::now(), themes, active)?
+        backup_sync::build_snapshot(db.conn(), Utc::now(), themes, active)?
     };
 
     let want_local = matches!(target.as_deref(), None | Some("all") | Some("local"));
@@ -329,10 +329,8 @@ pub async fn sync_backups_now<R: Runtime>(
     let mut local_written = false;
     if want_local && (target.as_deref() == Some("local") || cfg.local_sync_enabled) {
         if let Some(ref dir) = cfg.local_sync_dir {
-            backup_sync::write_local_snapshot_and_rotate(Path::new(dir), &filename, &gz_bytes)
+            backup_sync::save_local_snapshot(&app_data_dir, Path::new(dir), &snapshot)
                 .map_err(err_internal)?;
-            cfg.last_local_synced_at = Some(Utc::now().to_rfc3339());
-            backup_sync::save_sync_config(&app_data_dir, &cfg).map_err(err_internal)?;
             local_written = true;
         } else if target.as_deref() == Some("local") {
             return Err(err_internal("No local sync folder configured."));
@@ -341,7 +339,7 @@ pub async fn sync_backups_now<R: Runtime>(
 
     let mut gdrive_uploaded = false;
     if want_gdrive && cfg.gdrive_connected {
-        backup_sync::upload_snapshot_to_gdrive(&app_data_dir, &filename, &gz_bytes)
+        backup_sync::save_gdrive_snapshot(&app_data_dir, &snapshot)
             .await
             .map_err(err_internal)?;
         gdrive_uploaded = true;
@@ -370,11 +368,7 @@ pub fn restore_latest_local_backup<R: Runtime>(
         .ok_or_else(|| err_internal("No local sync folder configured."))?;
     let raw_json =
         backup_sync::read_latest_local_snapshot_json(Path::new(&dir)).map_err(err_internal)?;
-    let summary = {
-        let mut db = state.lock_db()?;
-        maybe_write_safety_backup_if_replace(&app, db.conn(), mode)?;
-        backup_repo::import_backup_json(db.conn_mut(), &raw_json, mode, Utc::now())?
-    };
+    let summary = import_backup(&app, &state, &raw_json, mode)?;
     maybe_restore_themes_and_emit(&app, &raw_json, mode == ImportMode::Replace);
     let _ = app.emit("backup-sync:changed", ());
     let _ = app.emit("data:changed", ());
@@ -493,11 +487,7 @@ pub async fn restore_gdrive_snapshot<R: Runtime>(
                 return Err(err_internal(err));
             }
         };
-    let summary = {
-        let mut db = state.lock_db()?;
-        maybe_write_safety_backup_if_replace(&app, db.conn(), mode)?;
-        backup_repo::import_backup_json(db.conn_mut(), &raw_json, mode, Utc::now())?
-    };
+    let summary = import_backup(&app, &state, &raw_json, mode)?;
     maybe_restore_themes_and_emit(&app, &raw_json, mode == ImportMode::Replace);
     let _ = app.emit("backup-sync:changed", ());
     let _ = app.emit("data:changed", ());
@@ -519,12 +509,12 @@ pub fn undo_last_replace<R: Runtime>(
     state: State<'_, AppState>,
 ) -> Result<BackupImportSummary, CommandError> {
     let app_data_dir = app.path().app_data_dir().map_err(err_internal)?;
-    let (_name, raw_json) =
-        backup_sync::read_latest_safety_backup_json(&app_data_dir).map_err(err_internal)?;
-    let summary = {
+    let (themes, active) = themes_for_backup(&app);
+    let (raw_json, summary) = {
         let mut db = state.lock_db()?;
-        backup_repo::import_backup_json(db.conn_mut(), &raw_json, ImportMode::Replace, Utc::now())?
+        backup_sync::undo_last_replace(&app_data_dir, db.conn_mut(), Utc::now(), themes, active)?
     };
+    unlink_deleted(&app, &state);
     maybe_restore_themes_and_emit(&app, &raw_json, true);
     let _ = app.emit("backup-sync:changed", ());
     let _ = app.emit("data:changed", ());
@@ -537,10 +527,7 @@ pub fn clear_all_local_data<R: Runtime>(
     state: State<'_, AppState>,
 ) -> Result<(), CommandError> {
     let app_data_dir = app.path().app_data_dir().map_err(err_internal)?;
-    let (themes, active) = match app.path().app_config_dir() {
-        Ok(cfg_dir) => desktop::collect_themes_for_backup(&app_data_dir, &cfg_dir),
-        Err(_) => (None, None),
-    };
+    let (themes, active) = themes_for_backup(&app);
     let db_arc = state.db_arc();
     // 1. Write a pre-wipe safety backup before deleting SQLite data.
     {
@@ -561,6 +548,7 @@ pub fn clear_all_local_data<R: Runtime>(
         let mut db = state.lock_db()?;
         backup_repo::clear_all_local_data(db.conn_mut(), Utc::now())?;
     }
+    unlink_deleted(&app, &state);
     // 4. Clear Google Drive credentials and sync metadata.
     backup_sync::clear_gdrive_auth_state(&app_data_dir);
     let _ = app.emit("timer:state", &state.timer.get_state(&db_arc)?);

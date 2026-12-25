@@ -256,3 +256,42 @@ fn tauri_commands_end_to_end_ipc_harness() {
     let exported_str = exported_json.as_str().unwrap();
     assert!(exported_str.contains("studynexus-desktop-1.0"));
 }
+
+#[test]
+fn deleting_the_linked_topic_or_roadmap_updates_the_running_timer() {
+    let (_app, webview) = setup_test_webview();
+    let detail = invoke_ipc(
+        &webview,
+        "create_roadmap",
+        json!({ "input": {
+            "name": "Algorithms",
+            "milestones": [{ "title": "Graphs", "topics": [{ "title": "BFS" }] }]
+        }}),
+    )
+    .unwrap();
+    let detail: RoadmapDetail = serde_json::from_value(detail).unwrap();
+    let roadmap_id = &detail.roadmap.id;
+    let topic_id = &detail.milestones[0].topics[0].id;
+    invoke_ipc(&webview, "timer_start", json!({})).unwrap();
+    invoke_ipc(
+        &webview,
+        "timer_configure_session",
+        json!({ "input": { "title": "BFS", "roadmapId": roadmap_id, "topicId": topic_id } }),
+    )
+    .unwrap();
+
+    invoke_ipc(&webview, "delete_topic", json!({ "topicId": topic_id })).unwrap();
+    let state = invoke_ipc(&webview, "timer_get_state", json!({})).unwrap();
+    assert_eq!(state["topicId"], Value::Null);
+    assert_eq!(state["roadmapId"], json!(roadmap_id));
+
+    invoke_ipc(
+        &webview,
+        "delete_roadmap_permanently",
+        json!({ "roadmapId": roadmap_id }),
+    )
+    .unwrap();
+    let state = invoke_ipc(&webview, "timer_get_state", json!({})).unwrap();
+    assert_eq!(state["roadmapId"], Value::Null);
+    assert_eq!(state["isRunning"], json!(true));
+}
