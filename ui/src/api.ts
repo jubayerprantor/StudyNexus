@@ -295,7 +295,8 @@ export const api = {
   }) => invoke<TimerActionResult>("timer_configure_session", { input }),
   timerRecordInterruption: () => invoke<TimerActionResult>("timer_record_interruption"),
   timerSkipBreak: () => invoke<TimerActionResult>("timer_skip_break"),
-  closeFloatWindow: () => invoke<void>("close_float_window"),
+  /** Shows the main window in place of the widget, in fullscreen if asked. */
+  closeFloatWindow: (fullscreen = false) => invoke<void>("close_float_window", { fullscreen }),
   toggleFloatWindow: () => invoke<boolean>("toggle_float_window"),
   setFloatExpanded: (expanded: boolean) => invoke<void>("set_float_expanded", { expanded }),
   isFloatWindowOpen: () => invoke<boolean>("is_float_window_open"),
@@ -370,6 +371,10 @@ export const api = {
     listen("data:changed", () => cb()),
   onFloatState: (cb: (open: boolean) => void): Promise<UnlistenFn> =>
     listen<boolean>("float:state", (e) => cb(e.payload)),
+  /** Asks the main window to replace the widget with the fullscreen timer. */
+  requestFullscreen: (): Promise<void> => emit("fullscreen:open"),
+  onFullscreenRequested: (cb: () => void): Promise<UnlistenFn> =>
+    listen("fullscreen:open", () => cb()),
   emitThemeChanged: (theme: ActiveThemeState): Promise<void> =>
     emit("theme:changed", theme),
   onThemeChanged: (cb: (theme: ActiveThemeState) => void): Promise<UnlistenFn> =>

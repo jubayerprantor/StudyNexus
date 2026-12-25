@@ -1061,6 +1061,8 @@
 
 .sn-plan-row:hover .sn-reveal,
 .sn-plan-row:focus-within .sn-reveal,
+.sn-widget-plan-row:hover .sn-reveal,
+.sn-widget-plan-row:focus-within .sn-reveal,
 .sn-plan-section:hover .sn-plan-section-title .sn-reveal,
 .sn-reveal:focus-within,
 .sn-reveal:focus-visible {
@@ -1920,16 +1922,22 @@ dialog.sn-cmd-dialog::backdrop {
   background-color: var(--hover-bg);
 }
 
-/* Toast — bottom-left avoids colliding with Windows bottom-right OS notifications */
+/* At the bottom centre of the page: Windows shows its own notifications at the bottom right. */
 .sn-toast-host {
   position: fixed;
-  inset-block-end: 1.5rem;
-  inset-inline-start: 1.5rem;
+  inset-block-end: 1.25rem;
+  inset-inline: var(--sidebar-w) 0;
   z-index: 100;
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 0.5rem;
-  max-inline-size: 24rem;
+  padding-inline: 1rem;
+  pointer-events: none;
+}
+
+.sn-toast-host[data-full-width="true"] {
+  inset-inline-start: 0;
 }
 
 .sn-toast {
@@ -1937,7 +1945,9 @@ dialog.sn-cmd-dialog::backdrop {
   border-radius: var(--radius-md);
   background-color: var(--card-bg);
   color: var(--ink);
-  padding: 0.75rem 1rem;
+  max-inline-size: min(36rem, 100%);
+  padding: 0.25rem 0.375rem 0.25rem 0.875rem;
+  pointer-events: auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2415,6 +2425,10 @@ dialog.sn-cmd-dialog::backdrop {
   .sn-main {
     padding: 1.5rem 1.25rem 2.5rem;
   }
+
+  .sn-toast-host {
+    inset-inline-start: 0;
+  }
 }
 
 /* A short window, or a high zoom, leaves no room for a scroll area inside the page.
@@ -2524,8 +2538,7 @@ dialog.sn-cmd-dialog::backdrop {
   align-items: center;
   gap: 0.5rem;
   min-inline-size: 0;
-  min-block-size: 20px;
-  cursor: grab;
+  block-size: 20px;
 }
 
 .sn-widget-swatch {
@@ -2552,6 +2565,8 @@ dialog.sn-cmd-dialog::backdrop {
 }
 
 .sn-widget-plan {
+  container-type: size;
+  position: relative;
   flex: 1;
   min-block-size: 0;
   overflow-y: auto;
@@ -2573,6 +2588,74 @@ dialog.sn-cmd-dialog::backdrop {
   gap: 0.5rem;
   padding-block: 0.375rem;
   min-inline-size: 0;
+}
+
+.sn-widget-plan-row[data-active="true"] {
+  background-color: var(--accent-soft);
+}
+
+.sn-widget-studying {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sn-widget-studying:disabled {
+  cursor: default;
+}
+
+/* Stays in view at either end, so that a long list of tasks cannot hide the search. */
+.sn-widget-goals-head {
+  position: sticky;
+  inset-block: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding-block: 0.25rem;
+  background-color: var(--canvas-bg);
+}
+
+.sn-widget-goals-head .sn-widget-plan-title {
+  flex: none;
+  margin: 0;
+}
+
+/* Tall enough to scroll up to the search, even with one result. */
+.sn-widget-goals[data-searching="true"] {
+  min-block-size: calc(100cqb - 2.5rem);
+}
+
+.sn-widget-search {
+  min-inline-size: 0;
+  min-block-size: 32px;
+  padding-block: 0.25rem;
+  padding-inline: 0.5rem;
+  font-size: 0.8125rem;
+}
+
+.sn-widget-name-btn {
+  inline-size: 100%;
+  padding: 0.625rem 0.375rem;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+  text-align: start;
+  cursor: pointer;
+}
+
+.sn-widget-name-btn:hover {
+  background-color: var(--surface-hover);
 }
 
 .sn-widget-chk-btn {

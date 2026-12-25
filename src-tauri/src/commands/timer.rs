@@ -186,7 +186,10 @@ pub fn timer_skip_break<R: Runtime>(
 }
 
 #[tauri::command]
-pub async fn close_float_window<R: Runtime>(app: AppHandle<R>) -> Result<(), CommandError> {
-    crate::desktop::close_float_window(&app);
+pub async fn close_float_window<R: Runtime>(
+    app: AppHandle<R>,
+    fullscreen: bool,
+) -> Result<(), CommandError> {
+    crate::desktop::replace_float_with_main(&app, fullscreen);
     Ok(())
 }

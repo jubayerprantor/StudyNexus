@@ -13,6 +13,11 @@ use crate::timer::{TimerActionResult, TimerSyncPayload};
 pub const TRAY_ID: &str = "main-tray";
 
 static FLOAT_POSITION: std::sync::Mutex<Option<(f64, f64)>> = std::sync::Mutex::new(None);
+/// Where opening the checklist moved the widget to, and where it was before (logical y).
+static FLOAT_MOVED_UP: std::sync::Mutex<Option<(f64, f64)>> = std::sync::Mutex::new(None);
+const FLOAT_WIDTH: f64 = 364.0;
+const FLOAT_COMPACT_HEIGHT: f64 = 132.0;
+const FLOAT_EXPANDED_HEIGHT: f64 = 420.0;
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,7 +72,8 @@ fn write_main_window_state(app_data_dir: &std::path::Path, state: &MainWindowSta
 pub fn capture_main_window_state<R: Runtime>(win: &tauri::WebviewWindow<R>) {
     let visible = win.is_visible().unwrap_or(false);
     let minimized = win.is_minimized().unwrap_or(false);
-    if !visible || minimized {
+    // Fullscreen is temporary, so its size must not become the size of the window.
+    if !visible || minimized || win.is_fullscreen().unwrap_or(false) {
         return;
     }
     let maximized = win.is_maximized().unwrap_or(false);
@@ -228,27 +234,59 @@ pub fn restore_main_window_state<R: Runtime>(
     }
 }
 
+/// The y the compact widget belongs at. Opening the checklist near the bottom of the screen moves
+/// the widget up, and this undoes that unless the user has dragged it since.
+fn compact_float_y(y: f64) -> f64 {
+    let moved = FLOAT_MOVED_UP.lock().ok().and_then(|g| *g);
+    match moved {
+        Some((moved_to, before)) if (y - moved_to).abs() < 2.0 => before,
+        _ => y,
+    }
+}
+
+/// Fits the open checklist between `top` and `bottom`, moving it up when there is no room below.
+fn fit_expanded_float(y: f64, top: f64, bottom: f64) -> (f64, f64) {
+    const GAP: f64 = 8.0;
+    let height = FLOAT_EXPANDED_HEIGHT.min((bottom - top - 2.0 * GAP).max(FLOAT_COMPACT_HEIGHT));
+    (y.min(bottom - GAP - height), height)
+}
+
 pub fn remember_float_position<R: Runtime>(win: &tauri::WebviewWindow<R>) {
     if let (Ok(pos), Ok(scale)) = (win.outer_position(), win.scale_factor()) {
         let s = scale.max(0.5);
         if let Ok(mut guard) = FLOAT_POSITION.lock() {
-            *guard = Some((f64::from(pos.x) / s, f64::from(pos.y) / s));
+            *guard = Some((f64::from(pos.x) / s, compact_float_y(f64::from(pos.y) / s)));
         }
+    }
+}
+
+/// Shows and focuses the main window. If the widget replaced it during fullscreen, it is still
+/// fullscreen: ending that earlier would have made Windows show it next to the widget.
+pub fn reveal_main_window<R: Runtime>(app: &AppHandle<R>, fullscreen: bool) {
+    if let Some(win) = app.get_webview_window("main") {
+        let hidden = !win.is_visible().unwrap_or(true);
+        if hidden && win.is_fullscreen().unwrap_or(false) != fullscreen {
+            let _ = win.set_fullscreen(fullscreen);
+        }
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
     }
 }
 
 /// Closes the Companion Widget (if open) and shows/focuses the main StudyNexus window.
 pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
+    replace_float_with_main(app, false);
+}
+
+/// Like `show_main_window`, for the fullscreen timer when `fullscreen` is set.
+pub fn replace_float_with_main<R: Runtime>(app: &AppHandle<R>, fullscreen: bool) {
     if let Some(float_win) = app.get_webview_window("float") {
         remember_float_position(&float_win);
-        let _ = float_win.close();
+        let _ = float_win.destroy();
         let _ = app.emit("float:state", false);
     }
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = win.unminimize();
-        let _ = win.show();
-        let _ = win.set_focus();
-    }
+    reveal_main_window(app, fullscreen);
 }
 
 fn is_logical_point_on_monitors(
@@ -299,7 +337,8 @@ pub fn open_float_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .ok()
         .and_then(|g| *g)
         .filter(|&(x, y)| {
-            monitors.is_empty() || is_logical_point_on_monitors(x, y, 364.0, 132.0, &monitors)
+            monitors.is_empty()
+                || is_logical_point_on_monitors(x, y, FLOAT_WIDTH, FLOAT_COMPACT_HEIGHT, &monitors)
         });
     let default_pos = monitor.map(|m| {
         let scale = m.scale_factor().max(0.5);
@@ -307,7 +346,7 @@ pub fn open_float_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         let lx = f64::from(area.position.x) / scale;
         let ly = f64::from(area.position.y) / scale;
         let lw = f64::from(area.size.width) / scale;
-        ((lx + lw - 364.0 - 16.0).max(lx), ly + 16.0)
+        ((lx + lw - FLOAT_WIDTH - 16.0).max(lx), ly + 16.0)
     });
 
     let mut builder = WebviewWindowBuilder::new(
@@ -316,7 +355,7 @@ pub fn open_float_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         WebviewUrl::App("index.html?window=float".into()),
     )
     .title("StudyNexus Companion")
-    .inner_size(364.0, 132.0)
+    .inner_size(FLOAT_WIDTH, FLOAT_COMPACT_HEIGHT)
     .decorations(false)
     .resizable(false)
     .maximizable(false)
@@ -344,22 +383,38 @@ pub fn set_float_expanded<R: Runtime>(app: &AppHandle<R>, expanded: bool) -> Res
     let Some(win) = app.get_webview_window("float") else {
         return Ok(());
     };
-    let mut height: f64 = if expanded { 420.0 } else { 132.0 };
-    if expanded {
-        if let (Ok(pos), Ok(scale), Ok(Some(m))) = (
-            win.outer_position(),
-            win.scale_factor(),
-            win.current_monitor(),
-        ) {
-            let s = scale.max(0.5);
+    let mut height = if expanded {
+        FLOAT_EXPANDED_HEIGHT
+    } else {
+        FLOAT_COMPACT_HEIGHT
+    };
+    let mut move_to = None;
+    if let (Ok(pos), Ok(scale)) = (win.outer_position(), win.scale_factor()) {
+        let s = scale.max(0.5);
+        let (x, y) = (f64::from(pos.x) / s, f64::from(pos.y) / s);
+        let mut new_y = y;
+        let mut moved_up = None;
+        if !expanded {
+            new_y = compact_float_y(y);
+        } else if let Ok(Some(m)) = win.current_monitor() {
             let wa = m.work_area();
-            let win_y = f64::from(pos.y) / s;
-            let max_bottom = f64::from(wa.position.y + wa.size.height as i32) / s;
-            let avail = (max_bottom - win_y - 8.0).max(160.0);
-            height = height.min(avail);
+            let top = f64::from(wa.position.y) / s;
+            (new_y, height) = fit_expanded_float(y, top, top + f64::from(wa.size.height) / s);
+            if new_y < y {
+                moved_up = Some((new_y, y));
+            }
+        }
+        if let Ok(mut guard) = FLOAT_MOVED_UP.lock() {
+            *guard = moved_up;
+        }
+        if (new_y - y).abs() >= 1.0 {
+            move_to = Some(tauri::LogicalPosition::new(x, new_y));
         }
     }
-    win.set_size(tauri::LogicalSize::new(364.0, height))
+    if let Some(pos) = move_to {
+        win.set_position(pos).map_err(|e| e.to_string())?;
+    }
+    win.set_size(tauri::LogicalSize::new(FLOAT_WIDTH, height))
         .map_err(|e| e.to_string())
 }
 
@@ -367,11 +422,6 @@ pub fn set_float_expanded<R: Runtime>(app: &AppHandle<R>, expanded: bool) -> Res
 pub fn is_float_window_open<R: Runtime>(app: &AppHandle<R>) -> bool {
     app.get_webview_window("float")
         .is_some_and(|w| w.is_visible().unwrap_or(false))
-}
-
-/// Closes the Companion Widget and returns to the main StudyNexus window.
-pub fn close_float_window<R: Runtime>(app: &AppHandle<R>) {
-    show_main_window(app);
 }
 
 /// Returns true when neither the main window nor float window is actively
@@ -1421,7 +1471,7 @@ pub fn open_folder_in_os(path: &std::path::Path) -> Result<(), String> {
 pub fn toggle_float_window<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
     if let Some(win) = app.get_webview_window("float") {
         if win.is_visible().unwrap_or(false) {
-            close_float_window(app);
+            show_main_window(app);
             return Ok(false);
         }
     }
@@ -1903,4 +1953,20 @@ pub fn spawn_reminder_worker<R: Runtime>(
             }
         })
         .ok();
+}
+
+#[cfg(test)]
+mod float_tests {
+    use super::fit_expanded_float;
+
+    #[test]
+    fn open_checklist_stays_on_screen() {
+        // Room below: it stays where it is.
+        assert_eq!(fit_expanded_float(16.0, 0.0, 1000.0), (16.0, 420.0));
+        // Near the bottom it moves up, also on a monitor that does not start at 0.
+        assert_eq!(fit_expanded_float(850.0, 0.0, 1000.0), (572.0, 420.0));
+        assert_eq!(fit_expanded_float(-60.0, -1000.0, 0.0), (-428.0, 420.0));
+        // On a very short screen it is also made shorter.
+        assert_eq!(fit_expanded_float(200.0, 0.0, 300.0), (8.0, 284.0));
+    }
 }

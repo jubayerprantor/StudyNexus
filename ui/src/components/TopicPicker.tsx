@@ -8,7 +8,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import type { NextUpTopicItem } from "../types";
-import { groupTopicsByRoadmap } from "../utils/format";
+import { groupTopicsByRoadmap, topicMatches } from "../utils/format";
 import { PERSONAL_LABEL } from "../utils/sessions";
 import { ChevronDownIcon } from "./Icons";
 
@@ -105,11 +105,7 @@ function TopicList({
   const search = query.trim().toLowerCase();
   const groups = useMemo(
     () =>
-      groupTopicsByRoadmap(
-        topics.filter((t) =>
-          `${t.roadmapName} ${t.milestoneTitle} ${t.title}`.toLowerCase().includes(search),
-        ),
-      ),
+      groupTopicsByRoadmap(topics.filter((t) => topicMatches(t, search))),
     [topics, search],
   );
   const typedName = query.trim();

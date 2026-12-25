@@ -34,7 +34,7 @@ import { applyThemeToDocument, resolveThemeState } from "./utils/theme";
 import { usePendingDeletes } from "./utils/delayedDelete";
 import { useToasts } from "./utils/toasts";
 import { isCompanionWindow, isTauriRuntime } from "./utils/runtime";
-import { isChecklistRoutine, PERSONAL_SESSION_TITLE } from "./utils/sessions";
+import { isChecklistRoutine } from "./utils/sessions";
 import { checkForAppUpdate } from "./utils/updater";
 
 const SCREEN_TITLES: Record<AppScreen, string> = {
@@ -258,6 +258,7 @@ export function App() {
   }, []);
 
   const prevFullscreenRef = useRef(false);
+  const fullscreenFromWidgetRef = useRef(false);
   const prevPhaseRef = useRef<TimerSyncPayload["phase"] | undefined>(undefined);
 
   // Sync OS fullscreen with FocusSanctuary only when state changes (skip initial mount).
@@ -273,15 +274,39 @@ export function App() {
     void getCurrentWindow().setFullscreen(fullscreenFocus).catch(() => {});
   }, [fullscreenFocus, isFloatWindow]);
 
+  /** Goes back to where fullscreen was opened: the widget, or this window. */
+  const exitFullscreen = useCallback(() => {
+    if (!fullscreenFromWidgetRef.current) {
+      setFullscreenFocus(false);
+      return;
+    }
+    fullscreenFromWidgetRef.current = false;
+    // Opening the widget hides this window and then ends fullscreen, so Home never shows.
+    void api.toggleFloatWindow().catch(() => setFullscreenFocus(false));
+  }, []);
+
+  /** For when the window itself is changed by the backend, as part of switching to or from the widget. */
+  const markFullscreen = useCallback((on: boolean) => {
+    prevFullscreenRef.current = on;
+    lastBlurMsRef.current = Date.now() + 400;
+    setFullscreenFocus(on);
+  }, []);
+
+  const openFullscreenFromWidget = useCallback(() => {
+    fullscreenFromWidgetRef.current = true;
+    markFullscreen(true);
+    void api.closeFloatWindow(true).catch(() => {});
+  }, [markFullscreen]);
+
   // Auto-exit fullscreen only when an active session stops/completes back to idle.
   useEffect(() => {
     const prevPhase = prevPhaseRef.current;
     const nextPhase = timer?.phase;
     prevPhaseRef.current = nextPhase;
     if (prevPhase && prevPhase !== "idle" && nextPhase === "idle" && fullscreenFocus) {
-      setFullscreenFocus(false);
+      exitFullscreen();
     }
-  }, [timer?.phase, fullscreenFocus]);
+  }, [timer?.phase, fullscreenFocus, exitFullscreen]);
 
   // Strict Focus: count window blur events as interruptions while focusing.
   useEffect(() => {
@@ -501,7 +526,13 @@ export function App() {
           ),
           register(
             api.onFloatState((open) => {
-              if (mounted) setFloatOpen(open);
+              if (!mounted) return;
+              setFloatOpen(open);
+              // This window is hidden now, and comes back without fullscreen.
+              if (open && !isFloatWindow) {
+                fullscreenFromWidgetRef.current = false;
+                markFullscreen(false);
+              }
             }),
           ),
           register(
@@ -521,6 +552,11 @@ export function App() {
         );
         if (!isFloatWindow) {
           registrations.push(
+            register(
+              api.onFullscreenRequested(() => {
+                if (mounted) openFullscreenFromWidget();
+              }),
+            ),
             register(
               api.onDesktopPrefsChanged((prefs) => {
                 if (!mounted) return;
@@ -565,7 +601,7 @@ export function App() {
       window.removeEventListener("storage", onStorage);
       for (const unlisten of unlisteners) unlisten();
     };
-  }, [handleLoggedSession, isFloatWindow, refreshData, syncTimerState]);
+  }, [handleLoggedSession, isFloatWindow, markFullscreen, openFullscreenFromWidget, refreshData, syncTimerState]);
 
   const applyZoom = useCallback(
     (next: number) => {
@@ -947,19 +983,12 @@ export function App() {
             .then(() => refreshData())
             .catch((err) => setErrorBanner(formatError(err)))
         }
-        onSelectTopic={(topic) => {
-          if (!topic) {
-            void runTimerCommand(() =>
-              api.timerConfigureSession({
-                roadmapId: null,
-                topicId: null,
-                title: PERSONAL_SESSION_TITLE,
-              }),
-            );
-          } else {
-            void handleFocusTopic(topic);
-          }
-        }}
+        onFocusTopic={(topic) => void handleFocusTopic(topic)}
+        onNamePersonal={(title) =>
+          void runTimerCommand(() =>
+            api.timerConfigureSession({ roadmapId: null, topicId: null, title }),
+          )
+        }
       />
     );
   }
@@ -1248,7 +1277,7 @@ export function App() {
         onSkipBreak={() => void runTimerCommand(api.timerSkipBreak)}
         theme={baseTheme}
         onToggleTheme={toggleBaseTheme}
-        onExitFullscreen={() => setFullscreenFocus(false)}
+        onExitFullscreen={exitFullscreen}
       />
 
       <CommandPalette
@@ -1273,7 +1302,11 @@ export function App() {
         onAddQuickTask={handleCreateOneOff}
       />
 
-      <div className="sn-toast-host" aria-live="polite">
+      <div
+        className="sn-toast-host"
+        data-full-width={sidebarCollapsed || fullscreenFocus}
+        aria-live="polite"
+      >
         {toasts.map((t) => (
           <div
             key={t.id}
@@ -1283,8 +1316,13 @@ export function App() {
             onFocus={() => pauseToast(t.id)}
             onBlur={() => resumeToast(t.id, t.undo ? 4000 : 2500)}
           >
-            <span className="min-w-0 break-words">{t.message}</span>
-            <div className="flex flex-wrap items-center gap-1 shrink-0">
+            <span
+              className="min-w-0 truncate"
+              data-tip={t.message.length > 45 ? t.message : undefined}
+            >
+              {t.message}
+            </span>
+            <div className="flex items-center gap-1 shrink-0">
               {t.quickLogTopic && (
                 <>
                   <button

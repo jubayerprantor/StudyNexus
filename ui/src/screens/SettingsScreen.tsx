@@ -1767,7 +1767,7 @@ export function SettingsScreen({
                       </label>
                       <SmartTimeInput
                         id="sn-nudge-time"
-                        className="sn-input w-[112px] tabular-nums"
+                        compact
                         timeFormat={timeFormat}
                         disabled={!desktopPrefs}
                         value={desktopPrefs?.streakNudgeTime ?? "20:00"}

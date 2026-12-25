@@ -4,7 +4,7 @@ import type { ToastItem } from "./toasts";
 const UNDO_MS = 8000;
 
 /** Identifies an item across screens, e.g. a one-off task on both Today and Timetable. */
-export type DeleteKey = `${"session" | "schedule" | "oneOff" | "resource"}:${string}`;
+export type DeleteKey = `${"session" | "schedule" | "routine" | "oneOff" | "resource"}:${string}`;
 
 export interface PendingDeletes {
   /** Items to leave out of lists: waiting to be deleted, or just deleted. */
@@ -17,6 +17,7 @@ export interface PendingDeletes {
     keys: DeleteKey | DeleteKey[],
     label: string,
     commit: () => Promise<unknown>,
+    verb?: string,
   ) => void;
 }
 
@@ -87,7 +88,7 @@ export function usePendingDeletes({
   );
 
   const scheduleDelete = useCallback<PendingDeletes["scheduleDelete"]>(
-    (keyOrKeys, label, commit) => {
+    (keyOrKeys, label, commit, verb = "Deleted") => {
       const keys = Array.isArray(keyOrKeys) ? keyOrKeys : [keyOrKeys];
       const id = keys.join(" ");
       if (keys.length === 0 || pendingRef.current.has(id)) return;
@@ -95,7 +96,7 @@ export function usePendingDeletes({
       setHiddenKeys((prev) => new Set([...prev, ...keys]));
       showToast(
         {
-          message: `Deleted ${Array.isArray(keyOrKeys) ? label : `"${label}"`}`,
+          message: `${verb} ${Array.isArray(keyOrKeys) ? label : `"${label}"`}`,
           undo: () => {
             pendingRef.current.delete(id);
             unhide(keys);

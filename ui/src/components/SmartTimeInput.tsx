@@ -10,6 +10,8 @@ interface SmartTimeInputProps {
   required?: boolean;
   disabled?: boolean;
   className?: string;
+  /** Only as wide as a time, for use in a row. */
+  compact?: boolean;
   placeholder?: string;
   "aria-label"?: string;
 }
@@ -23,6 +25,7 @@ export function SmartTimeInput({
   required = false,
   disabled = false,
   className = "sn-input tabular-nums",
+  compact = false,
   placeholder,
   "aria-label": ariaLabel,
 }: SmartTimeInputProps) {
@@ -60,7 +63,7 @@ export function SmartTimeInput({
   }
 
   return (
-    <div className="inline-flex flex-col">
+    <div className={`inline-flex flex-col ${compact ? "w-[7.5rem] shrink-0" : ""}`}>
       <input
         autoComplete="off"
         id={id}

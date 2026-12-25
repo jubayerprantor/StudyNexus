@@ -118,11 +118,7 @@ pub fn run() {
                             desktop::remember_float_position(&float_win);
                         }
                         let _ = app_handle.emit("float:state", false);
-                        if let Some(main_win) = app_handle.get_webview_window("main") {
-                            let _ = main_win.unminimize();
-                            let _ = main_win.show();
-                            let _ = main_win.set_focus();
-                        }
+                        desktop::reveal_main_window(app_handle, false);
                     }
                     WindowEvent::Destroyed => {
                         let _ = window.app_handle().emit("float:state", false);

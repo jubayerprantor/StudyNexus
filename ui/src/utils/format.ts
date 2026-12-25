@@ -158,6 +158,13 @@ export interface TopicGroup {
 }
 
 /** Two roadmaps can have the same name, so they are told apart by id. */
+/** Whether the text is in the name of the topic, its milestone or its roadmap. */
+export function topicMatches(topic: NextUpTopicItem, search: string): boolean {
+  return `${topic.roadmapName} ${topic.milestoneTitle} ${topic.title}`
+    .toLowerCase()
+    .includes(search.trim().toLowerCase());
+}
+
 export function groupTopicsByRoadmap(topics: NextUpTopicItem[]): TopicGroup[] {
   const groups = new Map<string, TopicGroup>();
   for (const topic of topics) {

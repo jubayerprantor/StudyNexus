@@ -2,14 +2,15 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { api } from "../api";
 import { CheckButton } from "./CheckButton";
-import { CloseIcon, ContrastThemeIcon } from "./Icons";
-import { formatClock, formatClockTime, groupTopicsByRoadmap } from "../utils/format";
+import { CloseIcon, ContrastThemeIcon, FullscreenIcon } from "./Icons";
+import { WidgetGoals } from "./WidgetGoals";
+import { formatClock, formatClockTime } from "../utils/format";
 import {
   isChecklistRoutine,
-  PERSONAL_LABEL,
   PERSONAL_SESSION_TITLE,
   timerStatusText,
 } from "../utils/sessions";
+import { useClearedRoutines } from "../utils/clearedRoutines";
 import { formatDay } from "../utils/repeat";
 import { blockLateLabel, isTaskOverdue, useNowHhMm } from "../utils/lateness";
 import type {
@@ -36,7 +37,10 @@ interface CompanionWidgetProps {
   onToggleOneOff: (taskId: string, done: boolean) => void;
   onToggleSchedule: (scheduleId: string, date: string, done: boolean) => void;
   onToggleTopic: (topicId: string, done: boolean) => void;
-  onSelectTopic?: (topic: NextUpTopicItem | null) => void;
+  /** Puts a topic on the timer and starts it, as on Home. */
+  onFocusTopic: (topic: NextUpTopicItem) => void;
+  /** Names the next session, which is not about a roadmap topic. */
+  onNamePersonal: (title: string) => void;
 }
 
 export function CompanionWidget({
@@ -55,58 +59,33 @@ export function CompanionWidget({
   onToggleOneOff,
   onToggleSchedule,
   onToggleTopic,
-  onSelectTopic,
+  onFocusTopic,
+  onNamePersonal,
 }: CompanionWidgetProps) {
   const nowHhMm = useNowHhMm(timezone);
   const [expanded, setExpanded] = useState(false);
-  const [topicMenuOpen, setTopicMenuOpen] = useState(false);
-  const [expandedRm, setExpandedRm] = useState<string | null>(null);
-  const topicMenuRef = useRef<HTMLDivElement | null>(null);
+  const [searchRequests, setSearchRequests] = useState(0);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const startRef = useRef<HTMLButtonElement | null>(null);
 
-  const allTopics = useMemo(
-    () => overview?.allAvailableTopics ?? overview?.availableTopics ?? [],
-    [overview?.allAvailableTopics, overview?.availableTopics],
-  );
+  const canChoose = timer?.phase === "idle";
+  const sessionTitle = timer?.title || PERSONAL_SESSION_TITLE;
+  const isPersonal = !timer?.topicId && !timer?.roadmapId && sessionTitle === PERSONAL_SESSION_TITLE;
 
-  const groupedTopics = useMemo(
-    () => groupTopicsByRoadmap(allTopics),
-    [allTopics],
-  );
-
-  const linkedTopicMatch = timer?.topicId
-    ? allTopics.find((t) => t.topicId === timer.topicId)
-    : undefined;
-
+  // After the checklist has opened, which is when the search exists.
   useEffect(() => {
-    if (!topicMenuOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (topicMenuRef.current && !topicMenuRef.current.contains(e.target as Node)) {
-        setTopicMenuOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setTopicMenuOpen(false);
-      }
-    };
-    window.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [topicMenuOpen]);
+    if (searchRequests > 0) searchRef.current?.focus();
+  }, [searchRequests]);
 
   const activeRoadmap = useMemo(
     () => (timer?.roadmapId ? roadmaps.find((r) => r.id === timer.roadmapId) : undefined),
     [roadmaps, timer?.roadmapId],
   );
 
+  const isCleared = useClearedRoutines(overview);
   const scheduleItems = useMemo(
-    () =>
-      (overview?.nextUp ?? []).filter(
-        isChecklistRoutine),
-    [overview?.nextUp],
+    () => (overview?.nextUp ?? []).filter(isChecklistRoutine).filter((e) => !isCleared(e)),
+    [isCleared, overview?.nextUp],
   );
 
   const oneOffItems = useMemo(
@@ -135,10 +114,24 @@ export function CompanionWidget({
     void getCurrentWindow().startDragging().catch(() => {});
   };
 
-  const handleToggleExpand = () => {
-    const next = !expanded;
+  const showPlan = (next: boolean) => {
     setExpanded(next);
     void api.setFloatExpanded(next).catch(() => {});
+  };
+
+  const handleOpenSearch = () => {
+    if (!expanded) showPlan(true);
+    setSearchRequests((n) => n + 1);
+  };
+
+  // The button that was pressed is gone afterwards, so these move on to Start.
+  const focusTopic = (topic: NextUpTopicItem) => {
+    onFocusTopic(topic);
+    startRef.current?.focus();
+  };
+  const namePersonal = (title: string) => {
+    onNamePersonal(title);
+    startRef.current?.focus();
   };
 
   return (
@@ -184,10 +177,20 @@ export function CompanionWidget({
           <button
             type="button"
             className="sn-widget-icon-btn"
+            data-tip="Fullscreen timer"
+            aria-label="Fullscreen timer"
+            onClick={() => void api.requestFullscreen().catch(() => {})}
+          >
+            <FullscreenIcon />
+          </button>
+
+          <button
+            type="button"
+            className="sn-widget-icon-btn"
             aria-expanded={expanded}
             data-tip={expanded ? "Collapse Today's Plan" : "Expand Today's Plan"}
             aria-label={expanded ? "Collapse Today's Plan" : "Expand Today's Plan"}
-            onClick={handleToggleExpand}
+            onClick={() => showPlan(!expanded)}
           >
             <svg
               width="13"
@@ -235,8 +238,8 @@ export function CompanionWidget({
         </div>
       </header>
 
-      {/* Active Topic Row + Quick Switcher */}
-      <div className="sn-widget-topic relative" ref={topicMenuRef}>
+      {/* What the session is about */}
+      <div className="sn-widget-topic">
         <span
           className="sn-widget-swatch"
           style={{
@@ -244,98 +247,28 @@ export function CompanionWidget({
           }}
           aria-hidden="true"
         />
-        {onSelectTopic ? (
-          <>
-            <button
-              type="button"
-              aria-label="Active focus topic"
-              aria-haspopup="listbox"
-              aria-expanded={topicMenuOpen}
-              className="min-w-0 flex-1 flex items-center justify-between gap-1.5 bg-transparent text-left text-[0.8125rem] font-medium text-[var(--text-primary)] outline-none cursor-pointer"
-              onClick={() => setTopicMenuOpen((v) => !v)}
-            >
-              <span className="truncate">
-                {linkedTopicMatch
-                  ? `${linkedTopicMatch.title} — ${linkedTopicMatch.roadmapName}`
-                  : activeRoadmap
-                    ? `${timer?.title || "Session"} — ${activeRoadmap.name}`
-                    : PERSONAL_LABEL}
-              </span>
-              <span className="text-[0.75rem] text-[var(--text-muted)] shrink-0" aria-hidden="true">
-                {topicMenuOpen ? "▴" : "▾"}
-              </span>
-            </button>
-            {topicMenuOpen && (
-              <div
-                role="listbox"
-                aria-label="Select focus topic"
-                className="absolute left-2 right-2 top-full z-40 mt-1 max-h-52 overflow-y-auto rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] shadow-lg p-1 space-y-0.5"
-              >
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={!linkedTopicMatch && !activeRoadmap}
-                  className={`w-full text-left px-2 py-1 rounded-[var(--radius-sm)] text-[0.75rem] truncate cursor-pointer ${
-                    !linkedTopicMatch && !activeRoadmap
-                      ? "bg-[var(--sidebar-active)] font-medium text-[var(--text-primary)]"
-                      : "hover:bg-[var(--surface-hover)] text-[var(--text-primary)]"
-                  }`}
-                  onClick={() => {
-                    onSelectTopic(null);
-                    setTopicMenuOpen(false);
-                  }}
-                >
-                  {PERSONAL_LABEL}
-                </button>
-                {groupedTopics.map(({ roadmapId, roadmapName, topics: items }) => {
-                  const isOpen = expandedRm === roadmapId;
-                  return (
-                    <div key={roadmapId} className="border-t border-[var(--border-subtle)] pt-0.5">
-                      <button
-                        type="button"
-                        aria-expanded={isOpen}
-                        className="w-full flex items-center justify-between gap-1.5 px-2 py-1 text-[0.75rem] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                        onClick={() => setExpandedRm((prev) => (prev === roadmapId ? null : roadmapId))}
-                      >
-                        <span className="truncate">{roadmapName}</span>
-                        <span className="flex items-center gap-1 shrink-0">
-                          <span className="opacity-70">{items.length}</span>
-                          <span>{isOpen ? "▾" : "▸"}</span>
-                        </span>
-                      </button>
-                      {isOpen && (
-                        <div className="space-y-0.5 pl-1.5 pb-0.5">
-                          {items.map((t) => (
-                            <button
-                              key={t.topicId}
-                              type="button"
-                              role="option"
-                              aria-selected={linkedTopicMatch?.topicId === t.topicId}
-                              className={`w-full text-left px-2 py-1 rounded-[var(--radius-sm)] text-[0.75rem] truncate cursor-pointer ${
-                                linkedTopicMatch?.topicId === t.topicId
-                                  ? "bg-[var(--sidebar-active)] font-medium text-[var(--text-primary)]"
-                                  : "hover:bg-[var(--surface-hover)] text-[var(--text-primary)]"
-                              }`}
-                              onClick={() => {
-                                onSelectTopic(t);
-                                setTopicMenuOpen(false);
-                              }}
-                            >
-                              {t.title}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </>
-        ) : (
-          <span className="truncate text-[0.8125rem] font-medium text-[var(--text-primary)]">
-            {timer?.title || PERSONAL_SESSION_TITLE}
+        <button
+          type="button"
+          className="sn-widget-studying"
+          data-tip={canChoose ? "Search for a topic" : undefined}
+          disabled={!canChoose}
+          onClick={handleOpenSearch}
+        >
+          <span className="text-[var(--text-muted)]">Studying: </span>
+          <span className="font-medium" dir="auto">
+            {sessionTitle}
           </span>
+        </button>
+        {canChoose && !isPersonal && (
+          <button
+            type="button"
+            className="sn-widget-icon-btn"
+            data-tip="Switch to personal study"
+            aria-label="Switch to personal study"
+            onClick={() => namePersonal(PERSONAL_SESSION_TITLE)}
+          >
+            <CloseIcon />
+          </button>
         )}
       </div>
 
@@ -350,6 +283,7 @@ export function CompanionWidget({
 
         <div className="flex items-center gap-1.5 shrink-0">
           <button
+            ref={startRef}
             type="button"
             disabled={!timer}
             className={`sn-btn sn-widget-btn ${
@@ -408,16 +342,10 @@ export function CompanionWidget({
       {/* Expanded Checklist: TODAY'S PLAN */}
       {expanded && (
         <section className="sn-widget-plan" aria-label="Today's Plan checklist">
-          <div className="sn-widget-plan-title">Today&apos;s Plan</div>
-
-          {scheduleItems.length === 0 &&
-          oneOffItems.length === 0 &&
-          topicGoalItems.length === 0 ? (
-            <p className="text-[0.8125rem] text-[var(--text-secondary)] py-2">
-              Nothing scheduled for today.
-            </p>
-          ) : (
-            <ul className="divide-y divide-[var(--border-subtle)]">
+          {scheduleItems.length + oneOffItems.length > 0 && (
+            <>
+              <div className="sn-widget-plan-title">Tasks</div>
+              <ul className="mb-2 divide-y divide-[var(--border-subtle)]">
               {scheduleItems.map((entry) => {
                 const lateLabel = blockLateLabel(entry, overview?.todayDate ?? "", nowHhMm);
                 return (
@@ -481,38 +409,19 @@ export function CompanionWidget({
                   )}
                 </li>
               ))}
-
-              {topicGoalItems.map((entry) => (
-                <li key={`w-topic-${entry.topicId}`} className="sn-widget-plan-row">
-                  <CheckButton
-                    className="sn-widget-chk-btn"
-                    title={entry.title}
-                    checked={entry.done}
-                    onToggle={(done) => onToggleTopic(entry.topicId, done)}
-                  />
-                  <span
-                    className="sn-widget-swatch"
-                    style={{ backgroundColor: entry.color || "var(--accent)" }}
-                    aria-hidden="true"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <span
-                      className={`block truncate text-[0.8125rem] ${
-                        entry.done
-                          ? "line-through text-[var(--text-muted)]"
-                          : "text-[var(--text-primary)]"
-                      }`}
-                    >
-                      {entry.title}
-                    </span>
-                    <span className="block truncate text-[0.75rem] text-[var(--text-muted)]">
-                      {entry.roadmapName}
-                    </span>
-                  </div>
-                </li>
-              ))}
-            </ul>
+              </ul>
+            </>
           )}
+          <WidgetGoals
+            goals={topicGoalItems}
+            topics={overview?.allAvailableTopics ?? overview?.availableTopics ?? []}
+            activeTopicId={timer?.topicId ?? null}
+            canChoose={canChoose}
+            searchRef={searchRef}
+            onToggle={onToggleTopic}
+            onChoose={focusTopic}
+            onNamePersonal={namePersonal}
+          />
         </section>
       )}
     </main>

@@ -19,6 +19,14 @@ export function ContrastThemeIcon({ size = 15, className }: { size?: number; cla
   );
 }
 
+export function FullscreenIcon({ size = 13 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} {...BASE_SVG_PROPS} strokeWidth={1.8}>
+      <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />
+    </svg>
+  );
+}
+
 export function CloseIcon({ size = 12 }: { size?: number }) {
   return (
     <svg width={size} height={size} {...BASE_SVG_PROPS} strokeWidth={1.8}>

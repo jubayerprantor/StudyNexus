@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { api } from "../api";
 import {
   CURATED_SWATCHES,
@@ -23,6 +23,7 @@ import {
   parseClockMinutes,
 } from "../utils/format";
 import { blockLateLabel, isTaskOverdue, useNowHhMm } from "../utils/lateness";
+import { clearRoutines, routineKey, useClearedRoutines } from "../utils/clearedRoutines";
 import { formatDay } from "../utils/repeat";
 import {
   isChecklistRoutine,
@@ -119,6 +120,9 @@ export function TodayScreen({
   const [showAddTask, setShowAddTask] = useState(false);
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newTaskTime, setNewTaskTime] = useState("");
+  const addFormRef = useRef<HTMLFormElement | null>(null);
+  const addButtonRef = useRef<HTMLButtonElement | null>(null);
+  const addTitleRef = useRef<HTMLInputElement | null>(null);
 
   const headingId = useId();
   const rmNameId = useId();
@@ -261,8 +265,30 @@ export function TodayScreen({
     if (!(await onCreateOneOff(trimmed, newTaskTime.trim() || null))) return;
     setNewTaskTitle("");
     setNewTaskTime("");
-    setShowAddTask(false);
+    // Ready for the next one.
+    addTitleRef.current?.focus();
   };
+
+  const closeAddTask = () => {
+    setNewTaskTitle("");
+    setNewTaskTime("");
+    setShowAddTask(false);
+    addButtonRef.current?.focus();
+  };
+
+  // A click elsewhere closes the empty form. Text that was typed is kept.
+  useEffect(() => {
+    if (!showAddTask) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      const form = addFormRef.current;
+      if (!form || form.contains(target) || addButtonRef.current?.contains(target)) return;
+      const typed = [...form.querySelectorAll("input")].some((input) => input.value.trim());
+      if (!typed) setShowAddTask(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [showAddTask]);
 
   const [showCompletedTasks, setShowCompletedTasks] = useState(false);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
@@ -328,12 +354,16 @@ export function TodayScreen({
       ),
     [overview?.nextUp],
   );
-  const taskScheduleItems = useMemo(
+  const isCleared = useClearedRoutines(overview);
+  const routines = useMemo(
     () =>
-      (overview?.nextUp ?? []).filter(
-        isChecklistRoutine),
-    [overview?.nextUp],
+      (overview?.nextUp ?? [])
+        .filter(isChecklistRoutine)
+        .filter((e) => !isCleared(e) && !(e.done && hiddenKeys.has(`routine:${routineKey(e)}`))),
+    [overview?.nextUp, hiddenKeys, isCleared],
   );
+  const activeRoutines = useMemo(() => routines.filter((e) => !e.done), [routines]);
+  const completedRoutines = useMemo(() => routines.filter((e) => e.done), [routines]);
   const oneOffItems = useMemo(
     () =>
       (overview?.nextUp ?? []).filter(
@@ -349,14 +379,24 @@ export function TodayScreen({
     [overview?.nextUp],
   );
 
-  const hasTasks = oneOffItems.length > 0 || taskScheduleItems.length > 0;
+  const completedCount = completedRoutines.length + completedTasks.length;
+  const hasTasks = oneOffItems.length > 0 || routines.length > 0;
 
-  const handleClearCompleted = () => {
-    const ids = completedTasks.map((task) => task.id);
+  /** Deletes finished one-off tasks and hides finished routines until their next date. */
+  const handleClear = (doneRoutines: NextUpScheduleItem[], doneTasks: NextUpOneOffItem[]) => {
+    const ids = doneTasks.map((task) => task.id);
+    const all = [...doneRoutines, ...doneTasks];
     scheduleDelete(
-      ids.map((id) => `oneOff:${id}` as const),
-      `${ids.length} completed task${ids.length === 1 ? "" : "s"}`,
-      () => api.bulkDeleteTimetableItems([], ids),
+      [
+        ...doneRoutines.map((e) => `routine:${routineKey(e)}` as const),
+        ...ids.map((id) => `oneOff:${id}` as const),
+      ],
+      all.length === 1 ? `"${all[0].title}"` : `${all.length} completed tasks`,
+      async () => {
+        if (ids.length > 0) await api.bulkDeleteTimetableItems([], ids);
+        if (doneRoutines.length > 0) clearRoutines(todayDate, doneRoutines);
+      },
+      "Cleared",
     );
   };
 
@@ -717,6 +757,7 @@ export function TodayScreen({
           <div className="sn-plan-header">
             <h2>Today&apos;s plan</h2>
             <button
+              ref={addButtonRef}
               type="button"
               className="sn-btn-quiet -my-2"
               aria-expanded={showAddTask}
@@ -728,7 +769,11 @@ export function TodayScreen({
 
           {showAddTask && (
             <form
+              ref={addFormRef}
               onSubmit={(e) => void handleAddTaskSubmit(e)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") closeAddTask();
+              }}
               className="mb-3.5 border-b border-[var(--border)] pb-3.5"
             >
               <label htmlFor={taskInputId} className="section-lbl mb-1.5 block">
@@ -737,17 +782,18 @@ export function TodayScreen({
               <div className="flex flex-wrap gap-2">
                 <input
                   autoComplete="off"
+                  ref={addTitleRef}
                   id={taskInputId}
                   type="text"
-                autoFocus
+                  autoFocus
                   className="sn-input flex-1 min-w-[140px]"
-                  placeholder="e.g., Review lecture slides"
+                  placeholder="e.g. Review notes"
                   value={newTaskTitle}
                   onChange={(e) => setNewTaskTitle(e.target.value)}
                   required
                 />
                 <SmartTimeInput
-                  className="sn-input w-[112px] tabular-nums"
+                  compact
                   aria-label="Optional reminder time"
                   value={newTaskTime}
                   onChange={setNewTaskTime}
@@ -841,9 +887,9 @@ export function TodayScreen({
                     </button>
                   )}
                 </div>
-                {taskScheduleItems.length > 0 && (
+                {activeRoutines.length > 0 && (
                   <ul className="space-y-1.5 mb-2">
-                    {taskScheduleItems.map((entry) => {
+                    {activeRoutines.map((entry) => {
                       const lateLabel = blockLateLabel(entry, todayDate, nowHhMm);
                       return (
                         <li key={`sched-task-${entry.id}`} className="sn-plan-row items-start">
@@ -854,11 +900,7 @@ export function TodayScreen({
                             onToggle={(done) => onToggleSchedule(entry.id, entry.date, done, entry.title)}
                           />
                           <div className="min-w-0 flex-1">
-                            <div
-                              className={`text-[0.875rem] font-medium leading-snug ${
-                                entry.done ? "line-through text-[var(--muted)]" : "text-[var(--ink)]"
-                              }`}
-                            >
+                            <div className="text-[0.875rem] font-medium leading-snug text-[var(--ink)]">
                               {entry.title}
                             </div>
                             <div className="mt-0.5 text-[0.75rem] text-[var(--muted)] tabular">
@@ -911,7 +953,7 @@ export function TodayScreen({
                               required
                             />
                             <SmartTimeInput
-                              className="sn-input w-[112px] tabular-nums"
+                              compact
                               value={editTaskTime}
                               onChange={setEditTaskTime}
                               timeFormat={timeFormat}
@@ -997,8 +1039,14 @@ export function TodayScreen({
                   </ul>
                 )}
 
-                {completedTasks.length > 0 && (
-                  <div className="mt-2 pt-2 border-t border-[var(--border-subtle)]">
+                {completedCount > 0 && (
+                  <div
+                    className={
+                      activeRoutines.length + activeTasks.length > 0
+                        ? "mt-2 pt-2 border-t border-[var(--border-subtle)]"
+                        : undefined
+                    }
+                  >
                     <div className="flex items-center justify-between gap-2">
                       <button
                         type="button"
@@ -1007,13 +1055,13 @@ export function TodayScreen({
                         onClick={() => setShowCompletedTasks((v) => !v)}
                       >
                         <span>{showCompletedTasks ? "▾" : "▸"}</span>
-                        <span>Completed ({completedTasks.length})</span>
+                        <span>Completed ({completedCount})</span>
                       </button>
                       <button
                         type="button"
                         className="text-[0.75rem] text-[var(--muted)] hover:text-[var(--danger)] cursor-pointer px-1.5 py-0.5 rounded-[var(--radius-sm)] transition-colors"
-                        data-tip="Delete all completed tasks"
-                        onClick={handleClearCompleted}
+                        data-tip="Clear finished tasks. Repeating ones return on their next day."
+                        onClick={() => handleClear(completedRoutines, completedTasks)}
                       >
                         Clear
                       </button>
@@ -1021,32 +1069,27 @@ export function TodayScreen({
 
                     {showCompletedTasks && (
                       <ul className="mt-1">
-                        {completedTasks.map((entry) => (
-                          <li key={`oneoff-done-${entry.id}`} className="sn-plan-row">
-                            <CheckButton
+                        {completedRoutines.map((entry) => (
+                          <CompletedRow
+                            key={`sched-done-${routineKey(entry)}`}
                             title={entry.title}
-                            checked={entry.done}
-                            onToggle={(done) => onToggleOneOff(entry.id, done, entry.title)}
+                            onUntick={() => onToggleSchedule(entry.id, entry.date, false, entry.title)}
+                            removeTip="Hide until next time"
+                            onRemove={() => handleClear([entry], [])}
                           />
-                            <div className="min-w-0 flex-1">
-                              <div className="text-[0.875rem] line-through text-[var(--muted)] leading-snug">
-                                {entry.title}
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              className="sn-reveal inline-flex items-center justify-center min-w-[28px] min-h-[28px] rounded-[var(--radius-sm)] text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer shrink-0"
-                              aria-label={`Delete ${entry.title}`}
-                              data-tip="Delete task"
-                              onClick={() =>
-                                scheduleDelete(`oneOff:${entry.id}`, entry.title, () =>
-                                    api.deleteOneOffTask(entry.id),
-                                  )
-                              }
-                            >
-                              <CloseIcon />
-                            </button>
-                          </li>
+                        ))}
+                        {completedTasks.map((entry) => (
+                          <CompletedRow
+                            key={`oneoff-done-${entry.id}`}
+                            title={entry.title}
+                            onUntick={() => onToggleOneOff(entry.id, false, entry.title)}
+                            removeTip="Delete task"
+                            onRemove={() =>
+                              scheduleDelete(`oneOff:${entry.id}`, entry.title, () =>
+                                api.deleteOneOffTask(entry.id),
+                              )
+                            }
+                          />
                         ))}
                       </ul>
                     )}
@@ -1101,5 +1144,35 @@ export function TodayScreen({
         </section>
       </div>
     </section>
+  );
+}
+
+function CompletedRow({
+  title,
+  onUntick,
+  removeTip,
+  onRemove,
+}: {
+  title: string;
+  onUntick: () => void;
+  removeTip: string;
+  onRemove: () => void;
+}) {
+  return (
+    <li className="sn-plan-row">
+      <CheckButton title={title} checked onToggle={onUntick} />
+      <div className="min-w-0 flex-1 text-[0.875rem] line-through text-[var(--muted)] leading-snug">
+        {title}
+      </div>
+      <button
+        type="button"
+        className="sn-reveal inline-flex items-center justify-center min-w-[28px] min-h-[28px] rounded-[var(--radius-sm)] text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer shrink-0"
+        aria-label={`${removeTip}: ${title}`}
+        data-tip={removeTip}
+        onClick={onRemove}
+      >
+        <CloseIcon />
+      </button>
+    </li>
   );
 }
