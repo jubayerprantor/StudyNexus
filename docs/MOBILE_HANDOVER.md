@@ -39,6 +39,7 @@ This document summarizes every backend contract, security/reliability hardening 
 - **Pre-Restore Diff Preview & Safety Net:**
   - Download/parse selected Drive snapshots (or local JSON files) in memory **before** mutating SQLite and show side-by-side counts (`roadmaps`, `topics`, `sessions`, `schedules`, `oneOffTasks`, `customThemes`) with a warning if the snapshot has fewer roadmaps or sessions than local data.
   - Before any `Replace all` restore (or `Clear all data`), write a rotated local safety snapshot (`pre-restore-safety-YYYYMMDD-HHmmss.json.gz`, keeping latest 5) and expose **`Undo last replace`**. Write the safety snapshot only once the import has succeeded, just before committing, so failed imports do not rotate out good ones.
+- **First Theme (Desktop `v0.1.1`; Android should match):** A new installation follows the system's light or dark setting once. After that the saved theme is kept, also when an existing user updates.
 - **Theme Preservation:**
   - Ignore `backup.activeTheme` on `Merge`; apply only on `Replace all`.
   - Keep `activeDarkThemeId` and `activeLightThemeId` local to the device so toggling Light/Dark contrast never resets custom packs.
@@ -77,14 +78,17 @@ This document summarizes every backend contract, security/reliability hardening 
 
 ---
 
-## 4. UI & UX Parity Checklist (`v0.1.0`)
+## 4. UI & UX Parity Checklist (`v0.1.1`)
 
 - **Monochrome `1.5px` SVG Icon Set:** Target (`Today`), Route (`Roadmaps`), Week Grid (`Timetable`), Trend Line (`Analytics`), Ledger (`Logs`), Sliders (`Settings`), Contrast circle (`Theme Toggle`), and monochrome Snowflake (`Streak Freeze`, no emoji).
 - **Today Screen:**
   - Universal `12h`/`24h` formatting across all schedules and `.ics` items; subtle strikethrough + muted opacity on finished `.ics`/class items (`now > endTime`); `Overdue` on unchecked one-off tasks once their date or time passes (they carry over to the next day), and quiet `Missed` on unchecked task routines after `endTime`.
-  - Clickable idle timer clock to quickly adjust Focus/Break presets without leaving Today.
+  - Clickable idle timer clock to adjust the Focus/Break length without leaving Today. The change is for the next session only; the usual length stays in Settings.
   - `Skip break` button in the main timer control row (not buried in metadata).
-  - Grouped topic picker showing **all** unchecked topics from active roadmaps, **collapsed by default**.
+  - One **Studying** line that opens a search over **all** unchecked topics of active roadmaps, by topic, milestone or roadmap name. Text that matches nothing can name a session without a roadmap.
+  - **Focus** on a roadmap goal puts it on the timer and starts the session.
+  - Finished one-off tasks and finished task, study and work routines share one **Completed (N)** list. **Clear** deletes the one-off tasks but only hides the routines until their next date: keep their `scheduleCompletions` row, and remember what is hidden on the device, not in the backup. One **Undo** covers both.
+  - The add form closes on a tap elsewhere while it is empty, and stays open after adding a task.
   - `Xm left for streak` / `Streak safe` indicator beside the Today date (visible when streak display is enabled).
   - `>= 5m` topic-linked session logs trigger a single non-blocking `Mark Done` / `Keep Active` prompt; `0m` day topic check-off triggers `+15m` / `+30m` / `Custom` quick-log.
   - RTL quote body isolation (`dir="auto"`, `«...»` for RTL scripts) separate from author attribution.

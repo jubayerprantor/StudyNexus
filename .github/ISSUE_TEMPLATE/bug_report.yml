@@ -44,4 +44,4 @@ body:
     id: logs
     attributes:
       label: Logs / Crash Report (optional)
-      description: You can copy sanitized crash logs from Settings → System → Diagnostics.
+      description: You can copy sanitized crash logs from Settings → System → If something goes wrong.

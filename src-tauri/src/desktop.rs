@@ -1312,6 +1312,23 @@ pub fn save_stored_prefs(
     crate::backup_sync::atomic_write_file(&path, json.as_bytes())
 }
 
+/// Starts a new installation in light mode when the computer uses it. Dark is the default, so only
+/// light has to be saved. Anyone with a database or saved settings keeps the theme they have.
+pub fn match_system_theme_on_first_launch(app_data_dir: &std::path::Path, system_is_light: bool) {
+    let is_first_launch = !app_data_dir.join("studynexus.db").exists()
+        && !app_data_dir.join("desktop_prefs.json").exists();
+    if !is_first_launch || !system_is_light {
+        return;
+    }
+    let prefs = StoredDesktopPrefs {
+        active_theme: default_light_theme_id(),
+        ..Default::default()
+    };
+    if let Err(err) = save_stored_prefs(app_data_dir, &prefs) {
+        tauri_plugin_log::log::warn!("Could not save the first theme: {err}");
+    }
+}
+
 fn is_safe_sntheme_filename(name: &str) -> bool {
     if name.is_empty()
         || !name.ends_with(".sntheme")

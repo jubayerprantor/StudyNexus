@@ -13,8 +13,8 @@ use studynexus_desktop_lib::db::{
 };
 use studynexus_desktop_lib::desktop::{
     delete_all_custom_themes, delete_custom_theme, evaluate_due_reminders, install_custom_theme,
-    list_installed_themes, load_stored_prefs, save_stored_prefs, starter_theme_template_json,
-    StoredDesktopPrefs,
+    list_installed_themes, load_stored_prefs, match_system_theme_on_first_launch,
+    save_stored_prefs, starter_theme_template_json, StoredDesktopPrefs,
 };
 
 #[test]
@@ -334,6 +334,34 @@ fn deleting_every_custom_theme_goes_back_to_a_built_in_one() {
     delete_all_custom_themes(&config_dir, &data_dir).unwrap();
     assert!(list_installed_themes(&config_dir).is_empty());
     assert_eq!(load_stored_prefs(&data_dir).active_theme, "dark");
+}
+
+#[test]
+fn only_a_new_installation_follows_the_system_theme() {
+    let temp = tempfile::tempdir().unwrap();
+    let theme_after = |name: &str, light: bool, setup: &dyn Fn(&std::path::Path)| {
+        let dir = temp.path().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        setup(&dir);
+        match_system_theme_on_first_launch(&dir, light);
+        load_stored_prefs(&dir).active_theme
+    };
+
+    assert_eq!(theme_after("new-light", true, &|_| {}), "light");
+    assert_eq!(theme_after("new-dark", false, &|_| {}), "dark");
+    // Used before, without ever changing a setting.
+    let with_database = |dir: &std::path::Path| {
+        std::fs::write(dir.join("studynexus.db"), b"").unwrap();
+    };
+    assert_eq!(theme_after("used", true, &with_database), "dark");
+    let with_prefs = |dir: &std::path::Path| {
+        let prefs = StoredDesktopPrefs {
+            active_theme: "midnight".into(),
+            ..Default::default()
+        };
+        save_stored_prefs(dir, &prefs).unwrap();
+    };
+    assert_eq!(theme_after("custom", true, &with_prefs), "midnight");
 }
 
 #[test]

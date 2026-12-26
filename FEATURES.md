@@ -19,7 +19,8 @@ The **Today** view is split by a `1px` hairline into an unboxed **Focus Timer** 
 - **Quick length changes:** Before a session starts, scroll over the clock or press `↑`/`↓` on **Today** to change the length by your timer increment (`Shift` + `↑`/`↓` for 1 minute), or click the clock to type it. Changes on **Today** last for one session; your usual length is in **Settings**.
 
 ### Strict Focus (Fullscreen Sanctuary)
-- Toggle **Fullscreen** during an active Focus or Pomodoro session to expand the timer across the entire screen, removing sidebar and desktop distractions until you complete or stop the session. Includes a quick **Light / Dark theme switcher** in the top-right bar.
+- **Fullscreen:** Opens the timer across the entire screen, before or during a session, from **Today** or the widget. Press `Esc` to leave without stopping the timer. Includes a quick **Light / Dark theme switcher** in the top-right bar.
+- **Strict focus (Settings → Focus):** Starting a Focus or Pomodoro session on **Today** opens fullscreen by itself, and leaving or stopping early asks you to confirm. Switching to another window is counted as an interruption in your log. It does not block other apps, and using the widget does not count.
 
 ### Monotonic Crash-Recovery Checkpoints
 - **How it works:** Active timer state is persisted to SQLite (`timer_checkpoint`) using monotonic timestamps. If the app closes unexpectedly or your computer restarts mid-session, StudyNexus recovers your elapsed time on next launch and lets you resume or log the session without losing study minutes.
@@ -28,7 +29,7 @@ The **Today** view is split by a `1px` hairline into an unboxed **Focus Timer** 
 ### One-Off Tasks, `.ics` Classes & Auto-Cleanup
 - **Only what you have:** Today's plan shows **Schedule**, **Tasks** and **Roadmap goals** only when they have something in them. **+ Add a task** is always in its header.
 - **Schedule:** Displays manual `Class` / `Event` routines and today's expanded `.ics` calendar classes chronologically in a bounded scroll container (all-day events first, `.ics` items shown read-only, finished items subtly struck through).
-- **Tasks:** Combines dated one-off tasks with `Task`, `Study`, and `Work` timetable routines in one place. Add quick daily tasks with **Smart Time Input** (`9`, `930`, `1430`, `230p`) directly inside **TODAY'S PLAN** or from **Timetable → Add → One-off task**, edit them inline, see `Overdue` on late one-off tasks and `Missed` on timetable routines that ended unchecked, move individual tasks or **Move unfinished to tomorrow**, and undo accidental single deletes within 8 seconds.
+- **Tasks:** Combines dated one-off tasks with `Task`, `Study`, and `Work` timetable routines in one place. Add quick daily tasks with **Smart Time Input** (`9`, `930`, `1430`, `230p`) directly inside **Today's plan** or from **Timetable → Add → One-off task**, edit them inline, see `Overdue` on late one-off tasks and tasks added by date, and `Missed` on other routines that ended unchecked, move individual tasks or **Move unfinished to tomorrow**, and undo accidental single deletes within 8 seconds.
 - **Adding several tasks:** The add form stays open after each task. Click elsewhere to close it while it is empty, or press `Esc` to discard what you typed.
 - **Completed:** Finished tasks of both kinds collapse into **Completed (N)** at the bottom of the Tasks list. Untick one to move it back.
 - **Manual cleanup:** Click `×` on a finished task, or **Clear** to do it for all of them. One-off tasks are deleted. Repeating tasks are only hidden for today: they stay ticked in the Timetable and return on their next day. Both offer an 8-second **Undo**.
@@ -51,9 +52,9 @@ StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full work
 - **Returning to Main:** Click `×` on the widget header or press `Ctrl+Shift+Space` again to dock back into the main window.
 - **Compact state:** Opens top-right on your active monitor (DPI-aware) and remembers its dragged position during the session. Shows the live monospace timer, a `2px` elapsed progress bar, what you are **Studying** with its roadmap color, **Play / Pause**, and **Stop & Log**.
 - **Checklist:** Click the chevron to open today's **Tasks** and **Roadmap goals**. Ticking one off also updates the main window. Near the bottom of the screen, the widget moves up to make room.
-- **Choosing what to study:** Before a session starts, point at a goal and click **Focus** to start the timer on it, as on Home. Click **Studying** or use the search beside **Roadmap goals** to find any unfinished topic of your active roadmaps (`Enter` picks the first result), or type a name and choose **Study “…” without a roadmap**. The `×` goes back to personal study.
+- **Choosing what to study:** Before a session starts, point at a goal and click **Focus** to start the timer on it, as on Home. Click **Studying** or use the search beside **Roadmap goals** to find any unfinished topic of your active roadmaps (`Enter` starts the first result), or type a name and choose **Study “…” without a roadmap**. The `×` goes back to personal study.
 - **Fullscreen:** The fullscreen icon opens the fullscreen timer straight from the widget, and leaving it brings you back to the widget.
-- **Theme switcher & Tray:** Use the Sun/Moon icon in the widget header to flip themes on the fly. Closing or minimizing to the tray keeps StudyNexus running quietly in the background (**Start hidden in the tray** and **Open StudyNexus when the computer starts** are in **Settings → System**).
+- **Theme switcher & Tray:** Use the contrast icon in the widget header to flip themes on the fly. Closing or minimizing to the tray keeps StudyNexus running quietly in the background (**Start hidden in the tray** and **Open StudyNexus when the computer starts** are in **Settings → System**).
 
 ---
 
@@ -129,6 +130,7 @@ StudyNexus supports portable `.sntheme` JSON theme files without allowing raw CS
 
 - **Where themes live:** Stored in your OS app-config `themes/` directory (accessible via **Settings → Appearance → Open themes folder**).
 - **Installing, switching & deleting:** Click **Add theme file** to validate, import, and apply a theme file immediately, switch between `Warm Carbon (Dark)`, `Warm Alabaster (Light)`, and installed `.sntheme` packs from the Theme dropdown, or delete unused custom packs (automatically resetting **Dark mode theme** / **Light mode theme** if deleted). Changes apply live across both the main window and the Floating Companion Widget, and pre-paint initialization (`theme-init.js`) prevents startup color flashes.
+- **First launch:** A new installation starts light or dark to match your computer. After that, StudyNexus keeps the theme you last used.
 - **Dark mode theme & Light mode theme:** Choose your preferred **Dark mode theme** and **Light mode theme** in **Settings → Appearance** (automatically updated when you select a theme). Clicking the titlebar contrast toggle or using `Ctrl+K` switches directly between your chosen dark and light themes.
 - **Creating your own:** Click **Starter template** (`template.sntheme`) to save a JSON file via the native **Save As** dialog with `"base": "dark" | "light"`, partial overrides for the 12 core CSS tokens, and optional overrides for the 8 roadmap swatches.
 

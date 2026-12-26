@@ -55,6 +55,13 @@ pub fn run() {
                     .build(),
             )?;
 
+            // Before the database exists, because that is how a first launch is recognized.
+            let system_is_light = app
+                .get_webview_window("main")
+                .and_then(|win| win.theme().ok())
+                == Some(tauri::Theme::Light);
+            desktop::match_system_theme_on_first_launch(&app_data_dir, system_is_light);
+
             let db_path = app_data_dir.join("studynexus.db");
             let backup_dir = app_data_dir.join("backups");
             let db = Database::open_at(&db_path, &backup_dir)?;

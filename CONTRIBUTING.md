@@ -34,6 +34,7 @@ All contributions to `main` must respect these core principles:
    cargo clippy --workspace --all-targets --offline -- -D warnings
    cargo test --workspace --offline
    ```
+   If you changed how the app starts, also run the [smoke test](README.md#smoke-test).
 
 ## License
 

@@ -2,7 +2,10 @@
   try {
     var root = document.documentElement;
     var raw = localStorage.getItem("studynexus_active_theme_payload");
-    var base = localStorage.getItem("studynexus_theme") === "light" ? "light" : "dark";
+    // Nothing is saved on the first launch, so follow the computer, as the app itself does.
+    var saved = localStorage.getItem("studynexus_theme");
+    var systemIsLight = window.matchMedia("(prefers-color-scheme: light)").matches;
+    var base = saved ? (saved === "light" ? "light" : "dark") : systemIsLight ? "light" : "dark";
     var state = null;
     if (raw) {
       state = JSON.parse(raw);

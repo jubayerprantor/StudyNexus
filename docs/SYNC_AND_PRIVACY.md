@@ -2,6 +2,12 @@
 
 StudyNexus is **local-first and offline-first**. Your primary database (`studynexus.db`) always lives on your device inside the OS app-data folder, with zero telemetry, zero analytics servers, and zero required accounts.
 
+The app only goes online for:
+
+- **Updates:** it asks GitHub for the latest version when it starts, and downloads an update only when you choose to.
+- **Calendar links:** it reads the `.ics` links you add, shortly after startup and every 60 minutes.
+- **Google Drive:** only if you connect it (section 2).
+
 ## 1. Snapshot Naming & Cross-Device Compatibility
 
 Automatic snapshots (Local Sync Folder and Google Drive) use a unified, platform-tagged gzipped JSON format:
@@ -34,5 +40,6 @@ When you connect Google Drive:
 - **Best multi-device habit (Primary Device):** Treat one device as your primary hub (usually Desktop). Before switching devices, fully quit Desktop (or click **Sync now** if leaving it in the tray, or upload from Android), then use **Preview latest** (or **History → Preview → Replace all**) on the device you're opening so edits and deletions stay 1:1.
 - **Studied offline on both devices?** Choose **Merge** instead of **Replace all** to combine roadmaps, sessions, and tasks from both devices. If both devices changed the same item, the whole item with the newer change is kept (a tie keeps the local one). An item deleted on only one device comes back, because backups do not record deletions. Settings and streak policy stay as they are on the device you merge into.
 - **Pre-Restore Diff Preview:** Before restoring a Google Drive snapshot or local JSON backup, StudyNexus inspects it in memory and shows side-by-side counts (`roadmaps`, `topics`, `sessions`, `schedules`, `oneOffTasks`, `customThemes`), highlighting an amber warning if the backup contains fewer roadmaps or sessions than your local database.
-- **Local Safety Backup & Undo:** Before any `Replace all` restore (from Google Drive or a local file), StudyNexus automatically writes a rotated local safety snapshot (`pre-restore-safety-YYYYMMDD-HHmmss.json.gz`, keeping the latest 5) inside your app-data `backups/` directory so you can revert with **Undo last replace** at any time. The undo saves your current data first, so it can be undone too. A backup that fails to import changes nothing and does not use up a safety snapshot. Google Drive keeps up to **7 snapshots per device** (`7` Desktop + `7` Android, fetched with `pageSize=15`), so syncing one device never prunes the other's backups, and **History** marks the newest snapshot overall with a single **`LATEST`** badge alongside `Desktop` / `Android`.
+- **Local Safety Backup & Undo:** Before any `Replace all` restore (from Google Drive or a local file) and before **Clear all data**, StudyNexus automatically writes a rotated local safety snapshot (`pre-restore-safety-YYYYMMDD-HHmmss.json.gz`, keeping the latest 5) inside your app-data `backups/` directory so you can revert with **Undo last replace** at any time. The undo saves your current data first, so it can be undone too. A backup that fails to import changes nothing and does not use up a safety snapshot. Google Drive keeps up to **7 snapshots per device** (`7` Desktop + `7` Android, fetched with `pageSize=15`), so syncing one device never prunes the other's backups, and **History** marks the newest snapshot overall with a single **`LATEST`** badge alongside `Desktop` / `Android`.
+- **Cleared repeating tasks:** Clearing a finished repeating task from **Today** hides it on that device until the next day. The tick itself is in the backup.
 - **Theme Preservation:** `Merge` restores import `.sntheme` packs without overwriting your active theme, while `Replace all` applies the snapshot's active theme. Separate `activeDarkThemeId` and `activeLightThemeId` slots stay local in `desktop_prefs.json` (not serialized in backup JSON) so your custom dark and light themes stay intact across contrast switches.

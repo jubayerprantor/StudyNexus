@@ -104,10 +104,9 @@ export function App() {
           return parsed;
         }
       }
-      const fallback: ActiveThemeState = {
-        id: localStorage.getItem("studynexus_theme") === "light" ? "light" : "dark",
-        base: localStorage.getItem("studynexus_theme") === "light" ? "light" : "dark",
-      };
+      // theme-init.js has already picked the theme, so the first paint does not change color.
+      const base = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+      const fallback: ActiveThemeState = { id: base, base };
       applyThemeToDocument(fallback);
       return fallback;
     } catch {

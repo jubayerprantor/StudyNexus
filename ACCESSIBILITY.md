@@ -5,9 +5,11 @@ StudyNexus aims to be usable, keyboard-friendly, and comfortable across both dar
 ## Current Commitments
 
 - **Keyboard Navigation:** Search (`Ctrl+K` / `Cmd+K`), menus and dropdowns you can use with the arrow keys, focusable controls, and standard tab navigation across screens.
+- **Labels:** Every icon says what it does on hover and on keyboard focus, and has a name for screen readers.
+- **Undo and Confirmation:** Most deletes can be undone for 8 seconds, and permanent ones need a second click.
 - **Display Scaling:** Built-in interface zoom (`Ctrl/Cmd + / - / 0 / Scroll`) and responsive layouts for desktop and compact companion windows.
 - **Custom Themes (`.sntheme`):** Support for high-contrast or custom dark/light color token packs without breaking layout geometry.
-- **Offline & Low-Distraction UI:** Minimal motion and distraction-free Focus Sanctuary mode.
+- **Offline & Low-Distraction UI:** Minimal motion and a distraction-free fullscreen timer.
 
 ## Known Limitations
 

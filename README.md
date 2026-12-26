@@ -8,15 +8,15 @@ An offline-first, local-first desktop study workspace built with **Tauri v2**, *
 
 ## Key Features
 
-- **Focus timer:** Focus, Pomodoro and Continuous modes, an optional fullscreen mode, and recovery of your session if the app or computer closes unexpectedly.
-- **Today's plan:** today's classes, tasks and roadmap goals in one list, with overdue tasks carried over.
-- **Floating widget:** a small always-on-top timer and checklist that takes the place of the main window.
-- **Roadmaps:** milestones and topics with logged time, created by hand or from a Markdown table. Each topic has its own notes (Markdown, code and offline KaTeX math) and links, and a **Study Sheet** puts them all in one document.
-- **Timetable:** weekly classes and routines, repeats such as every 2 weeks or every month, skipped dates, and `.ics` calendars from a link or a file.
+- **Focus timer:** Focus, Pomodoro and Continuous modes, a fullscreen mode, and recovery of your session if the app or computer closes unexpectedly. Scroll over the timer or use the arrow keys to change the length of the next session.
+- **Today's plan:** today's classes, tasks and roadmap goals in one list. Unfinished tasks carry over as overdue, and finished ones move to **Completed**. Clearing a repeating task only hides it until its next day.
+- **Floating widget:** a small always-on-top timer and checklist that takes the place of the main window. Search all your topics, start one with **Focus**, or go straight to the fullscreen timer.
+- **Roadmaps:** milestones and topics with logged time, created by hand or from a Markdown table, and exported again to share or reuse. Each topic has its own notes (Markdown, code and offline KaTeX math) and links, and a **Study Sheet** puts them all in one document. Finished roadmaps can be archived.
+- **Timetable:** weekly classes and routines, repeats such as every 2 weeks or every month with an optional end date, single dates you can skip, and `.ics` calendars from a link or a file.
 - **Analytics and logs:** streaks with earned freezes and rest days, a study heatmap, weekly patterns, roadmap pace, and a searchable session log you can edit and export.
 - **Reminders:** system notifications for classes, tasks, study blocks and your daily streak.
-- **Themes:** Warm Carbon, Warm Alabaster, and your own `.sntheme` files.
-- **Backups:** export to a file, automatic backups to a folder, and optional Google Drive backup. Replacing your data saves a safety copy first, so you can undo it.
+- **Themes:** Warm Carbon (dark), Warm Alabaster (light), and your own `.sntheme` files. The first launch matches your computer's light or dark setting.
+- **Backups and Undo:** export to a file, automatic backups to a folder, and optional Google Drive backup. Replacing or clearing your data saves a safety copy first, and most deletes can be undone for 8 seconds.
 - **Updates:** new versions are checked and installed from **Settings → General**. On Linux this needs the `.AppImage`, and on macOS you may have to install the new `.dmg` yourself.
 
 For detailed instructions on how every feature works and how to use it, see **[FEATURES.md](FEATURES.md)** and **[docs/SYNC_AND_PRIVACY.md](docs/SYNC_AND_PRIVACY.md)**.
@@ -60,6 +60,7 @@ Download the latest installers from **[GitHub Releases](https://github.com/jubay
   ```
   - *Note (Ubuntu 22.04+):* AppImages require FUSE (`sudo apt install libfuse2t64` or `libfuse2`). Only `.AppImage` supports in-app self-updates; `.deb` and `.rpm` update by downloading the new package.
 - **`.deb` (Debian/Ubuntu):** `sudo apt install ./StudyNexus_*.deb`
+- **`.rpm` (Fedora):** `sudo dnf install ./StudyNexus-*.rpm`
 - **Desktop environment notes:** GNOME requires an AppIndicator extension for system tray icons. Wayland restricts programmatic always-on-top / window positioning for the floating widget, and Linux display keep-awake is currently a no-op.
 
 ### Android (`StudyNexus-Mobile-*.apk`, Android 8.0+ / `arm64-v8a`)
@@ -147,6 +148,13 @@ npm --prefix ui test
 npm --prefix ui run build
 ```
 
+### Smoke Test
+`--smoke-test` (or `STUDYNEXUS_SMOKE_TEST=1`) starts the built app with its own empty data, waits until Home shows its data, prints `SMOKE_TEST_OK` and closes with exit code `0`. It never opens your study data.
+```bash
+bash .github/scripts/smoke-test.sh target/release/studynexus-desktop.exe
+```
+Before a release is published, the **Desktop Smoke Tests** workflow installs and starts the Windows, macOS, `.deb`, `.AppImage` and `.rpm` packages this way.
+
 ---
 
 ## Project Structure
@@ -168,6 +176,7 @@ StudyNexus/
 ├── docs/                 # Sync/privacy architecture & mobile parity handover
 ├── .github/
 │   ├── assets/           # GitHub social preview banner
+│   ├── scripts/          # Smoke test script
 │   └── workflows/        # CI, releases, installer smoke tests and Discord notifications
 ├── FEATURES.md           # Complete user & feature guide
 └── README.md
