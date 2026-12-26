@@ -38,6 +38,7 @@ function renderSettings(
   mockApi({ updateSettings: updateSettings as never });
   function Harness() {
     const [settings, setSettings] = useState(initial);
+    receiveSettings = setSettings;
     const props = {
       settings,
       activeThemeId: "light",
@@ -57,6 +58,8 @@ function renderSettings(
 }
 
 let stored = initial;
+/** Changes the settings from outside the screen, like an import does. */
+let receiveSettings: (settings: SettingsRecord) => void;
 const save = vi.fn(async (input: Partial<SettingsRecord>) => {
   stored = { ...stored, ...input };
   return stored;
@@ -77,6 +80,25 @@ it("saves a name with a trailing space once and keeps the space while typing", a
   expect(save).toHaveBeenCalledTimes(1);
   expect(stored.name).toBe("Ada");
   expect(name).toHaveValue("Ada ");
+});
+
+it("shows settings that an import brought in, and does not save the old ones over them", async () => {
+  vi.useFakeTimers();
+  renderSettings(save);
+  act(() => receiveSettings({ ...initial, name: "Alex", dailyGoalMinutes: 90 }));
+  expect(screen.getByLabelText("Full name")).toHaveValue("Alex");
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("keeps what is being typed when new settings arrive", async () => {
+  vi.useFakeTimers();
+  renderSettings(save);
+  fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "Ada" } });
+  act(() => receiveSettings({ ...initial, dailyGoalMinutes: 90 }));
+  expect(screen.getByLabelText("Full name")).toHaveValue("Ada");
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(stored.name).toBe("Ada");
 });
 
 it("reports a failed save, so Save & leave can stay on the screen", async () => {

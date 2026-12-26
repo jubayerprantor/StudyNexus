@@ -173,6 +173,8 @@ export function SettingsScreen({
   >("Saved");
   const hydratedSettingsRef = useRef(false);
   const isSettingsDirtyRef = useRef(false);
+  /** Whether the user had unsaved edits before the latest settings arrived. */
+  const hadEditsRef = useRef(false);
   const autoSaveTimerRef = useRef<number | null>(null);
   const [diagnostics, setDiagnostics] = useState<DiagnosticsInfo | null>(null);
   const [updateState, setUpdateState] = useState<UpdateCheckState>({ status: "idle" });
@@ -216,7 +218,7 @@ export function SettingsScreen({
 
   useEffect(() => {
     if (!settings) return;
-    if (!hydratedSettingsRef.current || !isSettingsDirtyRef.current) {
+    if (!hydratedSettingsRef.current || !hadEditsRef.current) {
       hydratedSettingsRef.current = true;
       syncDraftFromSettings(settings);
     }
@@ -395,6 +397,10 @@ export function SettingsScreen({
   ]);
 
   isSettingsDirtyRef.current = isSettingsDirty;
+  // Runs after the effect that loads new settings, which needs the value from before they arrived.
+  useEffect(() => {
+    hadEditsRef.current = isSettingsDirty;
+  }, [isSettingsDirty, settings]);
 
   useEffect(() => {
     if (hasInvalidNumeric) {
