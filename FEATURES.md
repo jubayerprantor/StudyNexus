@@ -70,7 +70,8 @@ StudyNexus uses a **mutually exclusive `Main <-> Widget` mode** so the full work
 - **Select:** On Roadmaps, Logs and Timetable, the count and the actions open beside the **Select** button, and nothing below moves.
 - **Archive first, delete later:** Archiving takes a roadmap off the active list and the sidebar, with **Undo** (which also restores the pin). Permanent delete is only offered in **Archived**: the first click shows what will be lost, the second deletes. Logged sessions stay.
 - **Select** several roadmaps to archive, restore, or delete them together.
-- **Forgot timer? Quick-Log:** Checking off a topic on a day with `0` logged minutes surfaces a non-blocking `+15m` / `+30m` / `Custom` quick-log prompt so offline study still counts toward Analytics and streaks.
+- **Add time:** Tick a topic without the timer and its row offers **Add time** for a few seconds (`15m`, `30m`, `1h` or `Custom`), so offline study still counts toward Analytics and streaks. **Undo time** removes only the time, and unticking the box undoes the topic. Topics ticked together on a roadmap page share one total, saved to the roadmap. It is not offered during a session or right after one was logged for that topic. For other days, use **Log a past session** in **Logs**.
+- **Messages:** One at a time, at the bottom left. The same action done several times shares one message and one **Undo**.
 
 ### Per-Topic Notes & Resources Drawer
 - Inside any opened Roadmap, each topic row includes a thin right-edge action tray with monochrome **Note** and **Resource** icons (accented when populated, muted when empty).

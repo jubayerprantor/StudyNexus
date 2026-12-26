@@ -8,6 +8,7 @@ import { MenuButton } from "../components/MenuButton";
 import { SelectionControls } from "../components/SelectionControls";
 import type { RoadmapSummary, SessionRecord, TimerMode } from "../types";
 import type { PendingDeletes } from "../utils/delayedDelete";
+import type { Notify } from "../utils/toasts";
 import { formatDuration, formatError } from "../utils/format";
 import { formatDay } from "../utils/repeat";
 import { listAllSessions, PERSONAL_LABEL, TIMER_MODES } from "../utils/sessions";
@@ -18,7 +19,7 @@ interface LogsScreenProps {
   todayDate?: string;
   refreshSignal: number;
   onDataChanged: () => Promise<void>;
-  onNotify: (message: string, undo?: () => void | Promise<void>) => void;
+  onNotify: Notify;
   onError: (message: string) => void;
 }
 
@@ -219,7 +220,6 @@ export function LogsScreen({
       });
       setEditingId(null);
       await Promise.all([loadLogs(), onDataChanged()]);
-      onNotify(`Updated session "${title}"`);
     } catch (err) {
       onError(formatError(err));
     }

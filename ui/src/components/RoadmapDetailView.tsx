@@ -11,6 +11,9 @@ import { fileSlug, formatDuration, formatError, splitCommaList } from "../utils/
 import { roadmapActions } from "../utils/roadmapActions";
 import { openExternalLink } from "../utils/runtime";
 import { saveMarkdown } from "../utils/saveMarkdown";
+import type { Notify } from "../utils/toasts";
+import { useTickedTopics } from "../utils/useTickedTopics";
+import { AddTime } from "./AddTime";
 import { CheckButton } from "./CheckButton";
 import { ColorSwatches } from "./ColorSwatches";
 import { ConfirmButton } from "./ConfirmButton";
@@ -29,8 +32,8 @@ interface RoadmapDetailViewProps {
   onBack: () => void;
   onDataChanged: () => Promise<void>;
   onFocusTopic: (topic: NextUpTopicItem) => void;
-  onTopicChecked?: (topic: { topicId: string; roadmapId?: string | null; title: string }) => void;
-  onNotify: (message: string, undo?: () => void | Promise<void>) => void;
+  canAddTime: (topicId: string) => boolean;
+  onNotify: Notify;
   onError: (message: string) => void;
 }
 
@@ -127,7 +130,7 @@ export function RoadmapDetailView({
   onBack,
   onDataChanged,
   onFocusTopic,
-  onTopicChecked,
+  canAddTime,
   onNotify,
   onError,
 }: RoadmapDetailViewProps) {
@@ -278,6 +281,16 @@ export function RoadmapDetailView({
     }, 600);
   };
 
+  const reload = useCallback(
+    async () => void (await Promise.all([loadDetail(), onDataChanged()])),
+    [loadDetail, onDataChanged],
+  );
+  const { ticked, toggleTopic, addTime, undoTime, expire } = useTickedTopics({
+    onChanged: reload,
+    onError,
+  });
+  const tickedHere = ticked[roadmapId];
+
   if (loading && !detail) {
     return <p className="text-sm text-[var(--text-secondary)]">Loading roadmap…</p>;
   }
@@ -399,7 +412,6 @@ export function RoadmapDetailView({
       });
       setEditingDetails(false);
       await Promise.all([loadDetail(), onDataChanged()]);
-      onNotify("Saved roadmap details");
     } catch (err) {
       onError(formatError(err));
     }
@@ -426,7 +438,6 @@ export function RoadmapDetailView({
       }
       setMsForm(null);
       await Promise.all([loadDetail(), onDataChanged()]);
-      onNotify(`${msForm.id === null ? "Added" : "Updated"} milestone "${title}"`);
     } catch (err) {
       onError(formatError(err));
     }
@@ -531,31 +542,10 @@ export function RoadmapDetailView({
     }
   };
 
-  const handleDeleteMilestone = async (milestoneId: string, title: string) => {
+  const handleDeleteMilestone = async (milestoneId: string) => {
     try {
       await api.deleteMilestone(milestoneId);
       await Promise.all([loadDetail(), onDataChanged()]);
-      onNotify(`Removed milestone "${title}"`);
-    } catch (err) {
-      onError(formatError(err));
-    }
-  };
-
-  const handleToggleTopic = async (topicId: string, done: boolean, title: string) => {
-    try {
-      await api.toggleTopic(topicId, done);
-      await Promise.all([loadDetail(), onDataChanged()]);
-      if (done) {
-        onNotify(`Completed "${title}"`, async () => {
-          await api.toggleTopic(topicId, false);
-          await Promise.all([loadDetail(), onDataChanged()]);
-        });
-        onTopicChecked?.({
-          topicId,
-          roadmapId: detail?.roadmap.id ?? null,
-          title,
-        });
-      }
     } catch (err) {
       onError(formatError(err));
     }
@@ -607,11 +597,10 @@ export function RoadmapDetailView({
     }
   };
 
-  const handleDeleteTopic = async (topicId: string, title: string) => {
+  const handleDeleteTopic = async (topicId: string) => {
     try {
       await api.deleteTopic(topicId);
       await Promise.all([loadDetail(), onDataChanged()]);
-      onNotify(`Removed topic "${title}"`);
     } catch (err) {
       onError(formatError(err));
     }
@@ -635,7 +624,6 @@ export function RoadmapDetailView({
       setResType("link");
       setResCustomType("");
       await loadDetail();
-      onNotify(`Added resource "${title}"`);
     } catch (err) {
       onError(formatError(err));
     }
@@ -655,7 +643,6 @@ export function RoadmapDetailView({
       });
       setEditingResId(null);
       await loadDetail();
-      onNotify(`Updated resource "${title}"`);
     } catch (err) {
       onError(formatError(err));
     }
@@ -673,7 +660,7 @@ export function RoadmapDetailView({
   };
 
   return (
-    <section aria-labelledby={headingId}>
+    <section aria-labelledby={headingId} className="pb-14">
       <button type="button" className="sn-btn-quiet mb-3 px-0" onClick={onBack}>
         ← All roadmaps
       </button>
@@ -1048,7 +1035,7 @@ export function RoadmapDetailView({
                             ? `Click again to delete it with its ${ms.topics.length} topic${ms.topics.length === 1 ? "" : "s"}.`
                             : "Click again to delete."
                         }
-                        onConfirm={() => void handleDeleteMilestone(ms.id, ms.title)}
+                        onConfirm={() => void handleDeleteMilestone(ms.id)}
                       />
                     </div>
                   </div>
@@ -1058,12 +1045,31 @@ export function RoadmapDetailView({
                     <p className="py-2 text-[0.8125rem] text-[var(--text-secondary)]">No topics in this milestone.</p>
                   ) : (
                     <ul className="sn-topic-rows">
-                      {ms.topics.map((topic, tIdx) => (
+                      {ms.topics.map((topic, tIdx) => {
+                        const item: NextUpTopicItem = {
+                          topicId: topic.id,
+                          milestoneId: ms.id,
+                          milestoneTitle: ms.title,
+                          roadmapId: roadmap.id,
+                          roadmapName: roadmap.name,
+                          color: roadmap.color,
+                          title: topic.title,
+                          done: topic.done,
+                        };
+                        const added = tickedHere?.row.topicId === topic.id ? tickedHere : null;
+                        const showsAddTime =
+                          added && (added.status !== "offer" || canAddTime(topic.id));
+                        const logged = topic.loggedMinutes > 0 && (
+                          <span className="text-[0.75rem] text-[var(--muted)] tabular">
+                            {formatDuration(topic.loggedMinutes)}
+                          </span>
+                        );
+                        return (
                         <li key={topic.id} className="sn-nextup-row">
                           <CheckButton
                             title={topic.title}
                             checked={topic.done}
-                            onToggle={(done) => void handleToggleTopic(topic.id, done, topic.title)}
+                            onToggle={(done) => void toggleTopic(item, done, canAddTime(topic.id))}
                           />
 
                           <div className="min-w-0 flex-1">
@@ -1096,18 +1102,29 @@ export function RoadmapDetailView({
                                 </button>
                               </form>
                             ) : (
-                              <div className="flex flex-wrap items-center gap-2">
+                              <div
+                                className={`flex items-center gap-2 ${showsAddTime ? "" : "flex-wrap"}`}
+                              >
                                 <span
-                                  className={
-                                    topic.done ? "line-through text-[var(--muted)]" : undefined
-                                  }
+                                  // One line, so that the row does not grow.
+                                  className={`${showsAddTime ? "min-w-0 truncate" : ""} ${
+                                    topic.done ? "line-through text-[var(--muted)]" : ""
+                                  }`}
                                 >
                                   {topic.title}
                                 </span>
-                                {topic.loggedMinutes > 0 && (
-                                  <span className="text-[0.75rem] text-[var(--muted)] tabular">
-                                    {formatDuration(topic.loggedMinutes)}
-                                  </span>
+                                {added ? (
+                                  <AddTime
+                                    ticked={added}
+                                    canAdd={canAddTime(topic.id)}
+                                    onAdd={(mins) => void addTime(added, mins)}
+                                    onUndo={() => void undoTime(added)}
+                                    onExpire={() => expire(added)}
+                                  >
+                                    {logged}
+                                  </AddTime>
+                                ) : (
+                                  logged
                                 )}
                               </div>
                             )}
@@ -1126,7 +1143,7 @@ export function RoadmapDetailView({
                             }}
                             onMove={(delta) => void handleMoveTopic(ms.id, topicIds, tIdx, delta)}
                             onMoveToMilestone={(id) => void handleMoveTopicToMilestone(topic.id, id)}
-                            onRemove={() => void handleDeleteTopic(topic.id, topic.title)}
+                            onRemove={() => void handleDeleteTopic(topic.id)}
                           >
                             <div className="sn-topic-tray" role="group" aria-label="Topic notes and resources">
                               <button
@@ -1205,25 +1222,15 @@ export function RoadmapDetailView({
                               <button
                                 type="button"
                                 className="sn-btn-quiet text-[var(--ink)]"
-                                onClick={() =>
-                                  onFocusTopic({
-                                    topicId: topic.id,
-                                    milestoneId: ms.id,
-                                    milestoneTitle: ms.title,
-                                    roadmapId: roadmap.id,
-                                    roadmapName: roadmap.name,
-                                    color: roadmap.color,
-                                    title: topic.title,
-                                    done: false,
-                                  })
-                                }
+                                onClick={() => onFocusTopic(item)}
                               >
                                 Focus
                               </button>
                             )}
                           </TopicActions>
                         </li>
-                      ))}
+                        );
+                      })}
                     </ul>
                   )}
 

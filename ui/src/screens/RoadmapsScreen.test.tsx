@@ -45,6 +45,7 @@ function Harness() {
       onSelectRoadmap={onSelectRoadmap}
       onDataChanged={async () => setVersion((v) => v + 1)}
       onFocusTopic={vi.fn()}
+      canAddTime={() => true}
       onNotify={onNotify}
       onError={onError}
     />
@@ -84,7 +85,7 @@ it("archives from the row, and Undo brings the pin back", async () => {
   expect(screen.queryByRole("button", { name: /delete/i })).toBeNull();
   await press("Archive Algorithms");
   await waitFor(() => expect(screen.queryByText("Algorithms")).toBeNull());
-  expect(onNotify).toHaveBeenCalledWith('Archived "Algorithms"', expect.any(Function));
+  expect(onNotify).toHaveBeenCalledWith('Archived "Algorithms"', expect.any(Function), expect.objectContaining({ count: 1 }));
 
   await onNotify.mock.calls[0][1]();
   await screen.findByText("Algorithms");
@@ -163,7 +164,7 @@ it("keeps working when one of the selected roadmaps fails", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Archive" }));
   await waitFor(() => expect(screen.queryByText("Algorithms")).toBeNull());
   expect(onError).toHaveBeenCalledWith(expect.stringContaining("disk full"));
-  expect(onNotify).toHaveBeenCalledWith('Archived "Algorithms"', expect.any(Function));
+  expect(onNotify).toHaveBeenCalledWith('Archived "Algorithms"', expect.any(Function), expect.objectContaining({ count: 1 }));
   expect(within(screen.getByRole("list")).getByText("Biology")).toBeInTheDocument();
 });
 

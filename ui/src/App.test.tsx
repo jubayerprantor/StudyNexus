@@ -156,3 +156,49 @@ it("reports to a smoke test only when Home shows its data", async () => {
   expect(reportSmokeTest).toHaveBeenCalledWith(expect.stringContaining("database is broken"));
   delete window.__STUDYNEXUS_SMOKE_TEST__;
 }, 10_000);
+
+it("does not offer to add time to a topic that was just logged, and stops asking about it", async () => {
+  const topic = {
+    itemType: "topic" as const,
+    topicId: "a",
+    milestoneId: "m1",
+    milestoneTitle: "Trees",
+    roadmapId: "r1",
+    roadmapName: "Algorithms",
+    color: "#3D6FB3",
+    title: "Heaps",
+    done: false,
+  };
+  const other = { ...topic, topicId: "c", roadmapId: "r2", title: "Joins" };
+  const done = new Set<string>();
+  let logged: (session: never) => void = () => {};
+  mockApi({
+    getTodayOverview: async () => {
+      const open = [topic, other].filter((t) => !done.has(t.topicId));
+      return { todayDate: "2026-12-26", nextUp: open, weekDays: [], availableTopics: open } as never;
+    },
+    getSettings: async () => ({ timezone: "UTC" }) as SettingsRecord,
+    getStats: async () => ({}) as never,
+    getQuote: async () => ({ text: "Keep going", author: "Ada", isCustom: false }),
+    listRoadmaps: async () => [],
+    toggleTopic: (async (id: string) => void done.add(id)) as never,
+    timerGetState: async () => idle,
+    onTimerState: async () => () => {},
+    onSessionLogged: (async (cb: typeof logged) => {
+      logged = cb;
+      return () => {};
+    }) as never,
+  });
+  render(<App />);
+  const box = await screen.findByRole("checkbox", { name: "Mark Heaps done" });
+  await act(async () => logged({ id: "s1", topicId: "a", title: "Heaps", durationMinutes: 25 } as never));
+  expect(await screen.findByText(/Mark topic completed\?/)).toBeInTheDocument();
+
+  await userEvent.click(box);
+  await waitFor(() => expect(screen.queryByText(/Mark topic completed\?/)).not.toBeInTheDocument());
+  expect(screen.getByRole("checkbox", { name: "Mark Heaps not done" })).toBeChecked();
+  expect(screen.queryByRole("button", { name: "Add time" })).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("checkbox", { name: "Mark Joins done" }));
+  expect(screen.getByRole("button", { name: "Add time" })).toBeInTheDocument();
+});

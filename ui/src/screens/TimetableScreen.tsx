@@ -23,6 +23,7 @@ import {
   type TimetableWeekView,
 } from "../types";
 import type { PendingDeletes } from "../utils/delayedDelete";
+import { movedTomorrow, type Notify } from "../utils/toasts";
 import { formatFullDate } from "../utils/calendar";
 import { formatClockTime, formatError } from "../utils/format";
 import { describeRepeat, formatDay } from "../utils/repeat";
@@ -41,7 +42,7 @@ interface TimetableScreenProps {
   roadmaps: RoadmapSummary[];
   refreshSignal?: number;
   onDataChanged: () => Promise<void>;
-  onNotify: (message: string, undo?: () => void | Promise<void>) => void;
+  onNotify: Notify;
   onError: (message: string) => void;
 }
 
@@ -160,17 +161,11 @@ export function TimetableScreen({
       try {
         await api.toggleScheduleCompletion(item.id, date, done);
         await reloadAll();
-        if (done) {
-          onNotify(`Completed "${item.title}"`, async () => {
-            await api.toggleScheduleCompletion(item.id, date, false);
-            await reloadAll();
-          });
-        }
       } catch (err) {
         onError(formatError(err));
       }
     },
-    [onError, onNotify, reloadAll],
+    [onError, reloadAll],
   );
 
   const handleToggleOneOff = useCallback(
@@ -178,17 +173,11 @@ export function TimetableScreen({
       try {
         await api.toggleOneOffTask(item.id, done);
         await reloadAll();
-        if (done) {
-          onNotify(`Completed "${item.title}"`, async () => {
-            await api.toggleOneOffTask(item.id, false);
-            await reloadAll();
-          });
-        }
       } catch (err) {
         onError(formatError(err));
       }
     },
-    [onError, onNotify, reloadAll],
+    [onError, reloadAll],
   );
 
   const handleSkip = async (item: NextUpScheduleItem, date: string, skipped: boolean) => {
@@ -196,15 +185,15 @@ export function TimetableScreen({
       await api.setScheduleSkipped(item.id, date, skipped);
       setEditingSelected(false);
       await reloadAll();
-      const what = `"${item.title}" on ${formatDay(date)}`;
-      if (skipped) {
-        onNotify(`Skipped ${what}`, async () => {
+      if (!skipped) return;
+      onNotify(
+        `Skipped "${item.title}" on ${formatDay(date)}`,
+        async () => {
           await api.setScheduleSkipped(item.id, date, false);
           await reloadAll();
-        });
-      } else {
-        onNotify(`Restored ${what}`);
-      }
+        },
+        { key: "skip", count: 1, text: (n) => `Skipped ${n} classes or blocks` },
+      );
     } catch (err) {
       onError(formatError(err));
     }
@@ -280,10 +269,14 @@ export function TimetableScreen({
       setSelectedItem(null);
       setEditingSelected(false);
       await reloadAll();
-      onNotify(`Moved "${item.title}" to tomorrow`, async () => {
-        await api.updateOneOffTask(item.id, { date: item.date });
-        await reloadAll();
-      });
+      onNotify(
+        `Moved "${item.title}" to tomorrow`,
+        async () => {
+          await api.updateOneOffTask(item.id, { date: item.date });
+          await reloadAll();
+        },
+        movedTomorrow(1),
+      );
     } catch (err) {
       onError(formatError(err));
     }

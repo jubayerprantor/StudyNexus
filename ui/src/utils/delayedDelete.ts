@@ -3,15 +3,23 @@ import type { ToastItem } from "./toasts";
 
 const UNDO_MS = 8000;
 
+const NOUNS = {
+  session: "session",
+  schedule: "timetable item",
+  routine: "task",
+  oneOff: "task",
+  resource: "resource",
+};
+
 /** Identifies an item across screens, e.g. a one-off task on both Today and Timetable. */
-export type DeleteKey = `${"session" | "schedule" | "routine" | "oneOff" | "resource"}:${string}`;
+export type DeleteKey = `${keyof typeof NOUNS}:${string}`;
 
 export interface PendingDeletes {
   /** Items to leave out of lists: waiting to be deleted, or just deleted. */
   hiddenKeys: ReadonlySet<string>;
   /**
    * Hides one item, or several that are deleted together, and runs `commit` once the Undo toast
-   * is gone. `commit` must throw on failure.
+   * is gone. `commit` must throw on failure. `label` names a single item; several are counted.
    */
   scheduleDelete: (
     keys: DeleteKey | DeleteKey[],
@@ -94,9 +102,12 @@ export function usePendingDeletes({
       if (keys.length === 0 || pendingRef.current.has(id)) return;
       pendingRef.current.set(id, { keys, commit });
       setHiddenKeys((prev) => new Set([...prev, ...keys]));
+      const noun = NOUNS[keys[0].split(":")[0] as keyof typeof NOUNS];
+      const text = (count: number) => `${verb} ${count} ${noun}s`;
       showToast(
         {
-          message: `${verb} ${Array.isArray(keyOrKeys) ? label : `"${label}"`}`,
+          message: keys.length === 1 ? `${verb} "${label}"` : text(keys.length),
+          group: { key: `${verb} ${noun}`, count: keys.length, text },
           undo: () => {
             pendingRef.current.delete(id);
             unhide(keys);

@@ -32,7 +32,7 @@ import { formatError, splitCommaList } from "./utils/format";
 import { playCompletionChime } from "./utils/chime";
 import { applyThemeToDocument, resolveThemeState } from "./utils/theme";
 import { usePendingDeletes } from "./utils/delayedDelete";
-import { useToasts } from "./utils/toasts";
+import { useToasts, type Notify } from "./utils/toasts";
 import { isCompanionWindow, isTauriRuntime } from "./utils/runtime";
 import { isChecklistRoutine } from "./utils/sessions";
 import { useSmokeTest } from "./utils/smokeTest";
@@ -46,6 +46,8 @@ const SCREEN_TITLES: Record<AppScreen, string> = {
   logs: "Logs",
   settings: "Settings",
 };
+
+const JUST_LOGGED_MS = 5 * 60_000;
 
 /** Every topic that is not done yet. `availableTopics` holds only the suggested ones. */
 function openTopics(overview: TodayOverview | null): NextUpTopicItem[] {
@@ -136,8 +138,6 @@ export function App() {
     }
     return { showTitlebarStreak: true, showFreezes: true };
   });
-  const [customQuickLogId, setCustomQuickLogId] = useState<number | null>(null);
-  const [customQuickLogMins, setCustomQuickLogMins] = useState<string>("25");
   const [settingsDirty, setSettingsDirty] = useState(false);
   const settingsSaveRef = useRef<(() => Promise<boolean>) | null>(null);
   const [fullscreenFocus, setFullscreenFocus] = useState(false);
@@ -229,7 +229,7 @@ export function App() {
   const [timer, setTimer] = useState<TimerSyncPayload | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   useSmokeTest(!isFloatWindow && Boolean(overview && settings && stats), errorBanner);
-  const { toasts, showToast, dismissToast, pauseToast, resumeToast, undoToast } = useToasts();
+  const { toast, showToast, dismissToast, pauseToast, resumeToast, undoToast } = useToasts();
   const [nowPerfMs, setNowPerfMs] = useState<number>(() => performance.now());
 
   const anchorRef = useRef<{ payload: TimerSyncPayload; receivedAtPerfMs: number } | null>(null);
@@ -243,10 +243,8 @@ export function App() {
 
   const lastBlurMsRef = useRef<number>(0);
 
-  const pushToast = useCallback(
-    (message: string, undo?: () => void | Promise<void>) => {
-      showToast({ message, undo }, undo ? 8000 : 5000);
-    },
+  const pushToast = useCallback<Notify>(
+    (message, undo, group) => showToast({ message, undo, group }, undo ? 8000 : 5000),
     [showToast],
   );
 
@@ -358,12 +356,32 @@ export function App() {
     }
   }, [isFloatWindow]);
 
+  const lastLoggedRef = useRef<{ topicId: string | null; atMs: number } | null>(null);
+  const timerIdle = (timer?.phase ?? "idle") === "idle";
+  /** Adding time by hand would count it twice during a session, or right after one was logged. */
+  const canAddTime = useCallback(
+    (topicId: string) => {
+      const last = lastLoggedRef.current;
+      const justLogged = last?.topicId === topicId && Date.now() - last.atMs < JUST_LOGGED_MS;
+      return timerIdle && !justLogged;
+    },
+    [timerIdle],
+  );
+
+  // The topic was completed somewhere else, so there is nothing left to ask.
+  const askedTopicId = toast?.markDoneTopic?.topicId;
+  useEffect(() => {
+    if (!toast || !askedTopicId || !overview) return;
+    if (!openTopics(overview).some((t) => t.topicId === askedTopicId)) dismissToast(toast.id);
+  }, [askedTopicId, dismissToast, overview, toast]);
+
   const handleLoggedSession = useCallback(
     (logged: NonNullable<TimerActionResult["loggedSession"]>) => {
       if (notifiedSessionIdsRef.current.has(logged.id)) {
         return;
       }
       notifiedSessionIdsRef.current.add(logged.id);
+      lastLoggedRef.current = { topicId: logged.topicId, atMs: Date.now() };
       if (notifiedSessionIdsRef.current.size > 30) {
         const oldest = notifiedSessionIdsRef.current.values().next().value;
         if (oldest !== undefined) {
@@ -745,25 +763,11 @@ export function App() {
         );
         if (!timer?.isRunning) await startTimer();
         setScreen("today");
-        pushToast(`Focusing on ${topic.roadmapName} · ${topic.title}`);
       } catch (err) {
         setErrorBanner(formatError(err));
       }
     },
-    [applyActionResult, pushToast, startTimer, timer?.isRunning],
-  );
-
-  const pushQuickLogToast = useCallback(
-    (topic: { topicId: string; roadmapId?: string | null; title: string }) => {
-      showToast(
-        {
-          message: `Forgot timer? Log session for "${topic.title}"`,
-          quickLogTopic: topic,
-        },
-        10000,
-      );
-    },
-    [showToast],
+    [applyActionResult, startTimer, timer?.isRunning],
   );
 
   const handleDeleteError = useCallback((err: unknown) => setErrorBanner(formatError(err)), []);
@@ -774,102 +778,23 @@ export function App() {
     onError: handleDeleteError,
   });
 
-  const handleQuickLogSession = useCallback(
-    async (
-      toastId: number,
-      topic: { topicId: string; roadmapId?: string | null; title: string },
-      durationMinutes: number,
-    ) => {
-      const mins = Math.max(1, Math.min(1440, Math.round(durationMinutes)));
-      dismissToast(toastId);
-      setCustomQuickLogId(null);
-      try {
-        await api.logSession({
-          title: topic.title,
-          roadmapId: topic.roadmapId ?? null,
-          topicId: topic.topicId,
-          durationMinutes: mins,
-          mode: "focus",
-          interruptions: 0,
-        });
-        await refreshData();
-        pushToast(`Logged ${mins}m — ${topic.title}`);
-      } catch (err) {
-        setErrorBanner(formatError(err));
-      }
-    },
-    [dismissToast, pushToast, refreshData],
-  );
+  const toggleOneOff = (id: string, done: boolean) =>
+    void api
+      .toggleOneOffTask(id, done)
+      .then(refreshData)
+      .catch((err) => setErrorBanner(formatError(err)));
 
-  const handleToggleTopic = useCallback(
-    async (topicId: string, done: boolean, label: string) => {
-      try {
-        const hadZeroToday = (stats?.todayMinutes ?? 0) === 0;
-        await api.toggleTopic(topicId, done);
-        await refreshData();
-        if (done) {
-          pushToast(`Completed "${label}"`, async () => {
-            await api.toggleTopic(topicId, false);
-            await refreshData();
-          });
-          if (hadZeroToday) {
-            const match = openTopics(overview).find((t) => t.topicId === topicId);
-            pushQuickLogToast({
-              topicId,
-              roadmapId: match?.roadmapId ?? null,
-              title: label,
-            });
-          }
-        }
-      } catch (err) {
-        setErrorBanner(formatError(err));
-      }
-    },
-    [overview, pushQuickLogToast, pushToast, refreshData, stats?.todayMinutes],
-  );
-
-  const handleToggleOneOff = useCallback(
-    async (taskId: string, done: boolean, label: string) => {
-      try {
-        await api.toggleOneOffTask(taskId, done);
-        await refreshData();
-        if (done) {
-          pushToast(`Completed "${label}"`, async () => {
-            await api.toggleOneOffTask(taskId, false);
-            await refreshData();
-          });
-        }
-      } catch (err) {
-        setErrorBanner(formatError(err));
-      }
-    },
-    [pushToast, refreshData],
-  );
-
-  const handleToggleSchedule = useCallback(
-    async (scheduleId: string, date: string, done: boolean, label: string) => {
-      try {
-        await api.toggleScheduleCompletion(scheduleId, date, done);
-        await refreshData();
-        if (done) {
-          pushToast(`Completed "${label}"`, async () => {
-            await api.toggleScheduleCompletion(scheduleId, date, false);
-            await refreshData();
-          });
-        }
-      } catch (err) {
-        setErrorBanner(formatError(err));
-      }
-    },
-    [pushToast, refreshData],
-  );
+  const toggleSchedule = (id: string, date: string, done: boolean) =>
+    void api
+      .toggleScheduleCompletion(id, date, done)
+      .then(refreshData)
+      .catch((err) => setErrorBanner(formatError(err)));
 
   const handleCreateOneOff = useCallback(
     async (title: string, time?: string | null) => {
       try {
         await api.createOneOffTask(title, time ?? null);
         await refreshData();
-        pushToast(`Added "${title}"`);
         return true;
       } catch (err) {
         setErrorBanner(formatError(err));
@@ -895,7 +820,6 @@ export function App() {
               : [{ title: "Getting Started", topics: [{ title: "First topic" }] }],
         });
         await refreshData();
-        pushToast(`Created roadmap "${input.name}"`);
         return true;
       } catch (err) {
         setErrorBanner(formatError(err));
@@ -966,18 +890,8 @@ export function App() {
         onToggleTheme={toggleBaseTheme}
         onStartOrPause={startOrPause}
         onStop={() => void runTimerCommand(api.timerStop)}
-        onToggleOneOff={(id, done) =>
-          void api
-            .toggleOneOffTask(id, done)
-            .then(() => refreshData())
-            .catch((err) => setErrorBanner(formatError(err)))
-        }
-        onToggleSchedule={(id, date, done) =>
-          void api
-            .toggleScheduleCompletion(id, date, done)
-            .then(() => refreshData())
-            .catch((err) => setErrorBanner(formatError(err)))
-        }
+        onToggleOneOff={toggleOneOff}
+        onToggleSchedule={toggleSchedule}
         onToggleTopic={(topicId, done) =>
           void api
             .toggleTopic(topicId, done)
@@ -1163,11 +1077,9 @@ export function App() {
               void runTimerCommand(() => api.timerConfigureSession(inp))
             }
             onFocusTopic={(topic) => void handleFocusTopic(topic)}
-            onToggleTopic={(id, done, label) => void handleToggleTopic(id, done, label)}
-            onToggleOneOff={(id, done, label) => void handleToggleOneOff(id, done, label)}
-            onToggleSchedule={(id, date, done, label) =>
-              void handleToggleSchedule(id, date, done, label)
-            }
+            canAddTime={canAddTime}
+            onToggleOneOff={toggleOneOff}
+            onToggleSchedule={toggleSchedule}
             onCreateOneOff={handleCreateOneOff}
             onCreateFirstRoadmap={handleCreateFirstRoadmap}
             onDataChanged={refreshData}
@@ -1184,11 +1096,7 @@ export function App() {
             onSelectRoadmap={setSelectedRoadmapId}
             onDataChanged={refreshData}
             onFocusTopic={(topic) => void handleFocusTopic(topic)}
-            onTopicChecked={(topic) => {
-              if ((stats?.todayMinutes ?? 0) === 0) {
-                pushQuickLogToast(topic);
-              }
-            }}
+            canAddTime={canAddTime}
             onNotify={pushToast}
             onError={setErrorBanner}
           />
@@ -1300,7 +1208,10 @@ export function App() {
         theme={baseTheme}
         onToggleTheme={toggleBaseTheme}
         onFocusTopic={(topic) => void handleFocusTopic(topic)}
-        onAddQuickTask={handleCreateOneOff}
+        onAddQuickTask={async (title) => {
+          const added = await handleCreateOneOff(title);
+          if (added && screen !== "today") pushToast(`Added "${title}"`);
+        }}
       />
 
       <div
@@ -1308,83 +1219,28 @@ export function App() {
         data-full-width={sidebarCollapsed || fullscreenFocus}
         aria-live="polite"
       >
-        {toasts.map((t) => (
+        {toast && (
           <div
-            key={t.id}
+            key={toast.id}
             className="sn-toast"
-            onMouseEnter={() => pauseToast(t.id)}
-            onMouseLeave={() => resumeToast(t.id, t.undo ? 4000 : 2500)}
-            onFocus={() => pauseToast(t.id)}
-            onBlur={() => resumeToast(t.id, t.undo ? 4000 : 2500)}
+            onMouseEnter={() => pauseToast(toast.id)}
+            onMouseLeave={() => resumeToast(toast.id, toast.undo ? 4000 : 2500)}
+            onFocus={() => pauseToast(toast.id)}
+            onBlur={() => resumeToast(toast.id, toast.undo ? 4000 : 2500)}
           >
             <span
               className="min-w-0 truncate"
-              data-tip={t.message.length > 45 ? t.message : undefined}
+              data-tip={toast.message.length > 45 ? toast.message : undefined}
             >
-              {t.message}
+              {toast.message}
             </span>
-            <div className="flex items-center gap-1 shrink-0">
-              {t.quickLogTopic && (
+            <div className="ms-auto flex items-center gap-1 shrink-0">
+              {toast.markDoneTopic && (
                 <>
                   <button
                     type="button"
                     className="sn-btn-quiet"
-                    onClick={() => void handleQuickLogSession(t.id, t.quickLogTopic!, 15)}
-                  >
-                    +15m
-                  </button>
-                  <button
-                    type="button"
-                    className="sn-btn-quiet"
-                    onClick={() => void handleQuickLogSession(t.id, t.quickLogTopic!, 30)}
-                  >
-                    +30m
-                  </button>
-                  {customQuickLogId === t.id ? (
-                    <form
-                      className="inline-flex items-center gap-1"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const val = Number(customQuickLogMins);
-                        if (Number.isFinite(val) && val >= 1) {
-                          void handleQuickLogSession(t.id, t.quickLogTopic!, val);
-                        }
-                      }}
-                    >
-                      <input
-                        autoComplete="off"
-                        type="number"
-                        min={1}
-                        max={1440}
-                        aria-label="Custom minutes"
-                        className="sn-input w-14 py-0.5 px-1.5 text-[0.75rem] tabular-nums"
-                        value={customQuickLogMins}
-                        onChange={(e) => setCustomQuickLogMins(e.target.value)}
-                      />
-                      <button type="submit" className="sn-btn-quiet">
-                        Log
-                      </button>
-                    </form>
-                  ) : (
-                    <button
-                      type="button"
-                      className="sn-btn-quiet"
-                      onClick={() => {
-                        pauseToast(t.id);
-                        setCustomQuickLogId(t.id);
-                      }}
-                    >
-                      Custom
-                    </button>
-                  )}
-                </>
-              )}
-              {t.markDoneTopic && (
-                <>
-                  <button
-                    type="button"
-                    className="sn-btn-quiet"
-                    onClick={() => dismissToast(t.id)}
+                    onClick={() => dismissToast(toast.id)}
                   >
                     Keep Active
                   </button>
@@ -1392,8 +1248,8 @@ export function App() {
                     type="button"
                     className="sn-btn-quiet font-semibold"
                     onClick={() => {
-                      const target = t.markDoneTopic!;
-                      dismissToast(t.id);
+                      const target = toast.markDoneTopic!;
+                      dismissToast(toast.id);
                       void api
                         .toggleTopic(target.topicId, true)
                         .then(() => {
@@ -1407,12 +1263,12 @@ export function App() {
                   </button>
                 </>
               )}
-              {t.undo && (
+              {toast.undo && (
                 <button
                   type="button"
                   className="sn-btn-quiet"
                   onClick={() => {
-                    void undoToast(t.id).catch((err) => setErrorBanner(formatError(err)));
+                    void undoToast(toast.id).catch((err) => setErrorBanner(formatError(err)));
                   }}
                 >
                   Undo
@@ -1423,15 +1279,14 @@ export function App() {
                 className="sn-btn-quiet"
                 aria-label="Dismiss notification"
                 onClick={() => {
-                  if (customQuickLogId === t.id) setCustomQuickLogId(null);
-                  dismissToast(t.id);
+                  dismissToast(toast.id);
                 }}
               >
-                {t.quickLogTopic ? "Dismiss" : "×"}
+                ×
               </button>
             </div>
           </div>
-        ))}
+        )}
       </div>
     </div>
   );

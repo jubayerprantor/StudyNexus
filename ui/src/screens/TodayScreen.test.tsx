@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import { expect, it, vi } from "vitest";
 import { mockApi } from "../test/mockApi";
 import { formatDay } from "../utils/repeat";
@@ -215,7 +215,7 @@ it("clears completed tasks with a single undo", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Clear" }));
   expect(scheduleDelete).toHaveBeenCalledWith(
     ["oneOff:1", "oneOff:2"],
-    "2 completed tasks",
+    "Submit lab",
     expect.any(Function),
     "Cleared",
   );
@@ -295,7 +295,7 @@ it("clears finished one-off tasks and routines together, and routines only for t
   expect(screen.getByRole("button", { name: "Delete task: Report" })).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Clear" }));
   const [keys, label, commit, verb] = scheduleDelete.mock.calls[0];
-  expect([keys, label, verb]).toEqual([["routine:r|2026-12-24", "oneOff:o"], "2 completed tasks", "Cleared"]);
+  expect([keys, label, verb]).toEqual([["routine:r|2026-12-24", "oneOff:o"], "Python", "Cleared"]);
   await act(commit);
   expect(bulkDeleteTimetableItems).toHaveBeenCalledWith([], ["o"]);
   expect(screen.getByRole("button", { name: /Completed \(1\)/ })).toBeInTheDocument();
@@ -313,4 +313,133 @@ it("clears finished one-off tasks and routines together, and routines only for t
   cleanup();
   today("2026-12-24", true);
   expect(screen.getByRole("button", { name: /Completed \(2\)/ })).toBeInTheDocument();
+});
+
+const goal = (id: string, title: string, roadmapId = "r1") => ({
+  itemType: "topic" as const,
+  topicId: id,
+  milestoneId: "m1",
+  milestoneTitle: "Trees",
+  roadmapId,
+  roadmapName: `Roadmap ${roadmapId}`,
+  color: "#3D6FB3",
+  title,
+  done: false,
+});
+
+/** Home with a small backend: the first open topic of each roadmap is its goal. */
+function renderGoals(canAddTime: () => boolean = () => true) {
+  const topics = [goal("a", "Heaps"), goal("b", "Tries"), goal("c", "Joins", "r2")];
+  const done = new Set<string>();
+  const calls = {
+    logSession: vi.fn(async (_input: object) => ({ id: "s1" }) as never),
+    deleteSession: vi.fn(async (_id: string) => {}),
+    onError: vi.fn(),
+  };
+  mockApi({
+    toggleTopic: (async (id: string, on: boolean) => void (on ? done.add(id) : done.delete(id))) as never,
+    logSession: calls.logSession,
+    deleteSession: calls.deleteSession as never,
+  });
+  const overview = () => {
+    const open = topics.filter((t) => !done.has(t.topicId));
+    const nextUp = open.filter((t, i) => open.findIndex((o) => o.roadmapId === t.roadmapId) === i);
+    return { todayDate: "2026-12-26", weekDays: [], availableTopics: [], nextUp } as never;
+  };
+  function Harness() {
+    const [data, setData] = useState(overview);
+    const props = {
+      pendingDeletes: { hiddenKeys: new Set(), scheduleDelete: vi.fn() },
+      roadmaps: [],
+      timer: null,
+      displaySecs: 900,
+      overview: data,
+      canAddTime,
+      onDataChanged: async () => setData(overview),
+      onError: calls.onError,
+    } as unknown as Props;
+    return <TodayScreen {...props} />;
+  }
+  render(<Harness />);
+  return calls;
+}
+
+const flush = () => act(async () => {});
+const passes = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+it("adds time in the row of a ticked topic, then shows the next topic in its place", async () => {
+  vi.useFakeTimers();
+  const { logSession, deleteSession } = renderGoals();
+  const click = async (name: string) => {
+    fireEvent.click(screen.getByRole("button", { name }));
+    await flush();
+  };
+  fireEvent.click(screen.getByRole("checkbox", { name: "Mark Heaps done" }));
+  await flush();
+  expect(screen.getByRole("checkbox", { name: "Mark Heaps not done" })).toBeChecked();
+  expect(screen.queryByText("Tries")).not.toBeInTheDocument();
+
+  await click("Add time");
+  await click("Add 30 minutes");
+  expect(logSession).toHaveBeenCalledWith(
+    expect.objectContaining({ title: "Heaps", topicId: "a", roadmapId: "r1", durationMinutes: 30 }),
+  );
+  expect(screen.getByText("Added 30m")).toBeInTheDocument();
+
+  // Undoing the time offers it again, so a wrong number can be corrected.
+  await click("Undo time");
+  expect(deleteSession).toHaveBeenCalledWith("s1");
+  await click("Add time");
+  await click("Custom");
+  const box = screen.getByLabelText("Minutes to add");
+  fireEvent.change(box, { target: { value: "45" } });
+  fireEvent.submit(box);
+  await flush();
+  expect(logSession).toHaveBeenLastCalledWith(expect.objectContaining({ durationMinutes: 45 }));
+
+  act(() => (document.activeElement as HTMLElement).blur());
+  await passes(10_000);
+  expect(screen.queryByText("Heaps")).not.toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Mark Tries done" })).not.toBeChecked();
+});
+
+it("unticks in the same row, and keeps the time that was added", async () => {
+  const { logSession, deleteSession } = renderGoals();
+  await userEvent.click(screen.getByRole("checkbox", { name: "Mark Heaps done" }));
+  await userEvent.click(screen.getByRole("checkbox", { name: "Mark Heaps not done" }));
+  expect(await screen.findByRole("checkbox", { name: "Mark Heaps done" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Add time" })).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("checkbox", { name: "Mark Heaps done" }));
+  await userEvent.click(screen.getByRole("button", { name: "Add time" }));
+  await userEvent.click(screen.getByRole("button", { name: "Add 15 minutes" }));
+  await userEvent.click(screen.getByRole("checkbox", { name: "Mark Heaps not done" }));
+  expect(await screen.findByRole("checkbox", { name: "Mark Heaps done" })).toBeInTheDocument();
+  expect(deleteSession).not.toHaveBeenCalled();
+  expect(logSession).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("button", { name: "Undo time" })).toBeInTheDocument();
+});
+
+it("keeps the place of a finished roadmap's last topic, and offers nothing during a session", async () => {
+  vi.useFakeTimers();
+  renderGoals(() => false);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Mark Joins done" }));
+  await flush();
+  expect(screen.getAllByRole("checkbox").map((box) => box.getAttribute("aria-label"))).toEqual([
+    "Mark Heaps done",
+    "Mark Joins not done",
+  ]);
+  expect(screen.queryByRole("button", { name: "Add time" })).not.toBeInTheDocument();
+  await passes(10_000);
+  expect(screen.queryByText("Joins")).not.toBeInTheDocument();
+});
+
+it("offers the time again when it could not be saved", async () => {
+  const { logSession, onError } = renderGoals();
+  logSession.mockRejectedValueOnce({ code: "internal", message: "database is locked" });
+  await userEvent.click(screen.getByRole("checkbox", { name: "Mark Heaps done" }));
+  await userEvent.click(screen.getByRole("button", { name: "Add time" }));
+  await userEvent.click(screen.getByRole("button", { name: "Add 1 hour" }));
+  expect(onError).toHaveBeenCalledWith(expect.stringContaining("database is locked"));
+  expect(screen.getByRole("button", { name: "Add time" })).toBeInTheDocument();
 });

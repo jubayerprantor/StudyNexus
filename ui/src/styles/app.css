@@ -726,10 +726,12 @@
   overflow: hidden;
 }
 
+/* The space at the end lets the last row scroll clear of a message. */
 .sn-screen-scroll-pane {
   flex: 1;
   min-block-size: 0;
   overflow-y: auto;
+  padding-block-end: 3.5rem;
 }
 
 .sn-table-scroll {
@@ -737,6 +739,7 @@
   min-block-size: 0;
   overflow: auto;
   border-block-end: 1px solid var(--border);
+  padding-block-end: 3.5rem;
 }
 
 /* Cards & Surfaces */
@@ -1923,21 +1926,21 @@ dialog.sn-cmd-dialog::backdrop {
 }
 
 /* At the bottom centre of the page: Windows shows its own notifications at the bottom right. */
+/* Bottom left, in line with the page. Windows shows its own at the bottom right. */
 .sn-toast-host {
+  --page-start: var(--sidebar-w);
   position: fixed;
   inset-block-end: 1.25rem;
-  inset-inline: var(--sidebar-w) 0;
+  inset-inline: var(--page-start) 0;
   z-index: 100;
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.5rem;
-  padding-inline: 1rem;
+  /* The same as --page-pad-x, which only exists inside the page. */
+  padding-inline: clamp(24px, 3.5vw, 56px);
   pointer-events: none;
 }
 
 .sn-toast-host[data-full-width="true"] {
-  inset-inline-start: 0;
+  --page-start: 0px;
 }
 
 .sn-toast {
@@ -1951,7 +1954,8 @@ dialog.sn-cmd-dialog::backdrop {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  flex-wrap: wrap;
+  gap: 0 1rem;
   font-size: 0.8125rem;
 }
 
@@ -2273,6 +2277,7 @@ dialog.sn-cmd-dialog::backdrop {
   min-block-size: 0;
   overflow-y: auto;
   padding-inline-end: 0.25rem;
+  padding-block-end: 3.5rem;
   display: flex;
   flex-direction: column;
 }
@@ -2427,7 +2432,8 @@ dialog.sn-cmd-dialog::backdrop {
   }
 
   .sn-toast-host {
-    inset-inline-start: 0;
+    --page-start: 0px;
+    padding-inline: 1.25rem;
   }
 }
 
@@ -2686,6 +2692,45 @@ dialog.sn-cmd-dialog::backdrop {
   border-inline-end: 1.75px solid var(--accent-text);
   border-block-end: 1.75px solid var(--accent-text);
   transform: rotate(45deg);
+}
+
+/* Takes the place of a line of small text, so the row keeps its height. */
+.sn-add-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  block-size: 1.5rem;
+  margin-block: -0.125rem;
+  font-size: 0.75rem;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.sn-add-time button {
+  min-block-size: 1.5rem;
+  min-inline-size: 1.5rem;
+  color: var(--ink-secondary);
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.sn-add-time button:hover:not(:disabled) {
+  color: var(--accent);
+  text-decoration-color: currentColor;
+}
+
+.sn-add-time input {
+  inline-size: 3.75rem;
+  block-size: 1.25rem;
+  outline-offset: -1px;
+  padding-inline: 0.375rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--card-bg);
+  color: var(--ink);
 }
 
 /* Shortcuts for the row in use. They keep their space, so nothing moves when they appear. */

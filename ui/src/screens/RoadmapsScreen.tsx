@@ -13,6 +13,7 @@ import {
   type RoadmapSummary,
 } from "../types";
 import type { PendingDeletes } from "../utils/delayedDelete";
+import type { Notify } from "../utils/toasts";
 import { formatDuration, formatError, splitCommaList } from "../utils/format";
 import { describeDeletion, roadmapActions } from "../utils/roadmapActions";
 
@@ -23,8 +24,8 @@ interface RoadmapsScreenProps {
   onSelectRoadmap: (roadmapId: string | null) => void;
   onDataChanged: () => Promise<void>;
   onFocusTopic: (topic: NextUpTopicItem) => void;
-  onTopicChecked?: (topic: { topicId: string; roadmapId?: string | null; title: string }) => void;
-  onNotify: (message: string, undo?: () => void | Promise<void>) => void;
+  canAddTime: (topicId: string) => boolean;
+  onNotify: Notify;
   onError: (message: string) => void;
 }
 
@@ -51,7 +52,7 @@ export function RoadmapsScreen({
   onSelectRoadmap,
   onDataChanged,
   onFocusTopic,
-  onTopicChecked,
+  canAddTime,
   onNotify,
   onError,
 }: RoadmapsScreenProps) {
@@ -123,7 +124,7 @@ export function RoadmapsScreen({
         onBack={() => onSelectRoadmap(null)}
         onDataChanged={onDataChanged}
         onFocusTopic={onFocusTopic}
-        onTopicChecked={onTopicChecked}
+        canAddTime={canAddTime}
         onNotify={onNotify}
         onError={onError}
       />
@@ -176,7 +177,6 @@ export function RoadmapsScreen({
       setParseError(null);
       setTab("active");
       await Promise.all([loadList(), onDataChanged()]);
-      onNotify(`Created "${created.roadmap.name}"`);
       onSelectRoadmap(created.roadmap.id);
     } catch (err) {
       onError(formatError(err));

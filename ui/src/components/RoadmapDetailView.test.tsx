@@ -58,6 +58,7 @@ it("does not reload a roadmap it has just deleted", async () => {
           await new Promise((resolve) => setTimeout(resolve, 20));
         }}
         onFocusTopic={vi.fn()}
+        canAddTime={() => true}
         onNotify={onNotify}
         onError={onError}
       />
@@ -83,6 +84,7 @@ it("keeps unsaved detail edits when the roadmap reloads, on every tab", async ()
       onBack={vi.fn()}
       onDataChanged={async () => {}}
       onFocusTopic={vi.fn()}
+      canAddTime={() => true}
       onNotify={vi.fn()}
       onError={vi.fn()}
     />
@@ -127,6 +129,7 @@ it("edits a milestone, and sends the duration only when it changes", async () =>
       onBack={vi.fn()}
       onDataChanged={async () => {}}
       onFocusTopic={vi.fn()}
+      canAddTime={() => true}
       onNotify={vi.fn()}
       onError={vi.fn()}
     />,
@@ -149,4 +152,70 @@ it("edits a milestone, and sends the duration only when it changes", async () =>
     objective: "Know BFS",
     durationDays: 9,
   });
+});
+
+it("adds one total for several topics ticked together, saved to the roadmap", async () => {
+  const done = new Set<string>();
+  const logSession = vi.fn(async (_input: object) => ({ id: "s1" }) as never);
+  const topic = (id: string, title: string) => ({
+    id,
+    milestoneId: "m1",
+    title,
+    done: done.has(id),
+    position: 0,
+    notesMarkdown: null,
+    resources: [],
+    loggedMinutes: 0,
+    completedAt: null,
+  });
+  mockApi({
+    getRoadmap: async () =>
+      ({
+        ...detail,
+        milestones: [
+          {
+            id: "m1",
+            roadmapId: "r1",
+            dayNumber: 1,
+            title: "Trees",
+            objective: null,
+            status: "active",
+            completedAt: null,
+            durationDays: 7,
+            topics: [topic("a", "Heaps"), topic("b", "Tries"), topic("c", "Joins")],
+          },
+        ],
+      }) as never,
+    toggleTopic: (async (id: string, on: boolean) => void (on ? done.add(id) : done.delete(id))) as never,
+    logSession,
+  });
+  render(
+    <RoadmapDetailView
+      pendingDeletes={{ hiddenKeys: new Set(), scheduleDelete: vi.fn() }}
+      roadmapId="r1"
+      onBack={vi.fn()}
+      onDataChanged={async () => {}}
+      onFocusTopic={vi.fn()}
+      canAddTime={() => true}
+      onNotify={vi.fn()}
+      onError={vi.fn()}
+    />,
+  );
+  const tick = async (title: string) =>
+    userEvent.click(await screen.findByRole("checkbox", { name: `Mark ${title} done` }));
+  await tick("Heaps");
+  await tick("Tries");
+  await tick("Joins");
+  expect(screen.getAllByRole("button", { name: "Add time" })).toHaveLength(1);
+  expect(screen.getByText("3 completed").closest("li")).toHaveTextContent("Joins");
+
+  // Unticking one takes it out of the total.
+  await userEvent.click(await screen.findByRole("checkbox", { name: "Mark Joins not done" }));
+  await waitFor(() => expect(screen.getByText("2 completed").closest("li")).toHaveTextContent("Tries"));
+  await userEvent.click(screen.getByRole("button", { name: "Add time" }));
+  await userEvent.click(screen.getByRole("button", { name: "Add 1 hour" }));
+  expect(logSession).toHaveBeenCalledWith(
+    expect.objectContaining({ title: "Algorithms", topicId: null, roadmapId: "r1", durationMinutes: 60 }),
+  );
+  expect(await screen.findByText("Added 1h")).toBeInTheDocument();
 });

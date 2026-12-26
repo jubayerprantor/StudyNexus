@@ -2,10 +2,11 @@ import { api } from "../api";
 import type { RoadmapSummary } from "../types";
 import { fileSlug, formatError } from "./format";
 import { saveMarkdown } from "./saveMarkdown";
+import type { Notify } from "./toasts";
 
 interface RoadmapActionsOptions {
   onDataChanged: () => Promise<void>;
-  onNotify: (message: string, undo?: () => void | Promise<void>) => void;
+  onNotify: Notify;
   onError: (message: string) => void;
 }
 
@@ -36,7 +37,7 @@ export function roadmapActions({ onDataChanged, onNotify, onError }: RoadmapActi
   const runEach = async (
     roadmaps: RoadmapSummary[],
     action: (roadmap: RoadmapSummary) => Promise<unknown>,
-    notify: (done: RoadmapSummary[]) => void,
+    notify?: (done: RoadmapSummary[]) => void,
     onDone?: () => void,
   ) => {
     const done: RoadmapSummary[] = [];
@@ -51,32 +52,32 @@ export function roadmapActions({ onDataChanged, onNotify, onError }: RoadmapActi
     }
     // After an error, the ones before it did change.
     if (done.length > 0) {
-      notify(done);
+      notify?.(done);
       await onDataChanged();
     }
   };
 
   return {
     togglePin: (roadmap: RoadmapSummary) =>
-      runEach(
-        [roadmap],
-        (r) => api.updateRoadmap(r.id, { isPinned: !r.isPinned }),
-        () => onNotify(`${roadmap.isPinned ? "Unpinned" : "Pinned"} ${nameOf([roadmap])}`),
-      ),
+      runEach([roadmap], (r) => api.updateRoadmap(r.id, { isPinned: !r.isPinned })),
 
     archive: (roadmaps: RoadmapSummary[], onDone?: () => void) =>
       runEach(
         roadmaps,
         (r) => api.archiveRoadmap(r.id),
         (done) =>
-          onNotify(`Archived ${nameOf(done)}`, async () => {
-            for (const r of done) {
-              await api.restoreRoadmap(r.id);
-              // Archiving also unpins.
-              if (r.isPinned) await api.updateRoadmap(r.id, { isPinned: true });
-            }
-            await onDataChanged();
-          }),
+          onNotify(
+            `Archived ${nameOf(done)}`,
+            async () => {
+              for (const r of done) {
+                await api.restoreRoadmap(r.id);
+                // Archiving also unpins.
+                if (r.isPinned) await api.updateRoadmap(r.id, { isPinned: true });
+              }
+              await onDataChanged();
+            },
+            { key: "archive", count: done.length, text: (n) => `Archived ${n} roadmaps` },
+          ),
         onDone,
       ),
 

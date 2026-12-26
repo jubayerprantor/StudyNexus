@@ -31,7 +31,10 @@ import {
   TIMER_MODES,
   timerStatusText,
 } from "../utils/sessions";
+import { movedTomorrow, type Notify } from "../utils/toasts";
 import { useDurationStepper } from "../utils/useDurationStepper";
+import { useTickedTopics } from "../utils/useTickedTopics";
+import { AddTime } from "../components/AddTime";
 import { CheckButton } from "../components/CheckButton";
 import { ColorSwatches } from "../components/ColorSwatches";
 import { ConfirmButton } from "../components/ConfirmButton";
@@ -65,9 +68,9 @@ interface TodayScreenProps {
     topicId?: string | null;
   }) => void;
   onFocusTopic: (topic: NextUpTopicItem) => void;
-  onToggleTopic: (topicId: string, done: boolean, label: string) => void;
-  onToggleOneOff: (taskId: string, done: boolean, label: string) => void;
-  onToggleSchedule: (scheduleId: string, date: string, done: boolean, label: string) => void;
+  canAddTime: (topicId: string) => boolean;
+  onToggleOneOff: (taskId: string, done: boolean) => void;
+  onToggleSchedule: (scheduleId: string, date: string, done: boolean) => void;
   /** These two resolve to false if the item could not be created. */
   onCreateOneOff: (title: string, time?: string | null) => Promise<boolean>;
   onCreateFirstRoadmap: (input: {
@@ -77,7 +80,7 @@ interface TodayScreenProps {
     topicsText: string;
   }) => Promise<boolean>;
   onDataChanged: () => Promise<void>;
-  onNotify: (message: string, undo?: () => void | Promise<void>) => void;
+  onNotify: Notify;
   onError: (message: string) => void;
 }
 
@@ -103,7 +106,7 @@ export function TodayScreen({
   onEnterFullscreen,
   onConfigureSession,
   onFocusTopic,
-  onToggleTopic,
+  canAddTime,
   onToggleOneOff,
   onToggleSchedule,
   onCreateOneOff,
@@ -308,7 +311,6 @@ export function TodayScreen({
       });
       setEditingTaskId(null);
       await onDataChanged();
-      onNotify(`Updated "${trimmed}"`);
     } catch (err) {
       onError(formatError(err));
     }
@@ -324,7 +326,7 @@ export function TodayScreen({
     try {
       await api.moveOneOffTaskToTomorrow(task.id);
       await onDataChanged();
-      onNotify(`Moved "${task.title}" to tomorrow`, moveBack([task]));
+      onNotify(`Moved "${task.title}" to tomorrow`, moveBack([task]), movedTomorrow(1));
     } catch (err) {
       onError(formatError(err));
     }
@@ -338,6 +340,7 @@ export function TodayScreen({
         onNotify(
           `Moved ${moved} unfinished task${moved === 1 ? "" : "s"} to tomorrow`,
           moveBack(activeTasks),
+          movedTomorrow(moved),
         );
       }
     } catch (err) {
@@ -374,10 +377,24 @@ export function TodayScreen({
   const todayDate = overview?.todayDate ?? "";
   const activeTasks = useMemo(() => oneOffItems.filter((e) => !e.done), [oneOffItems]);
   const completedTasks = useMemo(() => oneOffItems.filter((e) => e.done), [oneOffItems]);
-  const topicGoalItems = useMemo(
-    () => (overview?.nextUp ?? []).filter((e) => e.itemType === "topic"),
-    [overview?.nextUp],
-  );
+  const { ticked, toggleTopic, addTime, undoTime, expire } = useTickedTopics({
+    onChanged: onDataChanged,
+    onError,
+  });
+  const tickedIndexRef = useRef(new Map<string, number>());
+  /** One topic per roadmap. A ticked one keeps its place for a while, then the next one shows. */
+  const topicGoalItems = useMemo(() => {
+    const next = (overview?.nextUp ?? [])
+      .filter((e) => e.itemType === "topic")
+      .map((e) => ticked[e.roadmapId]?.row ?? e);
+    // The last topic of a roadmap has no next one.
+    const finished = Object.values(ticked)
+      .map(({ row }) => ({ row, index: tickedIndexRef.current.get(row.roadmapId) ?? next.length }))
+      .filter(({ row }) => !next.some((e) => e.roadmapId === row.roadmapId))
+      .sort((a, b) => a.index - b.index);
+    for (const { row, index } of finished) next.splice(index, 0, row);
+    return next;
+  }, [overview?.nextUp, ticked]);
 
   const completedCount = completedRoutines.length + completedTasks.length;
   const hasTasks = oneOffItems.length > 0 || routines.length > 0;
@@ -391,7 +408,7 @@ export function TodayScreen({
         ...doneRoutines.map((e) => `routine:${routineKey(e)}` as const),
         ...ids.map((id) => `oneOff:${id}` as const),
       ],
-      all.length === 1 ? `"${all[0].title}"` : `${all.length} completed tasks`,
+      all[0].title,
       async () => {
         if (ids.length > 0) await api.bulkDeleteTimetableItems([], ids);
         if (doneRoutines.length > 0) clearRoutines(todayDate, doneRoutines);
@@ -897,7 +914,7 @@ export function TodayScreen({
                             className="sn-chk-btn -mt-1.5"
                             title={entry.title}
                             checked={entry.done}
-                            onToggle={(done) => onToggleSchedule(entry.id, entry.date, done, entry.title)}
+                            onToggle={(done) => onToggleSchedule(entry.id, entry.date, done)}
                           />
                           <div className="min-w-0 flex-1">
                             <div className="text-[0.875rem] font-medium leading-snug text-[var(--ink)]">
@@ -976,7 +993,7 @@ export function TodayScreen({
                             <CheckButton
                             title={entry.title}
                             checked={entry.done}
-                            onToggle={(done) => onToggleOneOff(entry.id, done, entry.title)}
+                            onToggle={(done) => onToggleOneOff(entry.id, done)}
                           />
                             <div className="min-w-0 flex-1">
                               <div className="text-[0.875rem] text-[var(--ink)] leading-snug">
@@ -1073,7 +1090,7 @@ export function TodayScreen({
                           <CompletedRow
                             key={`sched-done-${routineKey(entry)}`}
                             title={entry.title}
-                            onUntick={() => onToggleSchedule(entry.id, entry.date, false, entry.title)}
+                            onUntick={() => onToggleSchedule(entry.id, entry.date, false)}
                             removeTip="Hide until next time"
                             onRemove={() => handleClear([entry], [])}
                           />
@@ -1082,7 +1099,7 @@ export function TodayScreen({
                           <CompletedRow
                             key={`oneoff-done-${entry.id}`}
                             title={entry.title}
-                            onUntick={() => onToggleOneOff(entry.id, false, entry.title)}
+                            onUntick={() => onToggleOneOff(entry.id, false)}
                             removeTip="Delete task"
                             onRemove={() =>
                               scheduleDelete(`oneOff:${entry.id}`, entry.title, () =>
@@ -1103,37 +1120,65 @@ export function TodayScreen({
               <div className="sn-plan-section">
                 <div className="sn-plan-section-title">Roadmap goals</div>
                 <ul>
-                  {topicGoalItems.map((entry) => (
+                  {topicGoalItems.map((entry, index) => {
+                    const added = ticked[entry.roadmapId];
+                    const done = added?.topics.length > 0;
+                    const source = (
+                      <div className="mt-0.5 flex items-center gap-1.5 text-[0.75rem] text-[var(--muted)]">
+                        <span
+                          className="sn-swatch-dot"
+                          style={{ backgroundColor: entry.color }}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">
+                          {entry.roadmapName} · {entry.milestoneTitle}
+                        </span>
+                      </div>
+                    );
+                    return (
                     <li key={`topic-${entry.topicId}`} className="sn-plan-row">
                       <CheckButton
                           title={entry.title}
-                          checked={entry.done}
-                          onToggle={(done) => onToggleTopic(entry.topicId, done, entry.title)}
+                          checked={done}
+                          onToggle={(next) => {
+                            tickedIndexRef.current.set(entry.roadmapId, index);
+                            void toggleTopic(entry, next, canAddTime(entry.topicId));
+                          }}
                         />
                       <div className="min-w-0 flex-1">
-                        <div className="text-[0.875rem] text-[var(--ink)] leading-snug">
+                        <div
+                          className={`text-[0.875rem] leading-snug ${
+                            done ? "line-through text-[var(--muted)]" : "text-[var(--ink)]"
+                          }`}
+                        >
                           {entry.title}
                         </div>
-                        <div className="mt-0.5 flex items-center gap-1.5 text-[0.75rem] text-[var(--muted)]">
-                          <span
-                            className="sn-swatch-dot"
-                            style={{ backgroundColor: entry.color }}
-                            aria-hidden="true"
-                          />
-                          <span className="truncate">
-                            {entry.roadmapName} · {entry.milestoneTitle}
-                          </span>
-                        </div>
+                        {added ? (
+                          <AddTime
+                            ticked={added}
+                            canAdd={canAddTime(entry.topicId)}
+                            onAdd={(mins) => void addTime(added, mins)}
+                            onUndo={() => void undoTime(added)}
+                            onExpire={() => expire(added)}
+                          >
+                            {source}
+                          </AddTime>
+                        ) : (
+                          source
+                        )}
                       </div>
-                      <button
-                        type="button"
-                        className="sn-btn-quiet sn-reveal shrink-0"
-                        onClick={() => afterDurationSave(() => onFocusTopic(entry))}
-                      >
-                        Focus
-                      </button>
+                      {!done && (
+                        <button
+                          type="button"
+                          className="sn-btn-quiet sn-reveal shrink-0"
+                          onClick={() => afterDurationSave(() => onFocusTopic(entry))}
+                        >
+                          Focus
+                        </button>
+                      )}
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
               </div>
             )}
