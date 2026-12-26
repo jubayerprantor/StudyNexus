@@ -826,10 +826,13 @@ export function TodayScreen({
 
           <div className="sn-plan-body">
             {/* Classes, events and calendar feeds */}
-            {scheduleItems.length > 0 && (
+            {overview && (
               <div className="sn-plan-section">
                 <div className="sn-plan-section-title">Schedule</div>
-                <ul className="space-y-1.5">
+                {scheduleItems.length === 0 && (
+                  <p className="sn-plan-empty">Nothing scheduled today.</p>
+                )}
+                <ul className="space-y-1.5" hidden={scheduleItems.length === 0}>
                   {scheduleItems.map((entry) => {
                     if (entry.itemType === "ics") {
                       const isPast = !entry.isAllDay && nowHhMm > entry.endTime;
@@ -890,7 +893,7 @@ export function TodayScreen({
             )}
 
             {/* Tasks */}
-            {hasTasks && (
+            {overview && (
               <div className="sn-plan-section">
                 <div className="sn-plan-section-title flex items-center justify-between gap-2">
                   <span>Tasks</span>
@@ -904,6 +907,7 @@ export function TodayScreen({
                     </button>
                   )}
                 </div>
+                {!hasTasks && <p className="sn-plan-empty">No tasks for today.</p>}
                 {activeRoutines.length > 0 && (
                   <ul className="space-y-1.5 mb-2">
                     {activeRoutines.map((entry) => {
@@ -1116,10 +1120,11 @@ export function TodayScreen({
             )}
 
             {/* Roadmap Goals */}
-            {topicGoalItems.length > 0 && (
+            {overview && (
               <div className="sn-plan-section">
                 <div className="sn-plan-section-title">Roadmap goals</div>
-                <ul>
+                {topicGoalItems.length === 0 && <p className="sn-plan-empty">{noGoalsText(roadmaps)}</p>}
+                <ul hidden={topicGoalItems.length === 0}>
                   {topicGoalItems.map((entry, index) => {
                     const added = ticked[entry.roadmapId];
                     const done = added?.topics.length > 0;
@@ -1182,14 +1187,21 @@ export function TodayScreen({
                 </ul>
               </div>
             )}
-            {overview && !hasTasks && scheduleItems.length === 0 && topicGoalItems.length === 0 && (
-              <p className="text-[0.8125rem] text-[var(--text-secondary)]">Nothing planned for today.</p>
-            )}
           </div>
         </section>
       </div>
     </section>
   );
+}
+
+/** Says why no roadmap has a next topic. */
+function noGoalsText(roadmaps: RoadmapSummary[]): string {
+  const current = roadmaps.filter((r) => !r.archivedAt);
+  if (current.length === 0) return "No active roadmaps.";
+  const total = current.reduce((sum, r) => sum + r.totalTopics, 0);
+  if (total === 0) return "No topics yet.";
+  const done = current.reduce((sum, r) => sum + r.completedTopics, 0);
+  return done === total ? "All topics finished." : "No active roadmaps.";
 }
 
 function CompletedRow({

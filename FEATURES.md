@@ -27,7 +27,7 @@ The **Today** view is split by a `1px` hairline into an unboxed **Focus Timer** 
 - **Adjusting time before start:** Clicking `+5 min` / `+10 min` (configurable quick increment) before starting adjusts the session duration immediately and preserves that duration when you click **Start session**.
 
 ### One-Off Tasks, `.ics` Classes & Auto-Cleanup
-- **Only what you have:** Today's plan shows **Schedule**, **Tasks** and **Roadmap goals** only when they have something in them. **+ Add a task** is always in its header.
+- **Always the same three sections:** Today's plan shows **Schedule**, **Tasks** and **Roadmap goals**, with a short line when one is empty. **+ Add a task** is always in its header.
 - **Schedule:** Displays manual `Class` / `Event` routines and today's expanded `.ics` calendar classes chronologically in a bounded scroll container (all-day events first, `.ics` items shown read-only, finished items subtly struck through).
 - **Tasks:** Combines dated one-off tasks with `Task`, `Study`, and `Work` timetable routines in one place. Add quick daily tasks with **Smart Time Input** (`9`, `930`, `1430`, `230p`) directly inside **Today's plan** or from **Timetable → Add → One-off task**, edit them inline, see `Overdue` on late one-off tasks and tasks added by date, and `Missed` on other routines that ended unchecked, move individual tasks or **Move unfinished to tomorrow**, and undo accidental single deletes within 8 seconds.
 - **Adding several tasks:** The add form stays open after each task. Click elsewhere to close it while it is empty, or press `Esc` to discard what you typed.

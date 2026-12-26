@@ -191,15 +191,29 @@ it("puts tasks moved to tomorrow back on their own days", async () => {
   ]);
 });
 
-it("shows only the parts of the plan that have something in them", () => {
+it("keeps every section of the plan, and says so when one is empty", () => {
   renderToday({ overview: plan([{ ...oneOff, id: "1", title: "Submit lab", date: "2026-12-24" }]) });
-  expect(screen.getByText("Tasks")).toBeInTheDocument();
-  expect(screen.queryByText("Schedule")).toBeNull();
-  expect(screen.queryByText("Roadmap goals")).toBeNull();
+  for (const title of ["Schedule", "Tasks", "Roadmap goals"]) {
+    expect(screen.getByText(title)).toBeInTheDocument();
+  }
+  expect(screen.getByText("Nothing scheduled today.")).toBeInTheDocument();
+  expect(screen.queryByText("No tasks for today.")).toBeNull();
   cleanup();
-  renderToday({ overview: plan([]) });
-  expect(screen.getByText("Nothing planned for today.")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "+ Add a task" })).toBeInTheDocument();
+
+  const roadmap = (completedTopics: number, totalTopics: number, archivedAt: string | null = null) =>
+    ({ id: "r", name: "Algorithms", completedTopics, totalTopics, archivedAt }) as never;
+  const cases = [
+    [[], "No active roadmaps."],
+    [[roadmap(1, 3, "2026-12-01T00:00:00Z")], "No active roadmaps."],
+    [[roadmap(3, 3)], "All topics finished."],
+    [[roadmap(0, 0)], "No topics yet."],
+  ] as const;
+  for (const [roadmaps, text] of cases) {
+    renderToday({ overview: plan([]), roadmaps: [...roadmaps] });
+    expect(screen.getByText("No tasks for today.")).toBeInTheDocument();
+    expect(screen.getByText(text)).toBeInTheDocument();
+    cleanup();
+  }
 });
 
 it("clears completed tasks with a single undo", async () => {
