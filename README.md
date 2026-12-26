@@ -37,15 +37,20 @@ Download the latest installers from **[GitHub Releases](https://github.com/jubay
 3. Requires Microsoft Edge WebView2 (pre-installed on Windows 10/11).
 
 ### macOS (`StudyNexus_*_universal.dmg`, macOS 11.0+)
-> **Not notarized by Apple.** The app is built for both Apple silicon and Intel Macs, but macOS blocks it the first time you open it. Notarization needs a paid Apple Developer account ($99/year).
-
-1. Download `StudyNexus_<version>_universal.dmg` from **[GitHub Releases](https://github.com/jubayerprantor/StudyNexus/releases)**.
-2. Open it and drag **StudyNexus.app** into your **Applications** folder. In-app updates only work from there.
-3. Open StudyNexus. When macOS blocks it, close the message, go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
-4. If macOS says the app *"is damaged and can't be opened"*, run this in Terminal, then open it again. It removes the download mark from StudyNexus only:
-   ```bash
-   xattr -dr com.apple.quarantine /Applications/StudyNexus.app
-   ```
+- **Homebrew:**
+  ```bash
+  brew install --cask jubayerprantor/tap/studynexus
+  ```
+  StudyNexus is not notarized by Apple, so macOS blocks the first launch. Follow step 2 below to open it.
+- **Manual `.dmg`:**
+  1. Open the `.dmg` and drag **StudyNexus.app** into your **`Applications`** folder (required so signed in-app updates have permission to replace the app).
+  2. **If macOS blocks the first launch** (*"cannot be verified"* or *"is damaged and can't be opened"*):
+     - **Option A:** Close the message, open **System Settings → Privacy & Security**, scroll down, and click **`Open Anyway`**.
+     - **Option B (Terminal):** Remove the download flag from StudyNexus:
+       ```bash
+       xattr -dr com.apple.quarantine /Applications/StudyNexus.app
+       ```
+     - *Why:* Apple requires paid notarization ($99/year Apple Developer Program) for apps downloaded outside the Mac App Store. Without it, macOS blocks the app the first time you open it.
 
 ### Linux (`.AppImage` / `.deb` / `.rpm`)
 - **`.AppImage` (Recommended for in-app updates):**
