@@ -1,0 +1,6 @@
+[advisories]
+ignore = [
+    # SQLite can expose memory when it opens a crafted database file. StudyNexus only opens the
+    # database it made itself; backups are JSON. Remove this after updating rusqlite to 0.41+.
+    "RUSTSEC-2026-0459",
+]

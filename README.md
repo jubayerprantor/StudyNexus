@@ -177,7 +177,7 @@ StudyNexus/
 ├── .github/
 │   ├── assets/           # GitHub social preview banner
 │   ├── scripts/          # Smoke test script
-│   └── workflows/        # CI, releases, installer smoke tests and Discord notifications
+│   └── workflows/        # CI, dependency checks, releases, installer smoke tests and Discord notifications
 ├── FEATURES.md           # Complete user & feature guide
 └── README.md
 ```

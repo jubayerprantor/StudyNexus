@@ -382,3 +382,41 @@ fn every_change_tells_the_other_window() {
     );
     change("delete_calendar_source", json!({ "sourceId": source_id }));
 }
+
+#[test]
+fn the_widget_only_gets_the_commands_it_uses() {
+    let (app, main) = setup_test_webview();
+    let widget = tauri::WebviewWindowBuilder::new(&app, "float", Default::default())
+        .build()
+        .expect("build mock widget");
+
+    for (cmd, args) in [
+        ("get_settings", json!({})),
+        ("get_today_overview", json!({})),
+        ("list_roadmaps", json!({})),
+        ("timer_get_state", json!({})),
+        ("timer_start", json!({})),
+        ("timer_pause", json!({})),
+    ] {
+        invoke_ipc(&widget, cmd, args).unwrap_or_else(|err| panic!("{cmd}: {err}"));
+    }
+
+    for cmd in [
+        "clear_all_local_data",
+        "import_backup_json",
+        "export_backup_json",
+        "restore_latest_local_backup",
+        "restore_gdrive_snapshot",
+        "undo_last_replace",
+        "delete_roadmap_permanently",
+        "bulk_delete_sessions",
+        "delete_custom_theme",
+        "disconnect_google_drive",
+    ] {
+        let err = invoke_ipc(&widget, cmd, json!({})).unwrap_err();
+        assert_eq!(err["code"], "forbidden", "{cmd}");
+    }
+
+    // The main window still has them.
+    invoke_ipc(&main, "export_backup_json", json!({})).unwrap();
+}

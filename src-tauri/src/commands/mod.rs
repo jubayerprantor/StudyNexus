@@ -55,8 +55,49 @@ pub(crate) fn notify_data_changed<R: tauri::Runtime>(app: &tauri::AppHandle<R>) 
     let _ = app.emit("data:changed", ());
 }
 
+/// Everything the companion widget uses. It gets no other command, so nothing in it can delete,
+/// replace or export study data. Add a command here when the widget needs it.
+const WIDGET_COMMANDS: &[&str] = &[
+    "get_settings",
+    "get_today_overview",
+    "list_roadmaps",
+    "get_desktop_prefs",
+    "update_desktop_prefs",
+    "list_custom_themes",
+    "timer_get_state",
+    "timer_start",
+    "timer_pause",
+    "timer_stop",
+    "timer_configure_session",
+    "timer_record_interruption",
+    "toggle_one_off_task",
+    "toggle_schedule_completion",
+    "toggle_topic",
+    "close_float_window",
+    "set_float_expanded",
+    "is_float_window_open",
+];
+
 /// Builds the Tauri invoke handler for both the desktop app and the IPC test harness.
 pub fn invoke_handler<R: tauri::Runtime>(
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    let run = all_commands();
+    move |invoke| {
+        let command = invoke.message.command();
+        let is_main = invoke.message.webview_ref().label() == "main";
+        if is_main || WIDGET_COMMANDS.contains(&command) {
+            return run(invoke);
+        }
+        let message = format!("{command} is only available in the main window");
+        invoke.resolver.reject(CommandError {
+            code: "forbidden",
+            message,
+        });
+        true
+    }
+}
+
+fn all_commands<R: tauri::Runtime>(
 ) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         crate::smoke_test::report_smoke_test,
