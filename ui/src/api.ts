@@ -371,6 +371,7 @@ export const api = {
     listen("data:changed", () => cb()),
   onFloatState: (cb: (open: boolean) => void): Promise<UnlistenFn> =>
     listen<boolean>("float:state", (e) => cb(e.payload)),
+  reportSmokeTest: (error: string | null) => invoke<void>("report_smoke_test", { error }),
   /** Asks the main window to replace the widget with the fullscreen timer. */
   requestFullscreen: (): Promise<void> => emit("fullscreen:open"),
   onFullscreenRequested: (cb: () => void): Promise<UnlistenFn> =>

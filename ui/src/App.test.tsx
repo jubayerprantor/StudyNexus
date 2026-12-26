@@ -117,3 +117,42 @@ it("uses the chosen time format and shows errors in the companion widget", async
   await userEvent.click(screen.getByRole("button", { name: "Dismiss error" }));
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
+
+it("reports to a smoke test only when Home shows its data", async () => {
+  const reportSmokeTest = vi.fn(async () => {});
+  const start = (isSmokeTest: boolean, getTodayOverview: () => Promise<TodayOverview>) => {
+    window.__STUDYNEXUS_SMOKE_TEST__ = isSmokeTest;
+    mockApi({
+      reportSmokeTest,
+      getTodayOverview,
+      getSettings: async () => ({ timezone: "UTC" }) as SettingsRecord,
+      getStats: async () => ({}) as never,
+      listRoadmaps: async () => [],
+      getQuote: async () => ({ text: "Keep going", author: "Ada", isCustom: false }),
+      timerGetState: async () => idle,
+      onTimerState: async () => () => {},
+      onSessionLogged: async () => () => {},
+    });
+    return render(<App />);
+  };
+  const overview = { todayDate: "2026-12-24", nextUp: [], weekDays: [], availableTopics: [] };
+  const works = async () => overview as unknown as TodayOverview;
+  const wait = () => act(() => new Promise((resolve) => setTimeout(resolve, 1200)));
+
+  let app = start(false, works);
+  await wait();
+  expect(reportSmokeTest).not.toHaveBeenCalled();
+  app.unmount();
+
+  app = start(true, works);
+  await waitFor(() => expect(reportSmokeTest).toHaveBeenCalledWith(null), { timeout: 2000 });
+  app.unmount();
+
+  reportSmokeTest.mockClear();
+  start(true, async () => {
+    throw { code: "internal", message: "database is broken" };
+  });
+  await waitFor(() => expect(reportSmokeTest).toHaveBeenCalledTimes(1), { timeout: 2000 });
+  expect(reportSmokeTest).toHaveBeenCalledWith(expect.stringContaining("database is broken"));
+  delete window.__STUDYNEXUS_SMOKE_TEST__;
+}, 10_000);

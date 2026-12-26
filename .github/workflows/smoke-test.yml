@@ -1,0 +1,134 @@
+name: Desktop Smoke Tests
+run-name: Desktop Smoke Tests ${{ inputs.tag || '(latest release)' }} ${{ inputs.request_id }}
+
+# Installs every desktop package of a release and checks that the app opens.
+# The release workflow starts this on `main`, so the README badge shows the result.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release to test, e.g. v0.1.1. Drafts work too. Empty: the latest release."
+        type: string
+        default: ""
+      request_id:
+        description: "Leave empty. The release workflow uses it to find its run."
+        type: string
+        default: ""
+
+permissions: {}
+
+jobs:
+  # Only users with write access can see a draft release, so just this job gets that permission.
+  # It runs no code from the repository or the release.
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [ -z "$TAG" ]; then
+            TAG="$(gh release view --json tagName --jq .tagName)"
+          fi
+          echo "Testing $TAG" | tee -a "$GITHUB_STEP_SUMMARY"
+          for type in x64-setup.exe universal.dmg amd64.deb amd64.AppImage x86_64.rpm; do
+            gh release download "$TAG" --pattern "StudyNexus*$type" --dir "packages/${type##*.}"
+          done
+          find packages -type f
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: packages
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  test:
+    name: ${{ matrix.name }}
+    needs: download
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows (.exe)
+            os: windows-latest
+            type: exe
+          - name: macOS (.dmg)
+            os: macos-latest
+            type: dmg
+          - name: Linux (.deb)
+            os: ubuntu-latest
+            type: deb
+          - name: Linux (.AppImage)
+            os: ubuntu-latest
+            type: AppImage
+          - name: Linux (.rpm)
+            os: ubuntu-latest
+            container: fedora:latest
+            type: rpm
+    defaults:
+      run:
+        shell: bash
+    env:
+      # WebKit needs this on machines without a graphics card. Other systems ignore it.
+      WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: packages
+
+      - name: Install and start
+        if: matrix.type == 'exe'
+        run: |
+          MSYS2_ARG_CONV_EXCL='*' packages/exe/StudyNexus*.exe /S
+          bash .github/scripts/smoke-test.sh "$(cygpath "$LOCALAPPDATA")/StudyNexus/studynexus-desktop.exe"
+
+      - name: Install and start
+        if: matrix.type == 'dmg'
+        run: |
+          hdiutil attach packages/dmg/StudyNexus*.dmg -nobrowse -mountpoint "$RUNNER_TEMP/dmg"
+          cp -R "$RUNNER_TEMP/dmg/StudyNexus.app" /Applications/
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          app=/Applications/StudyNexus.app/Contents/MacOS/studynexus-desktop
+          lipo -info "$app"
+          lipo "$app" -verify_arch arm64 x86_64
+          bash .github/scripts/smoke-test.sh "$app"
+
+      # The Linux app expects a desktop session: a screen and a message bus.
+      - name: Install and start
+        if: matrix.type == 'deb'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb dbus
+          sudo apt-get install -y ./packages/deb/StudyNexus*.deb
+          bash .github/scripts/smoke-test.sh dbus-run-session -- xvfb-run -a studynexus-desktop
+
+      - name: Install and start
+        if: matrix.type == 'AppImage'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb dbus
+          app="$(ls "$PWD"/packages/AppImage/StudyNexus*.AppImage)"
+          chmod +x "$app"
+          bash .github/scripts/smoke-test.sh dbus-run-session -- xvfb-run -a "$app" --appimage-extract-and-run
+
+      - name: Install and start
+        if: matrix.type == 'rpm'
+        run: |
+          dnf install -y xorg-x11-server-Xvfb dbus-daemon
+          dnf install -y ./packages/rpm/StudyNexus*.rpm
+          bash .github/scripts/smoke-test.sh dbus-run-session -- xvfb-run -a studynexus-desktop

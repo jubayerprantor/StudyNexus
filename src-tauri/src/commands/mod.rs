@@ -59,6 +59,7 @@ pub(crate) fn notify_data_changed<R: tauri::Runtime>(app: &tauri::AppHandle<R>) 
 pub fn invoke_handler<R: tauri::Runtime>(
 ) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
+        crate::smoke_test::report_smoke_test,
         settings::get_settings,
         settings::update_settings,
         settings::get_quote,

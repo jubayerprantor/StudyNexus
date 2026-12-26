@@ -24,6 +24,8 @@ jobs:
             args: ""
 
     runs-on: ${{ matrix.platform }}
+    outputs:
+      version: ${{ steps.build.outputs.appVersion }}
 
     steps:
       - name: Checkout repository
@@ -57,6 +59,7 @@ jobs:
         run: npm --prefix ui ci
 
       - name: Build and publish Tauri bundle
+        id: build
         uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -71,3 +74,45 @@ jobs:
           releaseDraft: true
           prerelease: ${{ contains(github.ref_name, '-') }}
           args: ${{ matrix.args }}
+
+  # The release is still a draft here. This starts "Desktop Smoke Tests" as a run of its own,
+  # because the README badge only counts those, and waits for the result.
+  smoke-test:
+    needs: publish-tauri
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', needs.publish-tauri.outputs.version) }}
+      REQUEST_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Test the draft release
+        run: |
+          gh workflow run smoke-test.yml --ref main -f tag="$TAG" -f request_id="$REQUEST_ID"
+
+          run=""
+          for _ in {1..30}; do
+            sleep 5
+            run="$(gh run list --workflow smoke-test.yml --limit 20 --json databaseId,displayTitle \
+              --jq "[.[] | select(.displayTitle | endswith(\" $REQUEST_ID\"))][0].databaseId // empty")" || true
+            [ -n "$run" ] && break
+          done
+          if [ -z "$run" ]; then
+            echo "::error::The smoke test run did not start."
+            exit 1
+          fi
+          url="https://github.com/$GH_REPO/actions/runs/$run"
+          echo "Smoke tests for $TAG: $url" | tee -a "$GITHUB_STEP_SUMMARY"
+
+          status=""
+          while [ "$status" != "completed" ]; do
+            sleep 15
+            # A failed request is only a reason to ask again. The job has a time limit.
+            status="$(gh run view "$run" --json status --jq .status)" || true
+          done
+          result="$(gh run view "$run" --json conclusion --jq .conclusion)"
+          echo "Result: $result" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$result" = "success" ]

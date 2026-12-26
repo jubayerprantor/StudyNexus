@@ -4,6 +4,7 @@ pub mod backup_sync;
 pub mod commands;
 pub mod db;
 pub mod desktop;
+pub mod smoke_test;
 pub mod state;
 pub mod timer;
 
@@ -18,7 +19,14 @@ use state::AppState;
 pub fn run() {
     desktop::install_panic_hook();
 
-    let app = tauri::Builder::default()
+    let mut context = tauri::generate_context!();
+    let mut builder = tauri::Builder::default();
+    if smoke_test::is_enabled() {
+        smoke_test::isolate(context.config_mut());
+        builder = builder.plugin(smoke_test::plugin());
+    }
+
+    let app = builder
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             desktop::show_main_window(app);
         }))
@@ -128,7 +136,7 @@ pub fn run() {
             }
         })
         .invoke_handler(commands::invoke_handler())
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building StudyNexus Desktop");
 
     app.run(|app_handle, event| {

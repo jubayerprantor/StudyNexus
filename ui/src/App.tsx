@@ -35,6 +35,7 @@ import { usePendingDeletes } from "./utils/delayedDelete";
 import { useToasts } from "./utils/toasts";
 import { isCompanionWindow, isTauriRuntime } from "./utils/runtime";
 import { isChecklistRoutine } from "./utils/sessions";
+import { useSmokeTest } from "./utils/smokeTest";
 import { checkForAppUpdate } from "./utils/updater";
 
 const SCREEN_TITLES: Record<AppScreen, string> = {
@@ -228,6 +229,7 @@ export function App() {
   const [dataVersion, setDataVersion] = useState(0);
   const [timer, setTimer] = useState<TimerSyncPayload | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  useSmokeTest(!isFloatWindow && Boolean(overview && settings && stats), errorBanner);
   const { toasts, showToast, dismissToast, pauseToast, resumeToast, undoToast } = useToasts();
   const [nowPerfMs, setNowPerfMs] = useState<number>(() => performance.now());
 

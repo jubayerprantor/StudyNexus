@@ -168,7 +168,7 @@ StudyNexus/
 ├── docs/                 # Sync/privacy architecture & mobile parity handover
 ├── .github/
 │   ├── assets/           # GitHub social preview banner
-│   └── workflows/        # Cross-platform Tauri release & Discord notification workflows
+│   └── workflows/        # CI, releases, installer smoke tests and Discord notifications
 ├── FEATURES.md           # Complete user & feature guide
 └── README.md
 ```
