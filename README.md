@@ -4,6 +4,16 @@
 
 An offline-first, local-first desktop study workspace built with **Tauri v2**, **Rust**, **SQLite**, and **React**. Designed around a matte architectural hairline aesthetic (**Warm Carbon** dark mode and **Warm Alabaster** light mode), StudyNexus brings together focus execution, roadmap tracking, `.ics` scheduling, study analytics, and per-topic Markdown/KaTeX notes in a lightweight native desktop app.
 
+<p align="center">
+  <img src=".github/assets/today-dark.png" width="49%" alt="Today: the focus timer beside today's classes, tasks and roadmap goals, in the dark theme">
+  <img src=".github/assets/roadmap-dark.png" width="49%" alt="A roadmap with its milestones, finished topics and logged time">
+</p>
+<p align="center">
+  <img src=".github/assets/timetable-light.png" width="49%" alt="Timetable: a week of classes, study blocks and tasks, in the light theme">
+  <img src=".github/assets/analytics-light.png" width="49%" alt="Analytics: a map of study days, goals and this month's hours">
+</p>
+<p align="center"><sub>The real app with sample data. Dark and light themes are built in, and you can add your own.</sub></p>
+
 ---
 
 ## Key Features
@@ -175,7 +185,7 @@ StudyNexus/
 │       └── utils/        # Formatting, themes, sounds, undo and other shared logic
 ├── docs/                 # Sync/privacy architecture & mobile parity handover
 ├── .github/
-│   ├── assets/           # GitHub social preview banner
+│   ├── assets/           # README pictures and social preview banner
 │   ├── scripts/          # Smoke test script
 │   └── workflows/        # CI, dependency checks, releases, installer smoke tests and Discord notifications
 ├── FEATURES.md           # Complete user & feature guide
