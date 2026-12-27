@@ -1,6 +1,6 @@
-# StudyNexus Mobile APK Parity Handover (`v0.1.1`)
+# StudyNexus Mobile APK Parity Handover (`v0.2.0-rc.1`)
 
-This document summarizes every backend contract, security/reliability hardening fix, and UX refinement implemented on **StudyNexus Desktop** through `v0.1.1` so the **Android / Mobile (`StudyNexus-mobile`)** codebase stays 100% compatible and reaches feature/UX parity.
+This document summarizes every backend contract, security/reliability hardening fix, and UX refinement implemented on **StudyNexus Desktop** through `v0.2.0-rc.1` so the **Android / Mobile (`StudyNexus-mobile`)** codebase stays 100% compatible and reaches feature/UX parity.
 
 ---
 
@@ -23,23 +23,23 @@ This document summarizes every backend contract, security/reliability hardening 
   - Compare parsed instants, not strings (`Z` and `+00:00` both occur). Update rows in place; `INSERT OR REPLACE` deletes the parent row and cascades to its children.
   - Afterwards, recalculate the status of affected milestones from their topics **without** changing `updatedAt`, or the merge itself would beat real edits later.
   - Keep the local feed when the backup's `rawIcs` is missing or unreadable. Leave settings and streak policy unchanged. Deletions are not recorded, so an item deleted on one side comes back.
-- **Repeating Routines (Desktop `v0.1.1`; Android should match):**
+- **Repeating Routines (Desktop `v0.2.0-rc.1`; Android should match):**
   - A `schedule` with a `date` may have `repeat: { unit: "day" | "month", every: number, until: "YYYY-MM-DD" | null }`, or `null`. `date` is the first date, and every 2 weeks is `{ unit: "day", every: 14 }`. Weekly routines (`dayOfWeek`) never have a repeat.
   - Count each date from `date`, never from the previous one: monthly from 31 January gives 28 February, then 31 March. `until` is included.
   - A missing `repeat` key means the writing app does not know repeats. When such a row wins a merge and has the same `date`, keep the local repeat. An explicit `null` removes it. **Always write the key once Android supports repeats.** Until then, show the routine on `date` only.
   - Today shows a dated `task` until its `scheduleCompletions` row for that date exists or the next date arrives, but not for dates before the routine's `createdAt`. Complete it with its own date, not today's.
-- **Skipped Dates (Desktop `v0.1.1`; Android should match):**
+- **Skipped Dates (Desktop `v0.2.0-rc.1`; Android should match):**
   - A `schedule` has `skippedDates: ["YYYY-MM-DD", ...]`: dates on which a weekly or repeating routine does not take place. Leave these out of Today, reminders and planned minutes. The timetable shows them as `Skipped`, with a way to restore them.
   - A skipped date still replaces the one before it, so a dated `task` is not overdue after its latest date was skipped.
   - Skipping or restoring changes the routine's `updatedAt`. A missing key means the writing app does not know skips, so keep the local dates when such a row wins a merge. **Always write the key once Android supports skips.**
-- **Reminders (Desktop `v0.1.1`; Android should match):**
+- **Reminders (Desktop `v0.2.0-rc.1`; Android should match):**
   - Dated and weekly schedule items that are not a `class` or `event` (tasks and study blocks) are reminded at their start time, under the same setting as timed one-off tasks. Classes and events keep their own reminder some minutes before.
   - Skip items that are done, and overdue tasks from an earlier date. A class just after midnight is reminded the evening before.
-- **Milestone Editing (Desktop `v0.1.1`):** Title, objective and duration can be edited. Only write the duration, and so recalculate `target_days`, when it changed.
+- **Milestone Editing (Desktop `v0.2.0-rc.1`):** Title, objective and duration can be edited. Only write the duration, and so recalculate `target_days`, when it changed.
 - **Pre-Restore Diff Preview & Safety Net:**
   - Download/parse selected Drive snapshots (or local JSON files) in memory **before** mutating SQLite and show side-by-side counts (`roadmaps`, `topics`, `sessions`, `schedules`, `oneOffTasks`, `customThemes`) with a warning if the snapshot has fewer roadmaps or sessions than local data.
   - Before any `Replace all` restore (or `Clear all data`), write a rotated local safety snapshot (`pre-restore-safety-YYYYMMDD-HHmmss.json.gz`, keeping latest 5) and expose **`Undo last replace`**. Write the safety snapshot only once the import has succeeded, just before committing, so failed imports do not rotate out good ones.
-- **First Theme (Desktop `v0.1.1`; Android should match):** A new installation follows the system's light or dark setting once. After that the saved theme is kept, also when an existing user updates.
+- **First Theme (Desktop `v0.2.0-rc.1`; Android should match):** A new installation follows the system's light or dark setting once. After that the saved theme is kept, also when an existing user updates.
 - **Theme Preservation:**
   - Ignore `backup.activeTheme` on `Merge`; apply only on `Replace all`.
   - Keep `activeDarkThemeId` and `activeLightThemeId` local to the device so toggling Light/Dark contrast never resets custom packs.
@@ -78,7 +78,7 @@ This document summarizes every backend contract, security/reliability hardening 
 
 ---
 
-## 4. UI & UX Parity Checklist (`v0.1.1`)
+## 4. UI & UX Parity Checklist (`v0.2.0-rc.1`)
 
 - **Monochrome `1.5px` SVG Icon Set:** Target (`Today`), Route (`Roadmaps`), Week Grid (`Timetable`), Trend Line (`Analytics`), Ledger (`Logs`), Sliders (`Settings`), Contrast circle (`Theme Toggle`), and monochrome Snowflake (`Streak Freeze`, no emoji).
 - **Today Screen:**
@@ -90,8 +90,11 @@ This document summarizes every backend contract, security/reliability hardening 
   - Finished one-off tasks and finished task, study and work routines share one **Completed (N)** list. **Clear** deletes the one-off tasks but only hides the routines until their next date: keep their `scheduleCompletions` row, and remember what is hidden on the device, not in the backup. One **Undo** covers both.
   - The add form closes on a tap elsewhere while it is empty, and stays open after adding a task.
   - `Xm left for streak` / `Streak safe` indicator beside the Today date (visible when streak display is enabled).
-  - `>= 5m` topic-linked session logs trigger a single non-blocking `Mark Done` / `Keep Active` prompt; `0m` day topic check-off triggers `+15m` / `+30m` / `Custom` quick-log.
+  - `>= 5m` topic-linked session logs trigger a single non-blocking `Mark Done` / `Keep Active` prompt; ticking a topic with no time logged today offers **Add time** in its row (`15m` / `30m` / `1h` / `Custom`), with **Undo time**. Topics ticked together share one total. Ticking a topic again while its untick is still saving must count it once, not forget it.
+  - Schedule, Tasks and Roadmap goals always show, with a short line when one is empty.
+  - One message at a time. The same action done several times shares one message and one **Undo**.
   - RTL quote body isolation (`dir="auto"`, `«...»` for RTL scripts) separate from author attribution.
+- **New Versions:** Looks about once a day, tells about each version once, and has a switch (**Tell me about new versions**). The switch and the last version told stay on the device, not in the backup.
 - **Smart Time Input:** Shorthand parser (`9`, `930`, `1430`, `230p`, `9:30 am`) normalizing to canonical `HH:mm` on commit with inline invalid-time feedback.
 - **Roadmaps & Notes:**
   - Milestone headers labeled `MILESTONE N` (not `DAY N`), `Move to Milestone…`, and a topic menu that opens over the row, so nothing moves under a tap or cursor. `Remove` needs a second tap.

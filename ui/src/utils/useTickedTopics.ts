@@ -28,6 +28,8 @@ export function useTickedTopics({ onChanged, onError }: Options) {
   const [ticked, setTicked] = useState<Readonly<Record<string, TickedTopics>>>({});
   const tickedRef = useRef(ticked);
   const seqRef = useRef(0);
+  /** The newest click on each topic, so that a slower, older one does not undo it. */
+  const latestRef = useRef(new Map<string, number>());
 
   const put = useCallback((roadmapId: string, next: TickedTopics | null) => {
     const { [roadmapId]: _old, ...rest } = tickedRef.current;
@@ -63,25 +65,28 @@ export function useTickedTopics({ onChanged, onError }: Options) {
 
   const toggleTopic = useCallback(
     async (topic: NextUpTopicItem, done: boolean, canAddTime: boolean) => {
-      const { roadmapId } = topic;
+      const { roadmapId, topicId } = topic;
+      const click = ++seqRef.current;
+      latestRef.current.set(topicId, click);
+      const isLatest = () => latestRef.current.get(topicId) === click;
       const current = tickedRef.current[roadmapId];
       if (done && (canAddTime || !current)) {
         const joins = current?.status === "offer";
         put(roadmapId, {
           id: joins ? current.id : ++seqRef.current,
           row: topic,
-          topics: joins ? [...current.topics, topic] : [topic],
+          topics: joins ? [...current.topics.filter((t) => t.topicId !== topicId), topic] : [topic],
           status: "offer",
           minutes: 0,
           sessionId: null,
         });
       }
       try {
-        await api.toggleTopic(topic.topicId, done);
+        await api.toggleTopic(topicId, done);
         await onChanged();
-        if (!done) forgetTopic(topic);
+        if (!done && isLatest()) forgetTopic(topic);
       } catch (err) {
-        if (done) forgetTopic(topic);
+        if (done && isLatest()) forgetTopic(topic);
         onError(formatError(err));
       }
     },

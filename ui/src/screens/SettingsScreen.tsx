@@ -40,6 +40,7 @@ import {
   installAndRestartUpdate,
   type UpdateCheckState,
 } from "../utils/updater";
+import { setUpdateNoticesEnabled, updateNoticesEnabled } from "../utils/updateNotice";
 
 export interface StreakPrefs {
   showTitlebarStreak: boolean;
@@ -179,6 +180,7 @@ export function SettingsScreen({
   const [diagnostics, setDiagnostics] = useState<DiagnosticsInfo | null>(null);
   const [updateState, setUpdateState] = useState<UpdateCheckState>({ status: "idle" });
   const pendingUpdateRef = useRef<Update | null>(null);
+  const [updateNotices, setUpdateNotices] = useState(updateNoticesEnabled);
   const [syncStatus, setSyncStatus] = useState<BackupSyncStatus | null>(null);
   const [busySync, setBusySync] = useState(false);
   const [pendingCloudRestore, setPendingCloudRestore] = useState<"local" | "gdrive" | null>(null);
@@ -974,6 +976,21 @@ export function SettingsScreen({
                     {updateState.message}
                   </p>
                 )}
+
+                <label className="mt-2 flex items-center gap-2 cursor-pointer min-h-[40px]">
+                  <span className="sn-chk">
+                    <input
+                      type="checkbox"
+                      checked={updateNotices}
+                      onChange={(e) => {
+                        setUpdateNotices(e.target.checked);
+                        setUpdateNoticesEnabled(e.target.checked);
+                      }}
+                    />
+                    <span className="sn-chk-box" aria-hidden="true" />
+                  </span>
+                  <span className="text-[0.875rem]">Tell me about new versions</span>
+                </label>
               </section>
 
               <div className="sn-vertical-rule" aria-hidden="true" />

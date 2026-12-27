@@ -6,7 +6,7 @@ Security fixes are applied to the latest release. Please update to the most rece
 
 | Version | Supported |
 | :--- | :--- |
-| `v0.1.1` | Yes |
+| `v0.2.0-rc.*` | Yes |
 | `v0.1.0` / `v0.1.0-rc.*` | Yes |
 | `< v0.1.0-rc.1` | No |
 

@@ -27,6 +27,15 @@ window.addEventListener("contextmenu", (e) => {
   e.preventDefault();
 });
 
+// An empty title keeps the browser from showing "Please fill out this field." on hover.
+// The message still appears when a form is sent without the field.
+document.addEventListener("pointerover", (e) => {
+  const field = e.target;
+  if (field instanceof Element && field.matches(":required:not([title])")) {
+    field.setAttribute("title", "");
+  }
+});
+
 if (!import.meta.env.DEV) {
   window.addEventListener("keydown", (e) => {
     const key = e.key.toLowerCase();

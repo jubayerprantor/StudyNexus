@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release to test, e.g. v0.1.1. Drafts work too. Empty: the latest release."
+        description: "Release to test, e.g. v0.2.0. Drafts work too. Empty: the latest release."
         type: string
         default: ""
       request_id:

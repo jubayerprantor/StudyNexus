@@ -4,7 +4,7 @@ StudyNexus is **local-first and offline-first**. Your primary database (`studyne
 
 The app only goes online for:
 
-- **Updates:** it asks GitHub for the latest version when it starts, and downloads an update only when you choose to.
+- **Updates:** it asks GitHub for the latest version when it starts and about once a day after that, and downloads an update only when you choose to. You can turn this check off in **Settings → General**.
 - **Calendar links:** it reads the `.ics` links you add, shortly after startup and every 60 minutes.
 - **Google Drive:** only if you connect it (section 2).
 

@@ -32,7 +32,7 @@ function stripLegacyFonts(): Plugin {
 export default defineConfig({
   plugins: [stripLegacyFonts(), react(), tailwindcss()],
   define: {
-    __APP_VERSION__: JSON.stringify(tauriConf.version ?? "0.1.1"),
+    __APP_VERSION__: JSON.stringify(tauriConf.version ?? "0.2.0-rc.1"),
   },
   clearScreen: false,
   build: {

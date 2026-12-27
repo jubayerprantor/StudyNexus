@@ -34,7 +34,7 @@ if [ "$result" = "SMOKE_TEST_OK" ] && [ "$code" = "0" ]; then
 fi
 
 echo "::error::StudyNexus did not start correctly (${result:-no result}, exit code ${code:-none})."
-echo "If this release is older than v0.1.1, it has no smoke test mode and cannot pass."
+echo "If this release is older than v0.2.0-rc.1, it has no smoke test mode and cannot pass."
 echo "--- App output"
 cat "$dir/log.txt"
 for base in "${APPDATA:-}" "$HOME/.local/share" "$HOME/Library/Application Support" "$HOME/Library/Logs"; do

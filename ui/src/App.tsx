@@ -36,7 +36,7 @@ import { useToasts, type Notify } from "./utils/toasts";
 import { isCompanionWindow, isTauriRuntime } from "./utils/runtime";
 import { isChecklistRoutine } from "./utils/sessions";
 import { useSmokeTest } from "./utils/smokeTest";
-import { checkForAppUpdate } from "./utils/updater";
+import { useUpdateNotice } from "./utils/updateNotice";
 
 const SCREEN_TITLES: Record<AppScreen, string> = {
   today: "Today",
@@ -419,29 +419,12 @@ export function App() {
     document.title = `${SCREEN_TITLES[screen]} | StudyNexus`;
   }, [screen]);
 
-  // Quiet startup update check (never blocks offline use or surfaces errors).
-  useEffect(() => {
-    if (isFloatWindow || !isTauriRuntime()) return;
-    let cancelled = false;
-    const timerId = window.setTimeout(() => {
-      void checkForAppUpdate(6000)
-        .then((update) => {
-          if (!update) return;
-          const version = update.version;
-          void update.close().catch(() => {});
-          if (!cancelled) {
-            pushToast(`Update v${version} available — open Settings → General to install.`);
-          }
-        })
-        .catch(() => {
-          // Silently ignore offline / unreachable endpoint errors on startup.
-        });
-    }, 3500);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timerId);
-    };
-  }, [isFloatWindow, pushToast]);
+  const tellAboutUpdate = useCallback(
+    (version: string) =>
+      showToast({ message: `StudyNexus ${version} is out. Install it in Settings → General.` }, 10000),
+    [showToast],
+  );
+  useUpdateNotice(!isFloatWindow && isTauriRuntime(), tellAboutUpdate);
 
   useEffect(() => {
     let mounted = true;

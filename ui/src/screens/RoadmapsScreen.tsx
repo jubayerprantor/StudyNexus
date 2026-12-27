@@ -383,11 +383,14 @@ export function RoadmapsScreen({
                       <textarea
                         autoComplete="off"
                         id={mdId}
-                        className="sn-textarea text-[0.875rem] leading-6 p-3.5"
+                        className="sn-textarea sn-table-input"
+                        wrap="off"
+                        spellCheck={false}
                         placeholder={
-                          "| Day | Milestone   | Objective   | Topics                       | Duration |\n" +
-                          "| --- | ----------- | ----------- | ---------------------------- | -------- |\n" +
-                          "| 1   | Foundations | Core syntax | [ ] Ownership, [ ] Borrowing | 5        |"
+                          "| Day | Milestone | Objective | Topics                | Duration |\n" +
+                          "| --- | --------- | --------- | --------------------- | -------- |\n" +
+                          "| 1   | Basics    | Syntax    | [ ] Values, [ ] Loops | 5        |\n" +
+                          "| 6   | Project   | Small app | [ ] Input, [ ] Tests  | 7        |"
                         }
                         value={markdown}
                         onChange={(e) => {
