@@ -121,7 +121,9 @@ jobs:
         if: matrix.type == 'AppImage'
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb dbus
+          # An AppImage leaves graphics libraries to the system. Every Linux desktop has them,
+          # but this machine has no desktop.
+          sudo apt-get install -y xvfb dbus libegl1 libgl1 libgles2 libgbm1
           app="$(ls "$PWD"/packages/AppImage/StudyNexus*.AppImage)"
           chmod +x "$app"
           bash .github/scripts/smoke-test.sh dbus-run-session -- xvfb-run -a "$app" --appimage-extract-and-run
